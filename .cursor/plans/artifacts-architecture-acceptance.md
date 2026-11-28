@@ -7,15 +7,15 @@
 | Граница | Актуальное решение | Единственный владелец |
 |---|---|---|
 | Подготовка и запись | PrepareAndStageArtifactWorkflowNode → prepare → StageRecoveryWorkflowNode | DAG |
-| Один stage | begin → stage; unknown → recover; новый stage только после Allowed | DAG выбирает CALL; Artifacts выдаёт решение |
-| Отмена operation | Publication close → Artifacts inventory/finalize workflow → Publication final cancel | Внешний DAG; terminal/holds только Publication |
+| Один stage | begin → stage; drain/unknown failure останавливает цепочку без автоматического recover/replay; явный live recover ограничен owning контрактом | DAG выбирает CALL; Artifacts выдаёт решение |
+| Отмена operation | Возврат решения Artifacts 2026-11-29: full blocker → Busy без ожидания/release/terminal; local-only → ожидание. Различение живого/завершившегося owner не требуется; inventory/finalize отложены | Artifacts — full predicate; Publication — cancellation и terminal/holds; DAG — передача результата |
 | Persistent stage facts | Binding/generation/acquisition/link/prohibition/completion/release, scoped UOW и exact replay | SqliteStageAttemptStore |
-| Физические эффекты | Host job владеет worker futures и guard; adapter не получает право самостоятельно release | Artifacts physical host |
-| Потеря host | Same-boot restart запрещён latch; после полного reboot — reconciliation, не повтор WRITE | Предложенная Windows composition; требует решения пользователя |
+| Физические эффекты | Existing backend/local cleanup и continuous full context по LIVE-01; guards и atomic seal/completion в existing UOW | Artifacts и Snapshot storage по своим границам |
+| Потеря процесса | Восстановление OUT; Windows host/Boot Latch отклонены, не требуют повторного согласования | Решение пользователя |
 | Outcome/checkpoint | Один invocation graph и codec; typed bindings, без domain branches | Engine |
 | Failure transport | Один neutral envelope/codec, Artifacts owning payload, Engine correlation отдельно | Общий transport + owning payload Artifacts |
 
-Приоритет деталей: основной план §15 заменяет старые Engine-specific error codec и domain terminal checks; §§10.1–10.2 заменяют ранний session-owned gate; §§12.2–12.4 задают concrete wrappers и wire ExpectedCall. Уточнения §§2–3 ниже закрывают оставшиеся стыки двух новых workflows. Не вводить прежние варианты как compatibility fallback.
+Приоритет текущего этапа: LIVE-01 owning resolution, актуальный SR-03 и раздел «Текущий этап и приоритет» orchestration contracts. Host/gate/finalization положения основного плана не являются действующими требованиями. §§12.2–12.4 используются для совместимых concrete wrappers и wire ExpectedCall; общий unknown outcome mapping не объявлен закрытым. Ниже batch/finalization детали сохраняются для отложенного этапа. Не вводить прежние варианты как compatibility fallback.
 
 ## 2. Результат вложенного workflow: точный generic mapping
 

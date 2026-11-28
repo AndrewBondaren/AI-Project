@@ -4,7 +4,7 @@
 
 Дополнение DAG-границы: [Artifacts — ответственность нод и контракты оркестрации](artifacts-dag-orchestration-contracts.md). Оно описывает девять node classes, два дополнительных parent, входы/выходы/error paths и последовательную finalization набора. Proposed registration и generic mapping дельты не объявляются реализованными или принятыми по факту этой ссылки.
 
-2026-11-27. PROPOSED, plan-only. Не code-go, не утверждение runtime PASS. Подготовлено здесь, без делегирования. Принимается весь пакет, включая явную цену recovery: потеря выделенного physical owner требует полного перезапуска Windows. Выбор production workflow и его NodeId вне пакета.
+2026-11-28. Текущая граница задана LIVE-01 owning resolution, актуальным SR-03 и разделом «Текущий этап и приоритет» artifacts-dag-orchestration-contracts.md. Windows physical host/Boot Latch ОТКЛОНЕНЫ пользователем; восстановление после смерти процесса OUT. Нижнее исследование host/gate/reboot и automatic finalization сохранено как история, не target и не prerequisite реализации. Не code-go и не runtime PASS. Выбор production workflow и его NodeId вне пакета.
 
 ## 1. Основания, приоритет и изменение failure model
 

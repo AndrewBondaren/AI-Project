@@ -2,7 +2,20 @@
 
 Сверка 2026-11-28: [архитектурный пакет](artifacts-architecture-acceptance.md), §§2–3 конкретизируют output dependency и заменяют прежнее требование отдельного producer-reference checkpoint projection для batch. Prepared identity не меняется. Остаток приёмки перечислен явно в §6 пакета.
 
-2026-11-27. PLAN-ONLY. По поручению пользователя сведены все рассматриваемые входы и три уровня оркестрации. Это дополнение к artifacts-stage-recovery-complete-chain.md, не реализация и не назначение production NodeId. Proposed имена двух новых parents ниже конкретизируют обсуждённую иерархию; общий architecture/code-go не объявляется. Physical host, SQL и публичные Artifacts contracts определяются основным планом и owning resolution. Новые producer/gameplay workflows OUT.
+2026-11-27. PLAN-ONLY. По поручению пользователя сведены все рассматриваемые входы и три уровня оркестрации. Это дополнение к artifacts-stage-recovery-complete-chain.md, не реализация и не назначение production NodeId. Общий architecture/code-go не объявляется. SQL и публичные Artifacts contracts определяются owning resolution. Новые producer/gameplay workflows OUT.
+
+## Текущий этап и приоритет — 2026-11-28
+
+Windows Boot Latch/physical host отклонены пользователем; восстановление после смерти процесса OUT. Текущий этап — штатная запись и ошибки/cancellation живого процесса по LIVE-01 owning resolution и актуальному SR-03. Ноды не восстанавливают pending execution после drain failure и не повторяют её эффекты автоматически. Ниже сохраняются согласованные имена/папки; это не означает активность всех девяти нод в текущем этапе.
+
+| Ноды / граница | Применимость и контракт текущего этапа |
+|---|---|
+| PrepareAndStageArtifactWorkflowNode, PrepareArtifactNode, StageRecoveryWorkflowNode, BeginArtifactStageNode, StageArtifactNode | Штатная цепочка prepare → begin → stage; готовый prepared source допускает вход сразу в stage workflow. Один leaf — один owning public call |
+| RecoverArtifactStageNode | Сохранённый контракт одного StageAttemptService.recover(binding,generation); не автоматический обработчик ошибки. Явный CALL допускается только по принятому owning live-process контракту; неизвестный drain не даёт права на successor/replay. Проводка восстановления после process death исключена |
+| FinalizeOperationStagesWorkflowNode, PendingFinalizationsNode, FinalizeExecutionNode | Отложенный этап 2. Имена/родство сохранены; их методы, registration и вызовы не являются prerequisites текущего этапа |
+| Внешний cancellation caller → existing Publication.cancel | По возврату решения Artifacts 2026-11-29: full blocker → OperationBusyError без ожидания, holds сохраняются; local-only → ожидание. Caller переносит ошибку без автоматического recover/finalize/cancel loop; не вычисляет живость owner. Busy не portable proof закрытия admission. Новую cancellation-ноду этот документ не назначает |
+
+Порядок доменной реализации и интеграции не заменяется отдельным «узким срезом»: Artifacts storage/public contracts → Publication scoped guards → writer/live cleanup → предусмотренные текущим этапом node wrappers, mappings и проверки всей цепочки. Generic Engine дельты принимаются по своим контрактам, не вводятся через leaf. Архитектурная совместимость отдельных storage границ не равна приёмке всего DAG/production binding.
 
 ## 1. Архитектура семейства
 
@@ -48,7 +61,7 @@ application/engine/nodes/artifacts/
 | Нода | Тип | Ответственность внутри DAG | Публичный метод | Домен-владелец метода |
 |---|---|---|---|---|
 | PrepareAndStageArtifactWorkflowNode | Оркестрация | Вызвать prepare, передать prepared source и lease в stage workflow, вернуть ссылку на его результат | Напрямую не вызывает | — |
-| StageRecoveryWorkflowNode | Оркестрация | Управлять одним logical stage: begin → stage; при неизвестном исходе recover; повтор только после Allowed | Напрямую не вызывает | — |
+| StageRecoveryWorkflowNode | Оркестрация | Управлять одним logical stage: begin → stage; при drain/unknown остановка без автоматического recover; явный live маршрут только по owning разрешению | Напрямую не вызывает | — |
 | FinalizeOperationStagesWorkflowNode | Оркестрация | Получить inventory, последовательно вызвать finalize для каждого элемента, остановиться при неподтверждённом завершении | Напрямую не вызывает | — |
 | PrepareArtifactNode | Публичная операция | Передать input в метод подготовки и обернуть результат/ошибку | ArtifactPrepareStageOpenPipeline.prepare_stage | Artifacts |
 | BeginArtifactStageNode | Публичная операция | Передать binding и вернуть owning-решение о начале stage | StageAttemptService.begin | Artifacts |
@@ -86,9 +99,9 @@ PrepareArtifactInput/Output и StageArtifactOutput переиспользуют�
 
 PrepareArtifactError несёт unchanged ArtifactInputError. Target StageArtifactError расширяется до owning union ArtifactStageInputFailure / StageBindingConflict / ArtifactStageAdmissionFailure / ArtifactLeaseFailure из SR-05; одно поле error, без зеркальных enum/issue. Begin/recover используют именованный StageAttemptNodeError(error: StageBindingConflict). Это wrappers NodeError для PythonNodeError, не повторная domain validation. Для inventory/finalize business Refused/Unresolved остаются owning result, не превращаются в invented NodeError. Новые expected exception carriers сверх owning контракта не назначаются.
 
-Infrastructure, codec, corrupt storage, UnknownCommitOutcome идут через зарегистрированный neutral FailureEnvelope; cancellation — отдельный Engine outcome после owning cleanup. Leaf не преобразует их в Refused/Confirmed. HOST_BOOT_V1 не выдаёт Unresolved по основному плану: неожиданное получение этого варианта от такой регистрации — contract failure, не разрешение продолжить. Legacy result union этим не изменяется.
+Infrastructure, codec, corrupt storage, UnknownCommitOutcome идут через зарегистрированный neutral FailureEnvelope; cancellation — отдельный Engine outcome после owning cleanup. ArtifactLiveDrainError сохраняет infrastructure category, ArtifactLiveDrainUnknown — unknown category; обе причины body/cleanup сохраняются по LIVE-01. Это не новые NodeError/Refused. Ошибка drain имеет приоритет над cancellation по owning контракту; leaf не превращает её в CallCancelled. Leaf не преобразует ошибки в Refused/Confirmed. HOST_BOOT_V1 отклонён и не регистрируется. Наличие owning Unresolved не означает contract failure само по себе и никогда не разрешает stage.
 
-Declared-error retry отсутствует у всех перечисленных leaves. Interruption policy: stage REPORT_UNKNOWN; prepare RETRY как pure computation; begin/recover RETRY только с exact-request semantics основного плана; inventory RETRY как coherent read; finalize RETRY как owning идемпотентная finalization с host dedup/ReconcileFinalize, не WRITE retry. При прерывании finalize допустим replay exact input: owning service обязан корректно различать Running/Completed/Failed и применять §10.1. Нода этого не реализует. Наличие политики не разрешает автоматический retry вернувшегося runtime failure.
+Declared-error retry отсутствует у leaves. Stage: retry_policy=None, REPORT_UNKNOWN не разрешает повтор эффекта. Prepare RETRY применим как pure computation; begin/recover RETRY — только при принятой exact-request идемпотентности и применимости live-process пути. Возвращённые runtime/unknown/drain errors не запускают retry. Inventory/finalize policies ниже относятся к отложенному этапу и не активируются; host dedup/ReconcileFinalize не являются частью текущего контракта.
 
 ## 3. PrepareAndStageArtifactWorkflowNode
 
@@ -109,24 +122,28 @@ Continuation `PrepareAndStageState(phase: WaitPrepared | WaitStageRoute)`, union
 
 ## 4. StageRecoveryWorkflowNode
 
-Переиспользует без второго определения StageRouteInput/StageRouteResult/StageRouteState и полную таблицу основного плана §§12–15. Fresh request содержит lease/artifact/prepared_source; resume request содержит bound RouteSuspended с exact source identity. Parent — единственный issuer stage_id по begin CALL origin, сохранённому до begin effects.
+Переиспользует без второго определения StageRouteInput/StageRouteResult/StageRouteState из основного плана §§12–15 с ограничениями текущего этапа и таблицей ниже. Fresh request содержит lease/artifact/prepared_source; resume request содержит bound RouteSuspended с exact source identity, но сам по себе не разрешает восстановление execution. Parent — единственный issuer stage_id по begin CALL origin, сохранённому до begin effects.
 
 | Исход / состояние | Следующий CALL или terminal |
 |---|---|
 | Fresh | begin(binding) |
 | begin Allowed | stage с permit и BoundInput на original prepared source |
 | stage success | RouteConfirmed, historical seal; не гарантия operation hold на момент доставки |
-| stage CallOutcomeUnknown / предусмотренный UNKNOWN_COMMIT | recover(binding,observed_generation) |
+| stage CallOutcomeUnknown / UNKNOWN_COMMIT / ArtifactLiveDrainError / ArtifactLiveDrainUnknown | Остановка без нового CALL; runtime failure → RouteSuspended с exact failed-child reference. Для CallOutcomeUnknown, не являющегося FAILED child, сохранить исходную Engine unknown категорию; не фабриковать failure reference |
 | recover Allowed | новый stage CALL с полученным permit; не повтор старого CALL по таймеру |
 | begin/recover Confirmed | RouteConfirmed без stage |
 | begin/recover Refused | RouteRefused с unchanged owning refusal |
 | Runtime failure вне автоматической recovery ветви | RouteSuspended со ссылкой на exact failed child |
 | Declared error / cancellation | Unchanged error / Engine cancelled, не business refusal |
-| Explicit resume | Сохранённый binding; begin если generation ещё неизвестна, иначе recover; prepare не запускается |
+| Explicit resume | Не является разрешением повторить stage или восстановить failed drain. Только отдельно принятый live-process owning маршрут с прежним binding; process-loss resume OUT. Автоматического begin/recover из suspended результата нет |
 
-Число generation, writable admission, quiescence, permit consumption проверяет Artifacts. Parent проверяет только CALL/POJO correlation и выбирает следующий публичный вызов. Сам не вызывает finalize leaf: owning recover уже содержит внутреннюю finalization своей atomic операции. Отдельная finalization-оркестрация ниже обслуживает operation-wide cancellation, не подменяет stage recovery.
+Число generation, writable admission, quiescence, permit consumption проверяет Artifacts. Parent проверяет только CALL/POJO correlation и выбирает следующий публичный вызов. Allowed используется только как owning разрешение точного binding/generation, не выводится из writable lease, Busy или отсутствия local writers. Parent не вызывает finalize; stage-2 internal finalization не приписывается live-process recover. Prepare parent переносит terminal/error ребёнка, не запускает prepare заново.
+
+Проверки node boundary текущего этапа: каждый leaf вызывает ровно указанный public метод; StageInput.request переносит permit и original prepared по существующему binding; после drain/unknown failure нет следующего stage/begin/recover/finalize CALL; parent не теряет unknown category и causes; cancellation не скрывает drain fault; Busy cancellation caller не запускает цикл; successful stage подтверждает historical seal, а не release/operation terminal. No SQL/backend imports и no claim/scope handles в node POJO. Для Engine unknown, не представимого существующим failure-reference контрактом, интеграция остаётся OPEN до точного общего outcome mapping, без нового доменного DTO по догадке.
 
 ## 5. FinalizeOperationStagesWorkflowNode
+
+DEFERRED: весь этот раздел — описание отложенного этапа, не текущий маршрут отмены. Упоминания HOST_BOOT_V1 ниже исторические и не допускают его реализации/регистрации. Текущий cancel использует правило Busy из начала документа.
 
 Input: existing concrete OperationCloseInput. Внешний cancellation parent передаёт строго close_result.request после OperationClosePending(FULL_STAGE или BOTH). Этот факт задаёт порядок caller; координаты input сами не являются portable authority. Leaf inventory повторно проверяет owning состояние. Busy, LOCAL_WRITERS, Ready/Terminal не создают этот CALL. Никакого собственного вызова close внутри Artifacts-parent.
 
