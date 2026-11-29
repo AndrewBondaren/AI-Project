@@ -20,6 +20,7 @@ from app.dataModel.identity.uid import EntityUid
 from app.dataModel.validation.diagnostics.runtimeIssueContext import RevisionHex
 from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult
 from app.db.models.artifacts.leaseRows import ArtifactLeaseEventRow, ArtifactWriterClaimRow
+from app.db.models.artifacts.holderRows import ArtifactHolderEventRow
 from app.db.models.snapshotCore.operationRows import PublicationOperationEventRow, PublicationOperationRow
 from app.db.repositories.sqlite.artifacts.access.artifactScope import SqliteArtifactScope
 from app.db.repositories.sqlite.artifacts.catalogStore import SqliteArtifactCatalog
@@ -255,6 +256,7 @@ class SqliteArtifactLeases[R: SnapshotApplyResult]:
             admission = await self._admission(scope, operation_id)
             if admission is not None and admission.admission_open:
                 raise PublicationInfrastructureError("cancellation admission reopened")
+            releases: list[ArtifactHolderEventRow] = []
             for ref in record.leased_artifacts:
                 row = await self._catalog._find(scope, ref)
                 if row is None:
@@ -264,6 +266,8 @@ class SqliteArtifactLeases[R: SnapshotApplyResult]:
                     if hold.operation_id == operation_id and hold.event_kind == "acquire":
                         if hold.fence != fence:
                             raise ValueError("operation holds have another fence")
-                        await SqliteArtifactHolders._append(self._access, scope, hold, False)
+                        releases.append(hold)
+            for hold in releases:
+                await SqliteArtifactHolders._append(self._access, scope, hold, False)
             await self._operations.record_terminal(scope, outcome)
             return await self._record(scope, operation_id)
