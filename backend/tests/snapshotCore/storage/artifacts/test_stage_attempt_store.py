@@ -19,6 +19,28 @@ from app.db.models.artifacts.stageAttemptRows import StageCompletionRow
 
 
 class StageAttemptStoreTests(unittest.TestCase):
+    def test_constructor_rejects_drain_subclass_with_same_access_before_io(self):
+        class BypassedDrain(SqliteStageExecutionDrain):
+            async def is_drained(self, scope, operation_id):
+                return True
+
+        async def check():
+            async with live_database() as bundle:
+                catalog, _ = adapters(bundle)
+                scopes = catalog._scopes
+                exact = SqliteStageExecutionDrain(scopes.access)
+                subtype = BypassedDrain(scopes.access)
+                self.assertIs(subtype.access, exact.access)
+                with (patch.object(scopes.commits, "transaction") as transaction,
+                      patch.object(scopes.commits, "read_scope") as read_scope):
+                    store = SqliteStageAttemptStore(scopes, bundle[-1], catalog, stage_drain=exact)
+                    self.assertIs(store._drain, exact)
+                    with self.assertRaisesRegex(ValueError, "stage authority"):
+                        SqliteStageAttemptStore(scopes, bundle[-1], catalog, stage_drain=subtype)
+                    transaction.assert_not_called()
+                    read_scope.assert_not_called()
+        run_async(check())
+
     def test_failure_after_provisional_seal_rolls_back_seal_and_completion(self):
         async def check():
             async with live_database() as bundle:

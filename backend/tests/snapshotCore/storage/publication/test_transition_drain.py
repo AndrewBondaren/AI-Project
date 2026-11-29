@@ -11,13 +11,15 @@ from app.dataModel.worldSnapshot.results.publication import PackActivationResult
 from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind
 from app.db.models.artifacts.stageAttemptRows import StageGenerationRow
 from app.db.models.artifacts.leaseRows import ArtifactWriterClaimRow
+from app.db.models.artifacts.holderRows import ArtifactHolderEventRow
+from app.db.repositories.sqlite.artifacts.holderStore import SqliteArtifactHolders
 from app.db.models.snapshotCore.operationRows import PublicationOperationEventRow, PublicationRequestRow
 from app.db.repositories.sqlite.artifacts.leaseStore import SqliteArtifactLeases
 from app.db.repositories.sqlite.artifacts.stageAttemptStore import SqliteStageAttemptStore
 from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
-from tests.snapshotCore.support.artifactFixtures import adapters, descriptor
+from tests.snapshotCore.support.artifactFixtures import adapters, descriptor, snapshot_metadata
 from tests.snapshotCore.support.diagnostics import target_issue
-from tests.snapshotCore.support.fixtures import live_database, run_async, unsafe_update
+from tests.snapshotCore.support.fixtures import live_database, live_started, run_async, unsafe_update
 from tests.snapshotCore.support.publicationBinding import SnapshotTestResult
 
 
@@ -30,9 +32,15 @@ async def persisted_claim(consumer, blocker, fence):
         leases = SqliteArtifactLeases(catalog._scopes, operations, operations._artifacts, stage_drain=drain)
         async with commits.transaction("bootstrap") as scope:
             root = await world.initialize(scope, "w1")
-        lease = await leases.open_operation("guard", "w1", OperationKind.PACK_ACTIVATION, "a" * 64)
+        if consumer == "handoff":
+            await live_started(bundle)
+        kind = OperationKind.SNAPSHOT_APPLY if consumer == "handoff" else OperationKind.PACK_ACTIVATION
+        lease = await leases.open_operation("guard", "w1", kind, "a" * 64)
         ref = descriptor()
         reservation = await catalog.reserve(lease, ref)
+        if consumer == "handoff":
+            async with leases.writer(reservation):
+                await catalog.seal(reservation)
         if blocker == "full":
             store = SqliteStageAttemptStore(catalog._scopes, operations, catalog, stage_drain=drain)
             allowed = await store.begin(StageBeginInput(binding=StageBinding(stage_id="stage", lease=lease, artifact=ref)))
@@ -82,6 +90,45 @@ async def persisted_claim(consumer, blocker, fence):
 
 
 class TransitionDrainTests(unittest.TestCase):
+    def test_handoff_full_guard_refusal_survives_caller_commit_without_mutations(self):
+        async def check():
+            for fault in (None, UnknownCommitOutcome, PublicationInfrastructureError):
+                with self.subTest(fault=fault):
+                    async with persisted_claim("handoff", "full", 1) as (bundle, catalog, holders, lease, invoke, release):
+                        if fault is not None:
+                            await release()
+                        access = catalog._access
+                        sql = "SELECT * FROM artifact_holder_events ORDER BY event_id"
+                        async with bundle[1].read_scope() as read_scope:
+                            before = await access.all_rows(read_scope, ArtifactHolderEventRow, sql)
+                        original_read = access.all_rows
+                        failure = None if fault is None else fault("handoff authority read failed")
+
+                        async def read(scope, model, *args, **kwargs):
+                            if model is StageGenerationRow and failure is not None:
+                                raise failure
+                            return await original_read(scope, model, *args, **kwargs)
+
+                        async with bundle[1].transaction(lease.operation_id) as scope:
+                            snapshots = await snapshot_metadata(bundle, scope, lease, (descriptor(),))
+                            changes = bundle[0].conn.total_changes
+                            with patch.object(access, "all_rows", read), \
+                                 patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                                with self.assertRaises(OperationBusyError if fault is None else fault) as caught:
+                                    await holders.handoff(scope, lease, snapshots, (descriptor(),))
+                                if failure is not None:
+                                    self.assertIs(caught.exception, failure)
+                                append.assert_not_called()
+                            scope.assert_active()
+                            self.assertEqual(bundle[0].conn.total_changes, changes)
+                            self.assertEqual(await access.all_rows(scope, ArtifactHolderEventRow, sql), before)
+                            # Refusal was caught; normal exit commits the outer UOW.
+                        self.assertIsNotNone(await bundle[4].read(snapshots[0]))
+                        async with bundle[1].read_scope() as read_scope:
+                            self.assertEqual(await access.all_rows(read_scope, ArtifactHolderEventRow, sql), before)
+                        self.assertIsNone((await bundle[-1].read(lease.operation_id)).terminal)
+        run_async(check())
+
     def test_current_and_historical_claims_block_before_any_mutation(self):
         async def check():
             for consumer in ("claim", "terminal", "refusal"):

@@ -47,7 +47,7 @@ class _Claim:
 class SqliteStageAttemptStore[R: SnapshotApplyResult]:
     def __init__(self, scopes: SqliteArtifactScope, operations: SqliteOperationStore[R],
                  catalog: SqliteArtifactCatalog, *, stage_drain: IStageExecutionDrain) -> None:
-        if (not isinstance(stage_drain, SqliteStageExecutionDrain)
+        if (type(stage_drain) is not SqliteStageExecutionDrain
                 or catalog._scopes is not scopes or catalog._operations is not operations
                 or operations._access is not scopes.access or stage_drain.access is not scopes.access):
             raise ValueError("stage authority must share the artifact transaction graph")

@@ -1,20 +1,151 @@
 """Publication handoff regressions for local cleanup error priority."""
 import asyncio
 import unittest
+from contextlib import AsyncExitStack, asynccontextmanager
 from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from unittest.mock import AsyncMock, patch
 
 from app.application.artifacts.errors import ArtifactLiveDrainError
-from app.application.publication.errors import PublicationInfrastructureError, UnknownCommitOutcome
+from app.application.publication.errors import OperationBusyError, PublicationInfrastructureError, UnknownCommitOutcome
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
 from app.dataModel.artifacts.lifecycle.operation.record import OperationCancelled
 from app.db.repositories.sqlite.artifacts.leaseStore import SqliteArtifactLeases
 from app.db.repositories.sqlite.artifacts.holderStore import SqliteArtifactHolders
+from app.db.models.artifacts.stageAttemptRows import StageGenerationRow
+from app.db.models.artifacts.leaseRows import ArtifactWriterClaimRow
+from app.dataModel.artifacts.staging.stageAttempt import StageBinding, StageBeginInput
+from app.db.repositories.sqlite.artifacts.stageAttemptStore import SqliteStageAttemptStore
 from tests.snapshotCore.support.artifactFixtures import adapters, descriptor
-from tests.snapshotCore.support.fixtures import live_database, run_async
+from tests.snapshotCore.support.fixtures import live_database, run_async, unsafe_update
 
 
 class PublicationDrainBoundaryTests(unittest.TestCase):
+    def test_cancel_final_recheck_rejects_new_persisted_local_and_full_claims(self):
+        async def check():
+            for blocker in ("local", "full"):
+                with self.subTest(blocker=blocker):
+                    async with live_database() as bundle, AsyncExitStack() as claims:
+                        catalog, holders = adapters(bundle)
+                        drain = SqliteStageExecutionDrain(catalog._scopes.access)
+                        leases = SqliteArtifactLeases(catalog._scopes, bundle[-1], bundle[-1]._artifacts, stage_drain=drain)
+                        lease = await leases.open_operation("final-guard", "w1", OperationKind.SNAPSHOT_APPLY, "a" * 64)
+                        reservation = await catalog.reserve(lease, descriptor())
+                        attempts = SqliteStageAttemptStore(catalog._scopes, bundle[-1], catalog, stage_drain=drain)
+                        allowed = await attempts.begin(StageBeginInput(binding=StageBinding(
+                            stage_id="final-stage", lease=lease, artifact=reservation.ref)))
+                        held = await holders.holders(reservation.ref)
+                        transaction = leases._transaction
+                        writer_leases = SqliteArtifactLeases(catalog._scopes, bundle[-1], bundle[-1]._artifacts, stage_drain=drain)
+                        entered = 0
+
+                        @asynccontextmanager
+                        async def inject_before_final(operation_id):
+                            nonlocal entered
+                            entered += 1
+                            if entered == 2:
+                                # The first UOW and the preliminary reads have finished.
+                                # Inject an adversarial admission violation in storage;
+                                # both authority readers still execute their real SQL.
+                                async with catalog._scopes.read_scope() as read:
+                                    self.assertTrue(await drain.is_drained(read, operation_id))
+                                    self.assertFalse(await catalog._writers(read, operation_id))
+                                    admission = await leases._admission(read, operation_id)
+                                self.assertFalse(admission.admission_open)
+                                await unsafe_update(bundle[0], "artifact_lease_events", "event_id", admission.event_id, "admission_open", 1)
+                                try:
+                                    context = writer_leases.writer(reservation) if blocker == "local" else attempts.claim_stage(allowed.permit)
+                                    await claims.enter_async_context(context)
+                                finally:
+                                    await unsafe_update(bundle[0], "artifact_lease_events", "event_id", admission.event_id, "admission_open", 0)
+                            async with transaction(operation_id) as scope:
+                                yield scope
+
+                        with patch.object(leases, "_transaction", inject_before_final), \
+                             patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                            with self.assertRaises(OperationBusyError):
+                                await leases.cancel(lease.operation_id, lease.fence)
+                            self.assertEqual(entered, 2)
+                            append.assert_not_called()
+                        self.assertEqual(await holders.holders(reservation.ref), held)
+                        self.assertIsNone((await bundle[-1].read(lease.operation_id)).terminal)
+                        async with catalog._scopes.read_scope() as read:
+                            if blocker == "local":
+                                self.assertTrue(await catalog._writers(read, lease.operation_id))
+                            else:
+                                self.assertFalse(await drain.is_drained(read, lease.operation_id))
+        run_async(check())
+
+    def test_cancel_second_hold_fence_mismatch_precedes_first_release(self):
+        async def check():
+            async with live_database() as bundle:
+                catalog, holders = adapters(bundle)
+                leases = SqliteArtifactLeases(catalog._scopes, bundle[-1], bundle[-1]._artifacts,
+                    stage_drain=SqliteStageExecutionDrain(catalog._scopes.access))
+                lease = await leases.open_operation("hold-fence", "w1", OperationKind.SNAPSHOT_APPLY, "a" * 64)
+                for ref in (descriptor("first"), descriptor("second")):
+                    await catalog.reserve(lease, ref)
+                record = await bundle[-1].read(lease.operation_id)
+                async with catalog._scopes.read_scope() as read:
+                    rows = []
+                    for ref in record.leased_artifacts:
+                        artifact = await catalog._find(read, ref)
+                        rows.append((await holders._chain(catalog._access, read, artifact.artifact_id))[0])
+                await unsafe_update(bundle[0], "artifact_holder_events", "event_id", rows[1].event_id, "fence", 2)
+                try:
+                    with patch.object(SqliteArtifactHolders, "_chain", wraps=SqliteArtifactHolders._chain) as chain, \
+                         patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                        with self.assertRaisesRegex(ValueError, "operation holds have another fence"):
+                            await leases.cancel(lease.operation_id, lease.fence)
+                        self.assertEqual([call.args[2] for call in chain.await_args_list], [row.artifact_id for row in rows])
+                        append.assert_not_called()
+                    after = await bundle[-1].read(lease.operation_id)
+                    self.assertIsNone(after.terminal)
+                    self.assertEqual(after.leased_artifacts, record.leased_artifacts)
+                finally:
+                    await unsafe_update(bundle[0], "artifact_holder_events", "event_id", rows[1].event_id, "fence", 1)
+        run_async(check())
+
+    def test_cancel_preserves_authority_read_faults_before_any_release(self):
+        async def check():
+            for model in (StageGenerationRow, ArtifactWriterClaimRow):
+                for failed_read in (1, 2):
+                    for error_type in (UnknownCommitOutcome, PublicationInfrastructureError):
+                        with self.subTest(model=model.__name__, failed_read=failed_read, error=error_type.__name__):
+                            async with live_database() as bundle:
+                                catalog, holders = adapters(bundle)
+                                leases = SqliteArtifactLeases(catalog._scopes, bundle[-1], bundle[-1]._artifacts,
+                                    stage_drain=SqliteStageExecutionDrain(catalog._scopes.access))
+                                lease = await leases.open_operation("read-fault", "w1", OperationKind.SNAPSHOT_APPLY, "a" * 64)
+                                ref = descriptor()
+                                await catalog.reserve(lease, ref)
+                                before = await holders.holders(ref)
+                                read = catalog._access.all_rows
+                                failure = error_type("authority read failed")
+                                reads = 0
+
+                                async def fail_read(scope, row_model, *args, **kwargs):
+                                    nonlocal reads
+                                    if row_model is model:
+                                        reads += 1
+                                        if reads == failed_read:
+                                            raise failure
+                                    return await read(scope, row_model, *args, **kwargs)
+
+                                with patch.object(catalog._access, "all_rows", side_effect=fail_read), \
+                                     patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                                    with self.assertRaises(error_type) as caught:
+                                        await leases.cancel(lease.operation_id, lease.fence)
+                                    self.assertIs(caught.exception, failure)
+                                    self.assertEqual(reads, failed_read)
+                                    append.assert_not_called()
+                                self.assertEqual(await holders.holders(ref), before)
+                                self.assertIsNone((await bundle[-1].read(lease.operation_id)).terminal)
+                                async with catalog._scopes.read_scope() as scope:
+                                    admission = await leases._admission(scope, lease.operation_id)
+                                    self.assertIsNotNone(admission)
+                                    self.assertFalse(admission.admission_open)
+        run_async(check())
+
     def test_cancel_failure_after_first_release_rolls_back_all_holds(self):
         async def check():
             async with live_database() as bundle, live_database(bundle[0].path, seed=False) as peer:

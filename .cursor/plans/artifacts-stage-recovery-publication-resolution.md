@@ -191,3 +191,23 @@ Construction sites: PacksWiring.initialize_pack_storage; tests/snapshotCore/supp
 | Проверки реализации | §7: meaningful concurrency/rollback/unknown/identity/consumer tests определены; запуск и PASS не заявляются для отсутствующего runtime |
 
 Вердикт: выявленные локальные противоречия scope/порядка/construction устранены. Реализация зависимой границы пока не принимается: требуется общая сверка reader/full predicate и всех consumers назначенным координатором и пользовательская приёмка пакета. Это точный остаток A; не повод добавлять новые механизмы или повторно выбирать Busy.
+
+### Независимое ревью actual Publication stage1 — 2026-11-29
+
+Статическое чтение actual code, включая уже существующую реализацию; заявления о PASS не использовались как доказательство. Backend и тесты не запускались, код не изменялся. Эта запись фиксирует локальный результат ревью, не меняет принятые контракты и порядок поставки и не заменяет общую приёмку назначенным координатором и пользователем. Предыдущие описания отсутствующего runtime не являются выводом этого ревью.
+
+**OPEN P2 — constructor StageAttemptStore допускает fake full authority через подкласс.** Место: `backend/app/db/repositories/sqlite/artifacts/stageAttemptStore.py:50`, использование reader в `_facts` на строке 70 (номера на момент ревью). Воспроизведение: передать подкласс `SqliteStageExecutionDrain` с настоящим `scopes.access`, переопределив `is_drained()` возвратом `True`; проверка `isinstance` принимает такую зависимость. Последствие: `_facts()` пропускает предусмотренную operation-wide проверку целостности stage facts. Отдельные guards OperationStore/Leases/Holders этим не обходятся: их constructors требуют точный тип. Нарушение: owning resolution §2 C04/C05, «No hot-rebind/no-op drain», и §3 этого плана — authoritative full predicate и fail-fast composition. Критерий закрытия: constructor отвергает подменённый predicate до IO; отдельная negative regression подтверждает отказ. Это finding на общей constructor-границе с Artifacts, не разрешение менять owning код или контракт.
+
+По прочитанному коду подтверждённого дефекта порядка guards/атомарности основных Publication consumers не найдено: finish_preparation, NEW READY→APPLYING, NEW terminal/refusal и operation-holder release/handoff проверяют local/full authority в текущем UOW до своих mutations; cancel выполняет close → full Busy/local wait → final local/full guards, собирает и проверяет найденные активные hold chains/fences до первого release и пишет releases/terminal в одном UOW. Exact terminal replay не требует нового drain; own local cleanup не требует operation-wide drain. Это вывод статического чтения, не runtime PASS.
+
+**OPEN — пробелы проверки слоя F:**
+
+- В двух целевых regression-файлах (`test_publication_drain_boundary.py`, `test_transition_drain.py`) нет отдельного сценария «предварительный drain успешен → на финальной проверке blocker», отдельно local/full. Ошибка второго SQL-read проверяет распространение исключения, но не ветку Busy при изменении predicate.
+- Матрица transition-drain охватывает claim/terminal/refusal, но не handoff: проверить full blocker и authority-read fault до первого destination append, включая caller, который перехватывает отказ и коммитит borrowed UOW.
+- Проверка всех hold chains инъецирует ошибку второго `_chain`; отдельно проверить несовпадающий fence второго hold до первого release.
+- Дополнить constructor-negative coverage подклассом fake drain из finding P2.
+- Runtime/typing и фактическое прохождение регрессий этим ревью не подтверждены.
+
+Содержательность существующих новых регрессий подтверждена чтением: authority-read faults инъецируются на предварительном и финальном чтениях; rollback-тест сначала выполняет первый release, затем бросает исключение и проверяет holds/terminal через второе соединение. Эти проверки не заменяют перечисленные отсутствующие сценарии.
+
+Вне проверки: stage2, recovery после смерти процесса, finalizer, host/OS gates, production binding selection и DAG-ноды. Mock как production binding не предлагается. Общая приёмка этим локальным ревью не объявляется.

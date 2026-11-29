@@ -30,9 +30,62 @@ from tests.snapshotCore.support.artifactLeafRegistration import (
     TestPrepareArtifactNode, TestStageArtifactNode, PREPARE_CONTRACT, STAGE_CONTRACT, register_artifact_leaves,
 )
 from app.application.engine.registration.nodeRegistry import NodeRegistry
+from app.application.engine.runtime.execution.nodeRunner import NodeRunner
+from app.application.engine.runtime.execution.pythonNodeExecutor import PythonNodeExecutor
+from app.application.engine.runtime.validation.contractValidator import ContractValidator
+from app.application.engine.runtime.validation.nodeValidator import NodeValidator
+from app.application.engine.runtime.dag.context.dagContext import DAGContext
+from app.dataModel.engine.dag.identity import ExecutionId, PlanRevision
+from app.dataModel.engine.dag.nodeStatus import NodeStatus
 
 
 class PrepareStageLeafBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def run_independent_leaf(self, node, request, contract):
+        registry = NodeRegistry()
+        register_artifact_leaves(registry)
+        catalog = DAGContext(ExecutionId("artifact-leaf-test"), registry)
+        identity = catalog.begin_attempt(node.id, PlanRevision("test-plan"))
+        return await NodeRunner(ContractValidator(), NodeValidator()).run(
+            node, catalog.read_view(node.id), identity, registry.get(node.id, contract),
+            PythonNodeExecutor(), explicit_input=request)
+
+    async def test_real_runner_prepare_and_independent_stage_keep_local_identity(self):
+        prepare = TestPrepareArtifactNode(id=TestPrepareArtifactNode.id,
+            pipeline=ArtifactPrepareStageOpenPipeline(self.admission, self.builder),
+            output_type=PrepareArtifactOutput[FakePrepared])
+        outcome = await self.run_independent_leaf(prepare,
+            PrepareArtifactInput[FakePrepared](request=self.prepare_request), PREPARE_CONTRACT)
+        self.assertEqual(outcome.status, NodeStatus.SUCCESS)
+        self.assertIs(outcome.output.value.content, self.content)
+        # Independent explicit input, deliberately not a simulated inter-CALL edge.
+        pipeline = create_autospec(ArtifactStageOpenPipeline, instance=True)
+        pipeline.stage.return_value = self.prepared.descriptor
+        stage = TestStageArtifactNode(id=TestStageArtifactNode.id, pipeline=pipeline)
+        outcome = await self.run_independent_leaf(stage, StageInput[FakePrepared](request=self.request), STAGE_CONTRACT)
+        self.assertEqual(outcome.status, NodeStatus.SUCCESS)
+        self.assertEqual(outcome.output.value, self.prepared.descriptor)
+        pipeline.stage.assert_awaited_once()
+        self.assertIs(pipeline.stage.call_args.args[0].prepared, self.prepared)
+        self.assertIs(pipeline.stage.call_args.args[0].prepared.content, self.content)
+
+    async def test_real_runner_preserves_declared_stage_payload_and_rejects_forged_input_before_call(self):
+        failure = ArtifactStageAdmissionRejected(ArtifactStageAdmissionFailure(
+            permit=self.request.permit, code=StageAdmissionCode.GENERATION_ACTIVE))
+        pipeline = create_autospec(ArtifactStageOpenPipeline, instance=True)
+        pipeline.stage.side_effect = failure
+        node = TestStageArtifactNode(id=TestStageArtifactNode.id, pipeline=pipeline)
+        outcome = await self.run_independent_leaf(node, StageInput[FakePrepared](request=self.request), STAGE_CONTRACT)
+        self.assertEqual(outcome.status, NodeStatus.FAILED)
+        self.assertEqual(outcome.error, StageArtifactError(error=failure.error))
+        self.assertIsNone(outcome.output)
+        pipeline.stage.assert_awaited_once()
+        pipeline.stage.reset_mock()
+        forged = StageInput[FakePrepared](request=self.request).model_copy(update={"request": "invalid"})
+        outcome = await self.run_independent_leaf(node, forged, STAGE_CONTRACT)
+        self.assertEqual(outcome.status, NodeStatus.FAILED)
+        self.assertIsNone(outcome.output)
+        pipeline.stage.assert_not_called()
+
     def test_finite_test_registration_accepts_concrete_leaf_contracts(self):
         registry = NodeRegistry()
         register_artifact_leaves(registry)

@@ -7,7 +7,7 @@ from app.dataModel.engine.dag.identity import NodeId, ContractId, ContractVersio
 from app.dataModel.engine.dag.artifacts.prepareArtifact import PrepareArtifactInput, PrepareArtifactOutput, PrepareArtifactError
 from app.dataModel.engine.dag.artifacts.stageArtifact import StageInput, StageArtifactOutput, StageArtifactError
 from tests.snapshotCore.support.fakeSection import FakePrepared
-from tests.dag_typing.fixtures import FakeExecutor
+from app.application.engine.runtime.execution.pythonNodeExecutor import PythonNodeExecutor
 
 
 class TestPrepareArtifactNode(PrepareArtifactNode[FakePrepared]):
@@ -29,5 +29,5 @@ STAGE_CONTRACT = NodeContract(
 
 
 def register_artifact_leaves(registry: NodeRegistry) -> None:
-    registry.register_python(TestPrepareArtifactNode, FakeExecutor, PREPARE_CONTRACT)
-    registry.register_python(TestStageArtifactNode, FakeExecutor, STAGE_CONTRACT)
+    registry.register_python(TestPrepareArtifactNode, PythonNodeExecutor, PREPARE_CONTRACT)
+    registry.register_python(TestStageArtifactNode, PythonNodeExecutor, STAGE_CONTRACT)
