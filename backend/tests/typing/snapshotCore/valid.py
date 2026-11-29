@@ -1,6 +1,8 @@
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from app.db.repositories.sqlite.snapshotCore.operations.terminalCodec import StoredTerminalCodec
 from app.db.repositories.sqlite.snapshotCore.operations.publicationEvidence import SqlitePublicationEvidence
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
+from app.db.repositories.sqlite.artifacts.writerClaims import SqliteArtifactWriterClaims
 """Positive core identity and nominal registry-key contracts (4A1)."""
 
 from app.dataModel.artifacts.references import (
@@ -238,6 +240,7 @@ async def explicit_world_claim(operations: IOperationStore, digest: RevisionHex)
 
 from app.db.database import Database
 from app.application.artifacts.staging.artifactStaging import ArtifactStagingService, TypedArtifactStager
+from app.application.artifacts.staging.artifactReservationVerifier import ArtifactReservationVerifier
 from app.application.artifacts.lifecycle.artifactGc import ArtifactGarbageCollector
 from app.application.artifacts.contracts.stagingPort import IArtifactStaging
 from app.application.artifacts.contracts.holderPort import IArtifactHolders
@@ -266,7 +269,7 @@ def sqlite_composition(db: Database, binding: PublicationResultBinding) -> tuple
     history = SqliteSnapshotHistoryStore(commits, access)
     operations = SqliteOperationStore(commits, access, StoredTerminalCodec(binding=binding),
         SqlitePublicationEvidence(commits, world, players, access), SqliteOperationArtifacts(access),
-        record_model=binding.record_model)
+        record_model=binding.record_model, writer_claims=SqliteArtifactWriterClaims(access), stage_drain=SqliteStageExecutionDrain(access))
     return sqlite_ports(commits, world, players, history, operations)
 
 
@@ -280,7 +283,8 @@ def artifact_application(registry: ArtifactFormatRegistryBinding, catalog: IArti
                          log: ArtifactLifecycleLog, contract: ArtifactFormatContract[bytes]) -> IArtifactStaging:
     ledger = OperationLedger(operations, leases)
     gc = ArtifactGarbageCollector(registry, catalog, holders, log)
-    staging: IArtifactStaging = ArtifactStagingService(registry, catalog, leases, holders, gc, ledger, log)
+    staging: IArtifactStaging = ArtifactStagingService(registry, catalog, leases, holders, gc, ledger, log,
+                                                    verifier=ArtifactReservationVerifier(registry, leases))
     typed: TypedArtifactStager[bytes] = TypedArtifactStager(contract, 1, registry, staging)
     return staging
 
@@ -342,7 +346,7 @@ async def artifact_scope_capabilities(commits: SqlitePublicationCommitStore,
 def artifact_storage_ports(scopes: SqliteArtifactScope, operations: SqliteOperationStore,
                            artifacts: SqliteOperationArtifacts, history: SqliteSnapshotHistoryStore
                            ) -> tuple[IArtifactCatalog, IArtifactHolders, IArtifactLeases]:
-    return SqliteArtifactCatalog(scopes, operations, artifacts), SqliteArtifactHolders(scopes, operations, artifacts, history), SqliteArtifactLeases(scopes, operations, artifacts)
+    return SqliteArtifactCatalog(scopes, operations, artifacts, writer_claims=operations.writer_claims), SqliteArtifactHolders(scopes, operations, artifacts, history, stage_drain=SqliteStageExecutionDrain(scopes.access)), SqliteArtifactLeases(scopes, operations, artifacts, stage_drain=SqliteStageExecutionDrain(scopes.access))
 
 
 from app.dataModel.artifacts.lifecycle.operation.record import OperationCancellationReason, OperationCancelled

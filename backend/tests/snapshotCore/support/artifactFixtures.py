@@ -1,5 +1,6 @@
 """Real SQL setup for 4C3-B; no lease adapter or application lifecycle substitute."""
 
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from hashlib import sha256
 
 from app.dataModel.artifacts.references import ArtifactRef, ArtifactKind, ArtifactFormatRegistry
@@ -19,8 +20,8 @@ from tests.snapshotCore.support.fixtures import STAMP
 def adapters(bundle):
     scopes = SqliteArtifactScope(bundle[1], bundle[2]._access)
     artifacts = bundle[-1]._artifacts
-    return (SqliteArtifactCatalog(scopes, bundle[-1], artifacts),
-            SqliteArtifactHolders(scopes, bundle[-1], artifacts, bundle[4]))
+    return (SqliteArtifactCatalog(scopes, bundle[-1], artifacts, writer_claims=bundle[-1].writer_claims),
+            SqliteArtifactHolders(scopes, bundle[-1], artifacts, bundle[4], stage_drain=SqliteStageExecutionDrain(scopes.access)))
 
 
 def descriptor(name="data", *, rows=False):

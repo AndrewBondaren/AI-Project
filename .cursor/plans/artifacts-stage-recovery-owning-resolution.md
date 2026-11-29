@@ -1,5 +1,19 @@
 # Artifacts — архитектура этапа 1: штатная запись в живом процессе
 
+## Реализация owning-среза — 2026-11-29
+
+Реализованы §6 POJO/errors/authorized diagnostics, M01–M14 и M18–M21, writer/verifier, B/G/A/C/X schema и single-child cleanup. Actual модули соответствуют §1–2; прежние AS-IS/«отсутствует» описания ниже фиксируют baseline до этой реализации. Publication выполняет свой wiring/guards отдельным владельцем; leaseStore local участок передан ему, параллельных правок нет. Production/node/manifest/transport gates этим статусом не закрываются.
+
+Общий owning прогон на текущих реальных fixtures: `python -B -m unittest tests.snapshotCore.storage.artifacts.test_authorized_stage_route tests.snapshotCore.storage.artifacts.test_stage_attempt_contracts tests.snapshotCore.storage.artifacts.test_content_identity tests.snapshotCore.storage.artifacts.test_stage_attempt_store tests.snapshotCore.storage.artifacts.test_stage_attempt_schema tests.snapshotCore.storage.artifacts.test_stage_attempt_cancellation tests.snapshotCore.storage.artifacts.test_live_drain_boundary tests.snapshotCore.storage.artifacts.test_publication_drain_boundary -q` — **32 tests PASS, 31.407s**, Python 3.14.4. Покрыты real test-only SQL_ROWS route, identity/composition rejection, X без C, generation correlation, orphan registration, immutable schema, rollback между seal/completion, lost commit ACK, repeated/direct cancellation и unknown/drain precedence. Два диагностических сообщения asyncio shield относятся к намеренно injected worker faults; assertions проходят. Это scoped evidence, не приёмка всего домена или полного legacy regression/typing набора.
+
+`git diff HEAD` недоступен: `fatal: this operation must be run in a work tree`; изменённые участки проверены прямым чтением. Отдельная независимая приёмка реализации и production gates остаются открыты.
+
+## Приёмка контрактного пакета — 2026-11-29
+
+После общей сверки назначенным DAG-координатором (scoped PASS) пользователь явно ответил «Принимаю». Принят пакет: M18/C06 local reader с сохранением existing query/validation; M12/M13 full predicate; required constructor wiring, включая nested catalogs; полный Publication §5 consumer inventory и same-UOW guards; выбранный cancel full Busy/local wait; M07/M14 atomic seal + completion. Также сверены исходы §3 (X без C, mismatch generation, historical completion) и порядок §8: контрактные типы/errors перед зависимыми store/public methods, writer activation после guards.
+
+Для перечисленного пакета повторная приёмка reader/wiring не требуется: нижние исторические PROPOSED/OPEN формулировки о необходимости именно этой сверки и пользовательского принятия закрыты этим решением. Нормативные signatures и scope не изменены. Production binding, authorized consumer/manifest/node/transport mapping и CallOutcomeUnknown остаются отдельными gates. Это приёмка архитектурных контрактов, не runtime PASS, не приёмка всего домена и не отдельное поручение начать код. Новые lifecycle/recovery/Stage-2 механизмы не разрешены.
+
 ## Возврат решения Artifacts — 2026-11-29
 
 По прямому поручению пользователя восстановлено решение §7: после confirmed close admission незавершённый full-stage claim даёт OperationBusyError без ожидания, снятия holds и записи terminal, в том числе при здоровом работающем owner. Для local-only writers сохраняется ожидание; перед окончательным release local/full guards повторяются в одном UOW. Unknown/fault predicate сохраняет исходную категорию. Предыдущая правка об ожидании живого full owner отменена; дополнительное различение живого и завершившегося owner и связанный OPEN не требуются. Возврат этого решения не означает runtime PASS или приёмки всего архитектурного пакета. Автоматический recovery/retry не добавляется.
@@ -7,6 +21,8 @@
 Актуализировано 2026-11-29. Единая актуальная редакция owning-плана. Статус: архитектурный пакет на приёмку, НЕ runtime PASS. Эта редакция заменяет накопленные варианты методов внутри документа. **Единственный нормативный перечень методов и constructors — §2**; ниже только ссылки на M/C и описание поведения. Код и SQL этой правкой не меняются.
 
 ## 1. Архитектура, scope и критерий приёмки
+
+Остаточная междоменная граница зафиксирована 2026-11-29 в [Publication §1, «Фиксированная граница согласования»](artifacts-stage-recovery-publication-resolution.md#фиксированная-граница-согласования--2026-11-29): только M18/C06 local reader, M12/M13 full predicate, required constructor wiring, полный consumer inventory guards и совместимость M07/M14 atomic seal. Новый домен lifecycle, recovery service, owner-status механизм и новые ноды не вводятся. Нормативные owning signatures остаются в §2 этого документа, Publication consumers — в §5 смежного плана; запись ссылки не означает полученной общей приёмки или runtime PASS.
 
 В scope: continuous full claim, два existing local участка, atomic seal/completion, штатная конкуренция, cancellation/repeated cancellation, ранние отказы и unknown SQL outcome. Process death/restart takeover — OUT. Windows-specific gate/process-object решения отклонены пользователем; Linux primitive вместо них автоматически не назначается. Finalizer, successor generation, stage-2 local link/prohibition и новый cancellation workflow не являются зависимостями этапа 1.
 
@@ -31,6 +47,23 @@
 | Publication lifecycle consumers и commit store/driver/registry | Existing operation ownership, ACK/quarantine; согласуемые full guards | Нет foreign public calls или второго coordinator; guards в owning UOW |
 
 Actual writer пока принимает lease и не имеет full context. Actual local cleanup и worker join существуют, но нуждаются в адресной error-boundary дельте §5. Stage store/drain и scoped seal/completion в проверенном runtime отсутствуют. Наличие local tests не подтверждает target full lifetime.
+
+### Сверка контрактов с actual — 2026-11-29
+
+Это карта статусов и источников, не второй перечень signatures. Новые методы объявлены только в §2; существующие неизменяемые контракты читаются из указанных модулей.
+
+| Граница | Проверенный источник | Actual / target / остаток |
+|---|---|---|
+| Prepare и lease-based stage | application/artifacts/staging/artifactOpenPipeline.py; artifactStageWriter.py | Prepare реализован; actual stage принимает ArtifactStageInput с lease и передаёт lease/prepared writer. M03/M04 с permit — изменение публичного входа, ещё не implemented; consumer cutover отдельно, автоматического преобразования lease в permit нет |
+| Existing typed diagnostics | application/artifacts/staging/artifactInputAdmission.py; dataModel/artifacts/staging/stageInput.py | Actual stage строит prepared.content через CheckedPath/FieldRef с owners ArtifactStageInputBase → PreparedArtifactBase, format — prepared. Старое утверждение «actual stage всегда возвращает content» больше не актуально. Это чтение кода, не runtime/canonical PASS нового authorized root |
+| Authorized POJO/Error | §6; artifacts-stage-recovery-fields-review.md §§1–4 | Fields дал scoped PASS TARGET roots/aggregation; ArtifactAuthorizedStageInput, permit и новый aggregate ещё proposed. Старое замечание review о двух target carriers устранено единой таблицей §6; manifest closure/transport/tests не объявляются закрытыми |
+| Local reader | db/repositories/sqlite/artifacts/catalogStore.py::_writers; Publication §§2–3 | Actual query живёт в catalog; M18/C06 — перенос этого query/validator, а не новый механизм. Сохраняются оба optional filters, ORDER BY artifact_id/operation_id/fence/event_seq, chain validation и existing ArtifactWriterClaimRow |
+| Full authority / atomic seal | actual artifactStageWriter.py, catalogStore.py::seal; Publication §6 | Actual writer имеет два local участка, actual seal открывает свою transaction. M06–M14, stage facts и shared verifier отсутствуют; target full claim до reserve, scoped seal/completion одним UOW, не standalone seal затем evidence |
+| Lifecycle consumers / composition | Publication §§3–5, 7; actual operationStore.py, leaseStore.py, holderStore.py | Конкретный inventory и required constructors предъявлены. Остаток — совместная приёмка соответствия этого inventory actual callers и реализация guards, не поиск нового lifecycle domain или вариантов cancel |
+| Cancel | actual application/artifacts/storage/artifactLeases.py и leaseStore.py; Publication §4; §7 ниже | Signature/OperationRecord сохранены; actual ждёт local writers. Full Busy выбран пользователем, ещё не runtime. При реализации обновить existing interface docstring, чтобы «drain before cancelling» не обещало ожидание full claim; успешный OperationCancelled по-прежнему подтверждает release |
+| DAG transport | dag-artifacts-identity-transport.md; gen-dag-artifacts-node-contracts.md | Identity/manifest/concrete mapping и CallOutcomeUnknown сверяются отдельно координатором. Старый lease-based node input не становится permit-based автоматически; эти вопросы не расширяют local-reader/guard пакет |
+
+Локальная сверка поддерживает reuse local reader и отсутствие constructor cycle. Она не заменяет назначенного координатора и решение пользователя по общей цепочке. Historical этап-2 contracts и старые замечания о прежнем runtime не переопределяют перечисленный actual/target статус.
 
 ## 2. Единственный перечень методов и composition
 
@@ -58,7 +91,8 @@ Actual writer пока принимает lease и не имеет full context.
 | M18 | SqliteArtifactWriterClaims.read_active(scope: CommitReadScope \| CommitScope, operation_id: EntityUid \| None = None, artifact_id: EntityUid \| None = None) -> tuple[ArtifactWriterClaimRow, ...], async | Internal read-only existing local-chain semantics; operation-wide call задаёт только operation_id |
 | M19 | SqliteOperationStore.writer_claims -> SqliteArtifactWriterClaims, read-only property | Concrete composition dependency, не public domain API |
 | M20 | SqliteArtifactWriterClaims.access -> ScopedSqliteAccess, read-only property | Concrete identity check; без setter |
-| C01 | ArtifactStageWriter(contract, registry, catalog, admission, log, *, attempts: IStageAttemptStore, verifier: ArtifactReservationVerifier) | Existing typed dependencies + required additions |
+| M21 | IStageAttemptStore.assert_write_binding(catalog: IArtifactCatalog, admission: object) -> None | Internal synchronous composition check; SQLite requires catalog identity and existing catalog/admission graph; PublicationInfrastructureError before IO |
+| C01 | ArtifactStageWriter(contract, registry, catalog, admission, log, *, attempts: IStageAttemptStore, verifier: ArtifactReservationVerifier) | Existing typed dependencies + required additions; M21 before IO covers attempts/catalog/admission |
 | C02 | ArtifactReservationVerifier(registry: ArtifactFormatRegistryBinding, admission: IArtifactWriteAdmission) | Stateless |
 | C03 | ArtifactStagingService(registry, catalog, leases, holders, gc, ledger, log, *, verifier: ArtifactReservationVerifier) | Existing facade with shared verifier |
 | C04 | SqliteStageAttemptStore[R](scopes: SqliteArtifactScope, operations: SqliteOperationStore[R], catalog: SqliteArtifactCatalog, *, stage_drain: IStageExecutionDrain) | SQL only |
@@ -71,7 +105,7 @@ Actual writer пока принимает lease и не имеет full context.
 
 C01/C03 require verifier registry/admission identity. C04/leases/catalog use same scopes/access/operations/coordinator; stateless drain wrappers need not be singleton, but their access/registry must match. No hot-rebind/no-op drain. Assembly: access/scopes → C05 full drain + C06 local reader → C07 operations → C08 catalogs → C04 attempts / C09 leases / C10 holders → backend/registry → verifier/writer/service. C07/C08 проверяют через M20 reader.access is consumer access и общий registry/coordinator; C08 дополнительно требует reader is operations.writer_claims. Оба nested constructors C09/C10 передают M19 в создаваемый catalog. Reader не зависит от operations/catalog: обратного constructor/import цикла нет. Stage store использует готовый catalog, не получает backend и не копирует local query. Existing H2 record-model/codec/result-binding identities сохраняются. Constructor mismatch → fail-fast TypeError/ValueError по existing policy до IO; runtime scope checks не заменяются assembly checks.
 
-Cutover local query: existing catalog._writers делегирует M18; прежний query/validator удаляется из catalog в той же правке. Filters/order/ArtifactWriterClaimRow и operation-wide охват всех fences сохраняются. В NEW lifecycle transitions Publication вызывает M18 и M13 в том же write scope до mutations; terminal replay не приобретает новые effects. Release собственного local/full claim не требует operation-wide drain. Это синхронизированное предложение Artifacts/Publication, не объявление общей приёмки. Required dependencies без defaults передаются в PacksWiring.initialize_pack_storage, live_database, artifactFixtures.adapters, typing sqlite_composition и direct constructors; полный inventory callers повторить перед реализацией. Exact complete lifecycle consumer coverage остаётся на общей приёмке.
+Cutover local query: existing catalog._writers делегирует M18; прежний query/validator удаляется из catalog в той же правке. Filters/order/ArtifactWriterClaimRow и operation-wide охват всех fences сохраняются. В NEW lifecycle transitions Publication вызывает M18 и M13 в том же write scope до mutations; terminal replay не приобретает новые effects. Release собственного local/full claim не требует operation-wide drain. Это синхронизированное предложение Artifacts/Publication, не объявление общей приёмки. Required dependencies без defaults передаются в PacksWiring.initialize_pack_storage, live_database, artifactFixtures.adapters, typing sqlite_composition и direct constructors; полный inventory callers повторить перед реализацией. Единственный consumer inventory guards — [Publication §5](artifacts-stage-recovery-publication-resolution.md#5-consumer-inventory-и-scoped-order): finish_preparation/cancel, OperationHolder release/handoff, NEW claim_publication и terminal через _save, плюс явно исключённые own releases/seal/GC. Здесь не создаётся альтернативный список требований. Inventory предъявлен; полнота покрытия actual callers и same-UOW wiring ещё проходят общую приёмку.
 
 Legacy service seal retains its signature and local context, invokes M05 and existing standalone catalog seal. Standalone catalog seal delegates M14; M07 invokes M14 within its own UOW. Only one implementation of seal predicates. Constructors callers in tests/staging and typing composition must be re-inventoried before code; no guessed production factory or default backend.
 
@@ -80,6 +114,8 @@ Legacy service seal retains its signature and local context, invokes M05 and exi
 DAG → M01 → permit through DAG → M03 → pure admission/descriptor → M04 → M06 → reserve → backend-owned first local acquisition/write/temp cleanup/release → second existing local acquisition → M05 → M07/M14 + completion → second local release → M11/M10 → result/log. В этом target stage trace нет вызова чужого public service. Existing facade M17→M15 описан отдельно в §7 и не доказывает приёмку нового DAG маршрута. Same content/PreparedArtifact validation and identity remain owning requirements; Engine mapping/registration is separately accepted.
 
 Full claim exists before reserve and across the gap between local contexts. It does not keep a SQL transaction open over physical IO. No stage-2 local/full joint release, finalizer or prohibition. Hold release belongs to operation lifecycle, not full cleanup.
+
+M04 сохраняет actual require_standalone и runtime backend/admission identity check до первого SQL/effect, включая M06; pure admission/descriptor идут раньше. Permit не разрешает ambient borrowing. M07 открывает один owning UOW, M14 использует переданный scope без нового commit; legacy standalone seal делегирует тому же M14 в своей transaction. Existing holder-protected verify/GC не получают новый OS lock или full-drain precondition. Close раньше seal → owning refusal; seal раньше close → historical completion, но operation holds освобождаются только после полного drain. Эти порядки согласованы с Publication §6, а не являются новым маршрутом DAG.
 
 | Failure point | Required outcome |
 |---|---|
@@ -93,7 +129,24 @@ Full claim exists before reserve and across the gap between local contexts. It d
 | Seal rollback/unknown | Earlier physical effects may remain. Preserve commit category, no false ref/compensation |
 | Confirmed seal, later cleanup/log fault | Historical completion preserved; no false rollback/unknown seal |
 
-M01/M02 first validate persisted integrity then immutable binding. Historical completion is returned before current closed/cancel refusal, and is not current retention. Initial unconsumed permit can be returned only with current writable authority. Consumed incomplete generation returns Unresolved; M02 never issues successor. Unknown/IO faults are not Unresolved. Stable caller stage_id and exact binding before effects remain caller responsibilities, not a new allocator in Artifacts.
+M01/M02 first validate persisted integrity then immutable binding. Для M02 совпадение requested generation с зарегистрированной — обязательная корреляция до выдачи historical completion: completion другой generation не отвечает запросу. Exact historical completion возвращается до current closed/cancel refusal и не означает current retention. При отсутствии exact completion проверяется current operation authority; только затем применяются строки состояния ниже. Initial unconsumed permit выдаётся только при current writable authority. M02 never issues successor. Unknown/IO faults are not Unresolved. Stable caller stage_id and exact binding before effects remain caller responsibilities, not a new allocator in Artifacts.
+
+### Исходы существующих stage facts
+
+Обозначения B/G/A/C/X определены в §4. Таблица уточняет только уже объявленные результаты/коды §6, не вводит типов, переходов или повторного исполнения. Malformed input отклоняется construction validation; persisted corruption/unknown сохраняют категории; binding conflict — StageBindingRejected. Для M03 сначала выполняются pure admission/descriptor checks; ниже — durable admission M06/M08 после их успеха. Current lease refusal M03 сохраняет ArtifactLeaseRefused и имеет приоритет над строками consumption. Для M01/M02 current cancelled/stale-fence/closed refusal сохраняется при отсутствии exact completion; строки с writable применяются после этой проверки.
+
+| Проверенные facts / запрос | M01 begin / M02 recover | M03 stage: consumption |
+|---|---|---|
+| B/G отсутствуют; current writable authority | M01 регистрирует B/G generation 1 и возвращает Allowed; M02 — Unresolved(STAGE_UNTRACKED), без регистрации | ArtifactStageAdmissionRejected(PERMIT_UNREGISTERED), без acquisition |
+| B/G существуют; requested generation не равна G | M02 — Refused(STALE_STAGE_ATTEMPT), даже если C существует для G; у M01 нет generation во входе | При writable authority — ArtifactStageAdmissionRejected(GENERATION_STALE) |
+| Exact C существует, X отсутствует или присутствует | M01/M02 — Confirmed с generation из exact C; для M02 после проверки корреляции выше, до current closed/cancel refusal | При writable authority — ArtifactStageAdmissionRejected(GENERATION_COMPLETED); иначе existing lease refusal. Ref не переиздаётся через stage |
+| Exact B/G, нет A/C/X; current writable authority | Allowed с тем же зарегистрированным permit; без нового G | Одно acquisition A; затем existing write path |
+| Exact A, нет C/X; current writable authority | Unresolved(ATTEMPT_NOT_QUIESCENT) | ArtifactStageAdmissionRejected(GENERATION_ACTIVE); второго writer нет |
+| Exact A/X, нет C; current writable authority | Unresolved(INSUFFICIENT_EVIDENCE): drain подтверждён, успешного stage нет | ArtifactStageAdmissionRejected(GENERATION_STALE): permit уже потреблён и execution завершена; повторное consumption запрещено |
+
+GENERATION_STALE здесь означает непригодность permit для нового consumption: несовпадающая generation либо завершённая без C уже потреблённая execution. GENERATION_ACTIVE относится только к A без C/X; наличие X не называется активной execution. При closed/cancel authority состояние A/X без C не разрешает reopen/retry и возвращает соответствующий existing refusal, а не Allowed. Concurrent begin/consumption проверяет эти же facts в owning UOW: один A, проигравший caller получает исход по подтверждённым facts; unknown commit не становится разрешением повторить запись.
+
+Проверки таблицы: recover generation 2 при C generation 1 → STALE_STAGE_ATTEMPT; exact C после cancel → historical Confirmed; A/X без C при writable → begin/recover INSUFFICIENT_EVIDENCE, stage GENERATION_STALE без effects; тот же случай при closed → refusal. Это проверки существующих контрактов данного среза, не отдельный recovery этап.
 
 ## 4. Persistence этапа 1 — самостоятельная схема B/G/A/C/X
 
@@ -223,14 +276,15 @@ Admission сначала собирает content → format через Validato
 ## 8. Проверки, implementation order, remaining OPEN
 
 1. Architecture acceptance: §2 exact boundaries, §4 stage-1 facts, §5 cancellation, §6 POJO/error closure and §7 public behavior/complete lifecycle guard wiring.
-2. Extract M18/C06 без смены existing query semantics; C07/C08/M19 composition и caller cutover без дубля query/default reader. Implement rows/constraints + stage store/drain using existing UOW; meaningful uniqueness/integrity/rollback/unknown tests.
-3. Implement M06/M08–M11 and local/backend drain error boundaries; repeated/direct task cancellation and early no-reservation cases.
-4. Implement M14/M07 и lifecycle local/full guards в согласованных transition UOW, shared verifier/composition, затем target public writer. Нельзя активировать full writer до подключения guards ко всем затронутым lifecycle consumers. Both local lifetimes and full gap protection must be tested; foreign reader/access rejection, corrupt/historical local claims, NEW transition refusal и own-claim release без self-deadlock обязательны.
-5. Consumer cutover/registration separately; no production binding inferred from BLOB/test.rows.
+2. Реализовать уже перечисленные §6 input/permit/result/error POJO и carriers до зависящих от них store/public methods. Проверить existing invariants, typed paths/aggregation и Python/JSON validation; таблица исходов §3 задаёт ожидаемые результаты. Это порядок поставки существующего scope, без новых DTO. Manifest/route acceptance не подменяется локальной validation.
+3. Extract M18/C06 без смены existing query semantics; C07/C08/M19 composition и caller cutover без дубля query/default reader. Implement rows/constraints + stage store/drain using existing UOW; meaningful uniqueness/integrity/rollback/unknown tests.
+4. Implement M01/M02 и M06/M08–M11 по таблице §3, local/backend drain error boundaries; repeated/direct task cancellation and early no-reservation cases.
+5. Implement M14/M07 и lifecycle local/full guards в согласованных transition UOW, shared verifier/composition, затем target public writer. Нельзя активировать full writer до подключения guards ко всем затронутым lifecycle consumers. Both local lifetimes and full gap protection must be tested; foreign reader/access rejection, corrupt/historical local claims, NEW transition refusal и own-claim release без self-deadlock обязательны.
+6. Consumer cutover/registration separately; no production binding inferred from BLOB/test.rows.
 
 Existing tests found: test_leases.test_twice_cancelled_writer_waits_for_blocked_begin_and_rollback; test_staging.test_cancel_drains_claim_and_gc_retains_until_release; test_staging.test_cancel_drains_repeatedly_cancelled_placement_before_gc. Not run by this plan consolidation; they do not prove absent full mechanism.
 
-OPEN: general acceptance of new public POJO and stable caller mapping; exact lifecycle consumer/SQL guard coverage и общая приёмка реализации выбранного cancel behavior; runtime tests of new store/seal/error boundaries. Выбор Busy не переоткрывается. No runtime/code-go inferred from documentation. CRUD scope: create immutable stage facts, read observation, no update/delete; no new settings. Full domain ARCH-0 is not claimed.
+OPEN текущего reader/guard пакета: общая сверка предъявленного Publication §5 inventory с actual callers, required assembly и same-UOW guard/seal/error compatibility. Выбор Busy, отсутствие нового lifecycle domain и process-death OUT не переоткрываются. Отдельные public/route gates: §6 new authorized POJO/manifest/consumer migration, stable caller mapping, identity и CallOutcomeUnknown; их нельзя выдавать за отсутствие local-reader контракта. Runtime tests new store/seal/error boundaries ещё не выполнены. No runtime/code-go inferred from documentation. CRUD scope: create immutable stage facts, read observation, no update/delete; no new settings. Full domain ARCH-0 is not claimed.
 
 ## Исторические ссылки
 

@@ -1,6 +1,7 @@
 """Application lifecycle with controlled ports and with SQLite-backed BLOB storage."""
 
 import asyncio
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -15,6 +16,9 @@ from app.application.artifacts.lifecycle.artifactGc import ArtifactGarbageCollec
 from app.application.artifacts.logging.artifactLog import ArtifactLifecycleLog
 from app.application.artifacts.registry.artifactRegistry import ArtifactFormatRegistryBinding
 from app.application.artifacts.staging.artifactStaging import ArtifactStagingService, TypedArtifactStager
+from app.application.artifacts.staging.artifactReservationVerifier import ArtifactReservationVerifier
+from app.application.artifacts.lifecycle.leaseErrors import ArtifactLeaseRefused
+from app.dataModel.artifacts.lifecycle.leaseFailure import ArtifactLeaseFailureCode
 from app.application.publication.contracts.operationStore import IOperationStore
 from app.application.publication.errors import OperationBusyError, PublicationInfrastructureError, UnknownCommitOutcome
 from app.application.publication.service.operationLedger import OperationLedger
@@ -151,7 +155,8 @@ class ArtifactStagingTests(unittest.TestCase):
         self.log.create_gc_failure.side_effect = ArtifactLifecycleLog.create_gc_failure
         self.gc = ArtifactGarbageCollector(self.registry, self.state, self.state, self.log)
         self.service = ArtifactStagingService(self.registry, self.state, self.state, self.state,
-                                             self.gc, self.ledger, self.log)
+                                             self.gc, self.ledger, self.log,
+                                             verifier=ArtifactReservationVerifier(self.registry, self.state))
         self.stager = TypedArtifactStager(self.contract, 1, self.registry, self.service)
 
     def test_stage_finish_and_ready_inactive_retention(self):
@@ -181,7 +186,8 @@ class ArtifactStagingTests(unittest.TestCase):
             self.assertEqual((await self.service.recover("op")).leased_artifacts, (ref,))
             # Recreate application facade; durable bytes + reservation suffice for seal.
             restarted = ArtifactStagingService(self.registry, self.state, self.state, self.state,
-                                                self.gc, self.ledger, self.log)
+                                                self.gc, self.ledger, self.log,
+                                                verifier=ArtifactReservationVerifier(self.registry, self.state))
             reservation = StagingReservation(artifact_id="artifact", lease=self.state.lease, ref=ref)
             self.assertEqual(await restarted.seal(reservation), ref)
         run_async(check())
@@ -416,7 +422,7 @@ class SqliteBlobFixture:
     """Compose production adapters against the fixture database and its BLOB directory."""
     def __init__(self, bundle):
         self.catalog, self.holders = adapters(bundle)
-        self.leases = SqliteArtifactLeases(self.catalog._scopes, bundle[-1], bundle[-1]._artifacts)
+        self.leases = SqliteArtifactLeases(self.catalog._scopes, bundle[-1], bundle[-1]._artifacts, stage_drain=SqliteStageExecutionDrain(self.catalog._scopes.access))
         contract = ArtifactFormatContract(key=RegistryKey[ArtifactFormatRegistry]("test.blob"),
             kind=ArtifactKind.BLOB, supported_versions=frozenset({1}), content_model=bytes,
             encode=lambda data: data, decode=lambda data, version: data)
@@ -426,7 +432,8 @@ class SqliteBlobFixture:
         log = ArtifactLifecycleLog()
         self.ledger = OperationLedger(bundle[-1], self.leases)
         gc = ArtifactGarbageCollector(registry, self.catalog, self.holders, log)
-        self.service = ArtifactStagingService(registry, self.catalog, self.leases, self.holders, gc, self.ledger, log)
+        self.service = ArtifactStagingService(registry, self.catalog, self.leases, self.holders, gc, self.ledger, log,
+                                             verifier=ArtifactReservationVerifier(registry, self.leases))
         self.stager = TypedArtifactStager(contract, 1, registry, self.service)
 
     async def open(self, op):
@@ -462,7 +469,8 @@ class SqliteBlobLifecycleTests(unittest.TestCase):
                                     self.fail("cancel completed while the placement still held a writer")
                                 try:
                                     await a.leases.assert_writable(lease)
-                                except ValueError:
+                                except ArtifactLeaseRefused as error:
+                                    self.assertIs(error.failure.code, ArtifactLeaseFailureCode.ADMISSION_CLOSED)
                                     break
                                 await asyncio.sleep(.002)
                         stage.cancel()

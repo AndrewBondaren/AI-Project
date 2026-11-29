@@ -4,6 +4,8 @@ from dataclasses import replace
 from pydantic import TypeAdapter
 
 from app.application.publication.errors import PublicationInfrastructureError
+from app.application.artifacts.storage.stageAttemptStore import IStageExecutionDrain
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from app.application.worldSnapshot.validation.retentionClosure import retention_closure
 from app.application.worldSnapshot.contracts.commitScope import CommitReadScope, CommitScope
 from app.dataModel.artifacts.references import ArtifactRef
@@ -36,8 +38,13 @@ class SqliteArtifactHolders:
     """
 
     def __init__(self, scopes: SqliteArtifactScope, operations: SqliteOperationStore,
-                 artifacts: SqliteOperationArtifacts, history: SqliteSnapshotHistoryStore) -> None:
-        self._catalog = SqliteArtifactCatalog(scopes, operations, artifacts)
+                 artifacts: SqliteOperationArtifacts, history: SqliteSnapshotHistoryStore,
+                 *, stage_drain: IStageExecutionDrain) -> None:
+        if type(stage_drain) is not SqliteStageExecutionDrain or stage_drain.access is not scopes.access:
+            raise ValueError("holder full-stage drain must share access")
+        self._stage_drain = stage_drain
+        self._catalog = SqliteArtifactCatalog(scopes, operations, artifacts,
+                                              writer_claims=operations.writer_claims)
         if history._commits is not scopes.commits or history._access is not scopes.access:
             raise ValueError("holder/history must share coordinator and access")
         self._scopes, self._operations, self._artifacts, self._history = scopes, operations, artifacts, history
@@ -222,8 +229,9 @@ class SqliteArtifactHolders:
                 raise ValueError("unknown held artifact")
             if isinstance(holder, OperationHolder):
                 await self._catalog._lease(scope, holder.lease, writable=False)
-                if any(c.fence == holder.lease.fence for c in await self._catalog._writers(scope, operation_id=holder.lease.operation_id)):
+                if await self._catalog._writers(scope, operation_id=holder.lease.operation_id):
                     raise ValueError("operation writers must drain before release")
+                await self._stage_drain.assert_drained(scope, holder.lease.operation_id)
             await self._append(self._access, scope, await self._template(scope, artifact.artifact_id, holder), False)
 
     async def handoff(self, scope: CommitScope, lease: OperationLeaseRef,
@@ -242,6 +250,7 @@ class SqliteArtifactHolders:
                 raise ValueError("handoff requires a claimed publication operation")
             if await self._catalog._writers(scope, operation_id=lease.operation_id):
                 raise ValueError("handoff requires drained writers")
+            await self._stage_drain.assert_drained(scope, lease.operation_id)
             planned: dict[ArtifactRef, list[SnapshotHolder]] = {}
             for snapshot in snapshots:
                 metadata = await self._history.read(snapshot, scope=scope.read_scope)

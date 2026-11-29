@@ -3,14 +3,15 @@
 from pydantic import BaseModel
 
 from app.application.artifacts.staging.artifactDescriptor import ArtifactDescriptorBuilder
+from app.application.artifacts.staging.artifactInputAdmission import ArtifactInputAdmission
 from app.application.artifacts.staging.artifactStageWriter import ArtifactStageWriter
 from app.dataModel.artifacts.references import ArtifactRef
 from app.dataModel.artifacts.staging.preparedArtifact import ArtifactPrepareStageInput, PreparedArtifact
-from app.dataModel.artifacts.staging.stageInput import ArtifactStageInput
+from app.dataModel.artifacts.staging.stageInput import ArtifactAuthorizedStageInput
 
 
 class ArtifactPrepareStageOpenPipeline[C: bytes | BaseModel]:
-    def __init__(self, admission: object, descriptors: ArtifactDescriptorBuilder[C]) -> None:
+    def __init__(self, admission: ArtifactInputAdmission[C], descriptors: ArtifactDescriptorBuilder[C]) -> None:
         self._admission, self._descriptors = admission, descriptors
 
     def prepare_stage(self, request: ArtifactPrepareStageInput[C]) -> PreparedArtifact[C]:
@@ -19,11 +20,11 @@ class ArtifactPrepareStageOpenPipeline[C: bytes | BaseModel]:
 
 
 class ArtifactStageOpenPipeline[C: bytes | BaseModel]:
-    def __init__(self, admission: object, descriptors: ArtifactDescriptorBuilder[C],
+    def __init__(self, admission: ArtifactInputAdmission[C], descriptors: ArtifactDescriptorBuilder[C],
                  writer: ArtifactStageWriter[C]) -> None:
         self._admission, self._descriptors, self._writer = admission, descriptors, writer
 
-    async def stage(self, request: ArtifactStageInput[C]) -> ArtifactRef:
-        request = self._admission.stage(request)
-        self._descriptors.check(request.prepared)
-        return await self._writer.write(request.lease, request.prepared)
+    async def stage(self, request: ArtifactAuthorizedStageInput[C]) -> ArtifactRef:
+        request = self._admission.authorized_stage(request)
+        self._descriptors.check_authorized(request.prepared)
+        return await self._writer.write(request.permit, request.prepared)

@@ -9,6 +9,9 @@ from app.application.artifacts.registry.artifactRegistry import ArtifactFormatRe
 from app.dataModel.artifacts.references import ArtifactRef
 from app.dataModel.artifacts.staging.preparedArtifact import PreparedArtifact, PreparedArtifactBase
 from app.dataModel.artifacts.staging.stageInput import ArtifactStageInputBase
+from app.dataModel.artifacts.staging.stageInput import ArtifactAuthorizedStageInputBase
+from app.dataModel.artifacts.staging.stageAttempt import ArtifactStageInputFailure
+from app.application.artifacts.staging.stageAttemptErrors import ArtifactStageInputRejected
 from app.dataModel.artifacts.staging.inputErrors import ArtifactInputError, ArtifactInputIssue, ArtifactInputIssueCode
 from app.dataModel.fields.checkedPath import CheckedPath
 from app.dataModel.fields.fieldRef import FieldRef
@@ -50,3 +53,15 @@ class ArtifactDescriptorBuilder[C: bytes | BaseModel]:
             raise ArtifactInputRejected(ArtifactInputError(issues=(ArtifactInputIssue(
                 code=ArtifactInputIssueCode.DESCRIPTOR_MISMATCH, path=path,
                 message="prepared artifact descriptor differs from content"),)))
+
+    def check_authorized(self, prepared: PreparedArtifact[C]) -> None:
+        descriptor: FieldRef[PreparedArtifactBase, ArtifactRef] = FieldRef(
+            lambda: PreparedArtifactBase, lambda value: value.descriptor)
+        if self.build(prepared.content) != descriptor.select(prepared):
+            path = (CheckedPath.root(ArtifactAuthorizedStageInputBase)
+                .field(FieldRef(lambda: ArtifactAuthorizedStageInputBase, lambda value: value.prepared))
+                .field(descriptor).freeze())
+            raise ArtifactStageInputRejected(ArtifactStageInputFailure(
+                fields=ArtifactInputError(issues=(ArtifactInputIssue(
+                    code=ArtifactInputIssueCode.DESCRIPTOR_MISMATCH, path=path,
+                    message="prepared artifact descriptor differs from content"),)), binding=None))

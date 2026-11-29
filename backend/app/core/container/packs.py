@@ -1,5 +1,6 @@
 """World-map pack wiring: paths/io factories and read facades."""
 
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from threading import RLock
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from app.db.repositories.sqlite.regionStateRepository import SqliteRegionStateRe
 from app.db.repositories.sqlite.artifacts.access.artifactScope import SqliteArtifactScope
 from app.db.repositories.sqlite.artifacts.leaseStore import SqliteArtifactLeases
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
+from app.db.repositories.sqlite.artifacts.writerClaims import SqliteArtifactWriterClaims
 from app.db.repositories.sqlite.shared.access.scopedAccess import ScopedSqliteAccess
 from app.db.repositories.sqlite.shared.capabilities.scopeRegistry import SqliteScopeRegistry
 from app.db.repositories.sqlite.shared.transactions.transactionDriver import SqliteTransactionDriver
@@ -86,8 +88,9 @@ class PacksWiring:
             artifacts = SqliteOperationArtifacts(access)
             evidence = SqlitePublicationEvidence(commits, SqliteWorldPublicationStore(commits, access),
                                                  SqlitePlayerPublicationStore(commits, access), access)
-            operations = SqliteOperationStore(commits, access, StoredTerminalCodec(), evidence, artifacts)
-            leases = SqliteArtifactLeases(SqliteArtifactScope(commits, access), operations, artifacts)
+            operations = SqliteOperationStore(commits, access, StoredTerminalCodec(), evidence, artifacts,
+                                             writer_claims=SqliteArtifactWriterClaims(access), stage_drain=SqliteStageExecutionDrain(access))
+            leases = SqliteArtifactLeases(SqliteArtifactScope(commits, access), operations, artifacts, stage_drain=SqliteStageExecutionDrain(access))
             registry = ArtifactFormatRegistryBinding()
             root = Path(self._db.path).resolve().parent / "artifacts"
             self.register_manifest_format(registry, root, leases, max_bytes=settings.manifest_max_bytes)

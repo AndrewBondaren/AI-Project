@@ -2,6 +2,9 @@
 
 import sqlite3
 import unittest
+from app.application.artifacts.lifecycle.leaseErrors import ArtifactLeaseRefused
+from app.dataModel.artifacts.lifecycle.leaseFailure import ArtifactLeaseFailureCode
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from tests.snapshotCore.support.fixtures import new_database, stage, close_writers, insert, operation
 from app.application.publication.errors import PublicationInfrastructureError
 from app.dataModel.artifacts.lifecycle.holders import OperationHolder
@@ -94,10 +97,11 @@ class ArtifactAdmissionReadTests(unittest.TestCase):
                     with self.subTest(table="lease", column=column):
                         old = await unsafe_update(bundle[0], "artifact_lease_events", "event_id", lease.operation_id + "-lease", column, bad)
                         try:
-                            with self.assertRaises((PublicationInfrastructureError, ValueError)):
+                            expected = ArtifactLeaseRefused if column == "operation_id" else PublicationInfrastructureError
+                            with self.assertRaises(expected):
                                 await catalog.reserve(lease, descriptor("must not reserve"))
                             if column == "operation_id":
-                                with self.assertRaises(ValueError):
+                                with self.assertRaises(ArtifactLeaseRefused):
                                     await holders.release(reservation.ref, OperationHolder(lease=lease))
                         finally:
                             await unsafe_update(bundle[0], "artifact_lease_events", "event_id",
@@ -129,7 +133,7 @@ class ConcreteLeaseTests(unittest.TestCase):
     def stores(self, bundle):
         from app.db.repositories.sqlite.artifacts.leaseStore import SqliteArtifactLeases
         catalog, holders = adapters(bundle)
-        return SqliteArtifactLeases(catalog._scopes, bundle[-1], bundle[-1]._artifacts), catalog, holders
+        return SqliteArtifactLeases(catalog._scopes, bundle[-1], bundle[-1]._artifacts, stage_drain=SqliteStageExecutionDrain(catalog._scopes.access)), catalog, holders
 
     def test_finish_and_recovery(self):
         async def check():
@@ -139,8 +143,9 @@ class ConcreteLeaseTests(unittest.TestCase):
                 args = ("prepare", "w1", OperationKind.SNAPSHOT_APPLY, "a" * 64)
                 lease = await leases.open_operation(*args)
                 self.assertEqual(await leases.open_operation(*args), lease)
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ArtifactLeaseRefused) as caught:
                     await leases.open_operation(*args[:3], "b" * 64)
+                self.assertIs(caught.exception.failure.code, ArtifactLeaseFailureCode.BINDING_MISMATCH)
                 ref = descriptor()
                 reservation = await catalog.reserve(lease, ref)
                 for refs in ((), (ref, ref), (ref,)):
@@ -158,7 +163,7 @@ class ConcreteLeaseTests(unittest.TestCase):
                 ready = await leases.finish_preparation(lease, (ref,))
                 self.assertEqual(await leases.open_operation(*args), lease)
                 self.assertEqual(await leases.recover("prepare"), ready)
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ArtifactLeaseRefused):
                     await leases.assert_writable(lease)
                 await bundle[-1].claim_publication(args[2], args[0], args[1], args[3], "b" * 64)
                 with self.assertRaises(OperationBusyError):
@@ -211,7 +216,8 @@ class ConcreteLeaseTests(unittest.TestCase):
                         while True:
                             try:
                                 await owner.assert_writable(lease)
-                            except ValueError:
+                            except ArtifactLeaseRefused as error:
+                                self.assertIs(error.failure.code, ArtifactLeaseFailureCode.ADMISSION_CLOSED)
                                 break
                             await asyncio.sleep(.01)
                     cancel.cancel()
@@ -219,7 +225,7 @@ class ConcreteLeaseTests(unittest.TestCase):
                         await cancel
                     self.assertEqual((await peer.recover("prepare")).leased_artifacts, (reservation.ref,))
                     self.assertTrue(await holders.holders(reservation.ref))
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(ArtifactLeaseRefused):
                         await catalog.seal(reservation)
                     retry = asyncio.create_task(peer.cancel("prepare", 1))
                 result, concurrent = await asyncio.wait_for(asyncio.gather(retry, owner.cancel("prepare", 1)), 5)
@@ -296,7 +302,7 @@ class ConcreteLeaseTests(unittest.TestCase):
                 self.assertIsNone(record.terminal)
                 self.assertEqual(record.leased_artifacts, (reservation.ref,))
                 self.assertEqual(await holders.holders(reservation.ref), (OperationHolder(lease=lease),))
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ArtifactLeaseRefused):
                     await peer.assert_writable(lease)
                 self.assertEqual((await peer.cancel("prepare", 1)).leased_artifacts, ())
         run_async(check())

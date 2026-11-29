@@ -1669,6 +1669,90 @@ CREATE TABLE IF NOT EXISTS artifact_lease_events (
     FOREIGN KEY (operation_id, predecessor_id) REFERENCES artifact_lease_events(operation_id, event_id)
 );
 
+CREATE TABLE IF NOT EXISTS artifact_stage_bindings (
+    operation_id TEXT NOT NULL REFERENCES publication_operations(operation_id),
+    stage_id TEXT NOT NULL,
+    world_uid TEXT NOT NULL,
+    operation_kind TEXT NOT NULL,
+    preparation_fingerprint TEXT NOT NULL,
+    operation_fence INTEGER NOT NULL CHECK(operation_fence > 0),
+    artifact_kind TEXT NOT NULL,
+    format_key TEXT NOT NULL,
+    format_version INTEGER NOT NULL CHECK(format_version > 0),
+    content_hash TEXT NOT NULL,
+    nbytes INTEGER NOT NULL CHECK(nbytes >= 0),
+    row_count INTEGER CHECK(row_count >= 0),
+    PRIMARY KEY(operation_id, stage_id)
+);
+CREATE TABLE IF NOT EXISTS artifact_stage_generations (
+    operation_id TEXT NOT NULL,
+    stage_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK(generation = 1),
+    predecessor_generation INTEGER CHECK(predecessor_generation IS NULL),
+    PRIMARY KEY(operation_id, stage_id, generation),
+    FOREIGN KEY(operation_id, stage_id) REFERENCES artifact_stage_bindings(operation_id, stage_id)
+);
+CREATE TABLE IF NOT EXISTS artifact_stage_acquisitions (
+    operation_id TEXT NOT NULL,
+    stage_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    claim_id TEXT NOT NULL UNIQUE,
+    PRIMARY KEY(operation_id, stage_id, generation),
+    UNIQUE(operation_id, stage_id, generation, claim_id),
+    FOREIGN KEY(operation_id, stage_id, generation)
+        REFERENCES artifact_stage_generations(operation_id, stage_id, generation)
+);
+CREATE TABLE IF NOT EXISTS artifact_stage_completions (
+    operation_id TEXT NOT NULL,
+    stage_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    claim_id TEXT NOT NULL,
+    artifact_id TEXT NOT NULL REFERENCES artifact_catalog(artifact_id),
+    PRIMARY KEY(operation_id, stage_id),
+    FOREIGN KEY(operation_id, stage_id, generation, claim_id)
+        REFERENCES artifact_stage_acquisitions(operation_id, stage_id, generation, claim_id)
+);
+CREATE TABLE IF NOT EXISTS artifact_stage_releases (
+    operation_id TEXT NOT NULL,
+    stage_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    claim_id TEXT NOT NULL,
+    PRIMARY KEY(operation_id, stage_id, generation),
+    FOREIGN KEY(operation_id, stage_id, generation, claim_id)
+        REFERENCES artifact_stage_acquisitions(operation_id, stage_id, generation, claim_id)
+);
+
+CREATE TRIGGER IF NOT EXISTS artifact_stage_bindings_no_update
+BEFORE UPDATE ON artifact_stage_bindings
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_bindings_no_delete
+BEFORE DELETE ON artifact_stage_bindings
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_generations_no_update
+BEFORE UPDATE ON artifact_stage_generations
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_generations_no_delete
+BEFORE DELETE ON artifact_stage_generations
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_acquisitions_no_update
+BEFORE UPDATE ON artifact_stage_acquisitions
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_acquisitions_no_delete
+BEFORE DELETE ON artifact_stage_acquisitions
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_completions_no_update
+BEFORE UPDATE ON artifact_stage_completions
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_completions_no_delete
+BEFORE DELETE ON artifact_stage_completions
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_releases_no_update
+BEFORE UPDATE ON artifact_stage_releases
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS artifact_stage_releases_no_delete
+BEFORE DELETE ON artifact_stage_releases
+BEGIN SELECT RAISE(ABORT, 'stage facts are immutable'); END;
+
 CREATE TABLE IF NOT EXISTS artifact_writer_claims (
     event_id TEXT NOT NULL PRIMARY KEY CHECK (event_id IS NULL OR (length(event_id) > 0)),
     artifact_id TEXT NOT NULL CHECK (artifact_id IS NULL OR (length(artifact_id) > 0)),

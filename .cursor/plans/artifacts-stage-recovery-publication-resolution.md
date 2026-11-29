@@ -1,10 +1,35 @@
 # Publication — архитектура этапа 1: full-stage guards
 
+## Приёмка контрактного пакета — 2026-11-29
+
+Общая сверка назначенного DAG-координатора дала scoped PASS; пользователь явно принял пакет ответом «Принимаю». Приняты §§2–6: exact local reader/full predicate, constructor graph/nested catalogs, все consumers §5 и guards до mutations в owning UOW, full Busy/local-only wait, atomic seal/completion с Artifacts M07/M14. Проверен порядок §7 совместно с Artifacts §8: owning контрактные типы до зависимых methods; no writer activation до guards/cancel/seal wiring.
+
+Слой A закрыт для этого пакета. Нижние требования повторно согласовать reader/full wiring и получить пользовательскую приёмку в этом scope более не OPEN. Реализация и runtime tests ещё не подтверждены; отдельные production/node/transport gates не закрыты. Приёмка не создаёт нового lifecycle domain, recovery service или code-go поручения. Источник owning границы — раздел «Приёмка контрактного пакета» в artifacts-stage-recovery-owning-resolution.md.
+
 2026-11-29. Единая редакция для проверки и последующей реализации. Заменяет накопленные альтернативные требования этого документа. Код/SQL не меняются. Publication — инфраструктурная часть Snapshot, owner operation lifecycle/transaction acknowledgement; Artifacts — owner stage authority и physical lifetime.
 
 ## 1. Scope, источники и статус
 
-В scope: reuse existing local writer-chain predicate; same-scope local/full guards для operation transitions; cancel; constructor wiring; совместимость atomic seal/completion. Публичные stage методы, acquisition/release stage facts и worker drain реализует Artifacts по [owning resolution](artifacts-stage-recovery-owning-resolution.md), §§2–8, M01–M17/C01–C05.
+### Фиксированная граница согласования — 2026-11-29
+
+По поручению пользователя остаточная контрактная работа ограничена local reader и полным wiring local/full guards. Домен `lifecycle` НЕ создаётся: это название поведения existing Artifacts/Publication классов. Publication остаётся частью Snapshot. Следующий пакет конкретен, не выбор между архитектурными вариантами; принятие поведения cancel не подменяет совместную приёмку reader/consumers.
+
+| Предмет | Единственный нормативный контракт / владелец | Результат согласования |
+|---|---|---|
+| Local reader | §2: SqliteArtifactWriterClaims(access), read-only access, async read_active(scope, operation_id=None, artifact_id=None) → tuple[ArtifactWriterClaimRow, ...]; Artifacts M18/C06 | Перенос existing catalog._writers query/validator без изменения filters/order/errors; catalog делегирует, второй реализации не остаётся |
+| Full reader | §2: IStageExecutionDrain.is_drained(read_scope, operation_id) → bool и assert_drained(write_scope, operation_id) → None; Artifacts M12/M13 | Один authoritative predicate; False/Busy для active, unknown/corruption отдельными ошибками. No wait/commit/worker management |
+| Composition | Exact constructors/identity checks §3; Artifacts C07–C10 и Publication adapters | Required dependencies, оба nested catalog constructors передают operations.writer_claims; no defaults/no-op/cycle. Один общий access/registry/commit graph |
+| Operation transitions | Закрытый inventory §5; Publication/SQLite adapters | Guards до mutations в том же UOW в finish_preparation, cancel, OperationHolder.release, handoff, NEW READY→APPLYING, NEW terminal через _save. Historical replay без новых effects |
+| Cancel | §4, возвращённое пользователем решение Artifacts | После confirmed close full False → Busy без ожидания/hold release/terminal; local-only → wait; final recheck обоих guards в одном UOW. Unknown не Busy; no automatic retry |
+| Seal compatibility | §6, Artifacts M07/M14 | Existing seal predicates реализованы один раз; scoped seal и completion атомарны. Собственный full claim не препятствует seal или release собственного claim |
+
+**Неизменяемые границы этой задачи:** никаких новых public methods/POJO/errors сверх уже перечисленных owning-контрактов; отдельного lifecycle domain/service, recovery/finalizer, owner-status registry, scheduler, timeout release, platform gate/host, новых DAG-нод или production binding. Local reader — внутренний SQLite collaborator, не публичная доменная операция. Ни DAG, ни Publication не получают worker handles или предметные алгоритмы Artifacts. CallOutcomeUnknown mapping остаётся отдельным уже названным DAG вопросом и не является поводом расширять reader/guard пакет.
+
+**Выход приёмки:** Artifacts подтверждает exact reader/full-predicate и composition boundary; назначенный DAG-координатор Between domain operations (thread 01a218a4-bfc5-7012-b18b-8ed986cc786d) сверяет весь inventory §5, same-UOW порядок, ошибки, отсутствие двойного owner/query и соответствие owning M/C. Этот Publication-документ не назначает свой чат координатором. Пользователю предъявляется scoped PASS/OPEN/FAIL с конкретными незакрытыми пунктами. Согласование не считается полученным только от записи документа; новые поручения доменам этой записью не отправляются. Runtime acceptance после реализации требует проверок §7; фиксация контракта не объявляет их выполненными.
+
+Любая обнаруженная дополнительная зависимость фиксируется как конкретное несоответствие текущему пакету; молча добавлять механизмы, методы или менять порядок запрещено. Полный перечень signatures находится в §§2–3, consumers — в §5: параллельного набора контрактов не создавать.
+
+В scope: reuse existing local writer-chain predicate; same-scope local/full guards для operation transitions; cancel; constructor wiring; совместимость atomic seal/completion. Публичные stage методы, acquisition/release stage facts и worker drain реализует Artifacts по [owning resolution](artifacts-stage-recovery-owning-resolution.md), §§2–8. Актуальный перечень включает M01–M20/C01–C10; local reader/properties — M18–M20/C06, consumer construction — C07–C10. Это уже предъявленные owning signatures, не отсутствующий пакет; общая приёмка отдельно.
 
 OUT: process death/restart takeover, Windows/Linux gates/witnesses, finalizer, successor, новый cancellation workflow, Source/Pack completion, generator/gameplay, новые DAG nodes, production activation и общий GC redesign. [Отложенный план](artifacts-stage-finalization-deferred.md) и [этап 2](artifacts-stage-finalization-unified-contract.md) не prerequisites этапа 1.
 
@@ -20,7 +45,7 @@ AS-IS: cancel ждёт только local writers; full-stage store/drain отс
 |---|---|---|
 | R1 | Любой NEW operation transition, перечисленный в §5, проверяет все local/full acquisitions в том же UOW до effects; READY observation не proof | Latest read вместо scoped check, фильтр только current fence/stage/link |
 | R2 | Один existing local query/validator для catalog и operation store; без constructor cycle | Копия SQL/predicates или operationStore → catalog → operationStore |
-| R3 | Новые operation hold releases и cancellation terminal — один confirmed commit | Раздельный commit, release при pending/unknown |
+| R3 | В cancel новые operation hold releases и cancellation terminal — один confirmed commit. Отдельные release/handoff сохраняют собственный existing контракт §5 | Раздельный cancel commit, release при pending/unknown; требование cancellation terminal для любого handoff/release |
 | R4 | Own local/full claim release не требует operation-wide drain | Self-deadlock, release до owning worker drain |
 | R5 | Constructor authority graph общий; no default/no-op/hot-rebind | Другой access/registry/coordinator либо fake drain |
 | R6 | Исторический terminal/completion не означает текущий hold/drain | Новая mutation на replay, утрата evidence после cancel/GC |
@@ -130,13 +155,13 @@ Retention: Artifacts сохраняет binding/acquisition/release/completion, 
 | Слой | Scope файлов / prerequisites | Условие завершения |
 |---|---|---|
 | A — принять boundary | Этот план + Artifacts §§2/5/7, coordinator; подтвердить reader extraction/wiring | Exact contract принят; unresolved foreign assumptions не реализуются |
-| B — local reuse | writerClaims.py; catalogStore.py; operationStore.py; nested constructors leaseStore/holderStore; fixtures | Один query/validator, все old filters/chain errors сохранены, полный graph собирается без default/cycle |
-| C — full dependency и guards | Owning Artifacts M12/M13 и persistence доступны; operationStore/leaseStore/holderStore | Все §5 callers проверяют обе authority в текущем UOW; собственные releases не deadlock |
-| D — cancel consumers | C; leaseStore.cancel, Ledger/facade declarations/tests | Full Busy/local wait/error/log matrix §4, no false release/terminal |
+| B — local reuse | writerClaims.py; catalogStore.py; operationStore.py; nested constructors leaseStore/holderStore; fixtures. Только local reader/property/required keyword этого слоя | Один query/validator, все old filters/chain errors сохранены; existing graph с local addition собирается без default/cycle. Full keyword добавляется в C, не подменяется stub в B |
+| C — full dependency и guards | Owning Artifacts M12/M13 и persistence доступны; operationStore/leaseStore/holderStore; required full keywords и все construction sites | Все §5 callers проверяют обе authority в текущем UOW; собственные releases не deadlock. Зависимый cutover завершается вместе с D, промежуточная активация запрещена |
+| D — cancel consumers | C; leaseStore.cancel, IArtifactLeases/стagingPort docs, Ledger/facade declarations/tests | Full Busy/local wait/error/log matrix §4, no false release/terminal; docstrings не обещают ожидание full claim. C–D одна приёмочная граница |
 | E — seal compatibility | Artifacts M06/M07/M14 и shared verifier | Один commit seal/completion, lost ACK/rollback/closed races; никакого второго seal алгоритма |
 | F — интеграционная проверка | B–E; real shared test graph | Consumer/typing/negative tests ниже; не production activation |
 
-Нельзя активировать новый authorized writer до completion B–E. Независимая реализация Artifacts не получает fake full authority. Точные stage storage rows/DDL и алгоритм worker handoff остаются в owning плане, не переопределяются здесь.
+Нельзя активировать новый authorized writer до completion B–E. B описывает промежуточный refactor существующего local reader, а не альтернативный конечный constructor: итоговые signatures остаются только в §3 и owning C07–C10. Независимая реализация Artifacts не получает fake full authority. Точные stage storage rows/DDL и алгоритм worker handoff остаются в owning плане, не переопределяются здесь.
 
 Construction sites: PacksWiring.initialize_pack_storage; tests/snapshotCore/support/fixtures.py::live_database; support/artifactFixtures.py::adapters; tests/typing/snapshotCore/valid.py::sqlite_composition; direct constructors в storage/lifecycle tests, плюс nested constructors §3. Перед кодом повторить rg по всем constructor calls. Actual packs.py содержит старый StoredTerminalCodec() без binding/record_model; этот existing composition defect не разрешает выбрать mock production binding. Production activation OUT; устранение требует existing accepted current-result binding, без второго framework.
 
@@ -149,3 +174,20 @@ Construction sites: PacksWiring.initialize_pack_storage; tests/snapshotCore/supp
 Осталось до code-go зависимой границы: подтверждение Artifacts reader extraction и error/wiring compatibility; общая сверка всех §5 consumers и assembly; приёмка package. Busy-выбор от 29 ноября не повторный OPEN. Runtime/typing/schema tests отсутствующих additions ещё не выполнены.
 
 Отложенные Q5/RC02 публичные предложения сохраняют прежний смысл, но не являются частью delivery §7: OperationLedger.close_for_cancellation(OperationCloseInput) → OperationCloseResult; Pending.request → Artifacts pending_finalizations; batch items → finalize_execution; final operation cancellation — existing cancel с current recheck. OperationCloseInput содержит operation_id/fence, не synthetic lease; terminal/unknown/Busy не trigger finalization. Полный roster и architecture этапа 2 принимаются по отдельным источникам из §1; ни новый close API, ни StageLocalWriter, ни process-loss proof не prerequisite текущего слоя. Старые альтернативы bounded cancel и полное ожидание full claims исключены из активной инструкции.
+
+### Проверка по implement-plan — 2026-11-29
+
+Локальная документальная сверка, не решение координатора и не runtime PASS:
+
+| Критерий | Основание / результат |
+|---|---|
+| Scope и порядок | §§1/7: текущий этап отделён от finalization; B local refactor, C–D совместный guard/cancel cutover, E atomic seal, F проверки. Новых runtime стадий нет |
+| ТЗ и actual | Snapshot ТЗ «Staged artifacts» / «Operation storage, CAS и capability ports»: close до release, immutable binding, terminal replay, unknown без false refusal. Actual catalog._writers, leaseStore.cancel и operationStore показывают необходимость target delta; full additions ещё отсутствуют |
+| Каждый класс и границы | §§2–3/5: роли/deps/effects/refusal, concrete reader без cycle; актуальные Artifacts M18–M20/C06–C10 совпадают с предложением. Same-UOW guards и nested constructors предъявлены; общее подтверждение покрытия остаётся OPEN |
+| Три запрета DAG | §8: нет выбора следующего CALL в reader/guard, foreign public calls не добавляются, internal row/scope/claim не становятся node operands. Production node mapping не принят этим срезом |
+| POJO/Error reuse | Existing dataModel/artifacts/lifecycle/operation/record.py: OperationRecord[R] (operation/world/kind, оба fingerprints, phase/fence, refs/terminal), OperationCancelled(operation_id, reason); lifecycle/lease.py: OperationLeaseRef и StagingReservation; references.py: ArtifactRef. Existing db/models/artifacts/leaseRows.py: ArtifactWriterClaimRow — internal row, не wire DTO. Reader использует эти типы без копий; новых field/relation errors нет |
+| Ошибки и validation | §4: existing application/publication/errors.py Busy/Infrastructure/Unknown, cancellation и existing validation сохраняются. Guard checks зависимы от integrity/authority, не новый pure admission; перенос query сохраняет validation order. Artifacts independent input aggregation остаётся его §6, не дублируется здесь |
+| CRUD/settings | §6: internal read extraction и guards existing operations; нет нового domain CRUD/settings/TTL, public endpoint или deletion authority |
+| Проверки реализации | §7: meaningful concurrency/rollback/unknown/identity/consumer tests определены; запуск и PASS не заявляются для отсутствующего runtime |
+
+Вердикт: выявленные локальные противоречия scope/порядка/construction устранены. Реализация зависимой границы пока не принимается: требуется общая сверка reader/full predicate и всех consumers назначенным координатором и пользовательская приёмка пакета. Это точный остаток A; не повод добавлять новые механизмы или повторно выбирать Busy.

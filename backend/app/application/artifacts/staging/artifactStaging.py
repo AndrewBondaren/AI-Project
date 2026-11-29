@@ -22,12 +22,15 @@ from app.dataModel.artifacts.events import ArtifactLogRecord, ArtifactLogActivit
 from app.dataModel.identity.uid import EntityUid
 from app.dataModel.patch.values import FormatVersion
 from app.dataModel.validation.diagnostics.runtimeIssueContext import RevisionHex
+from app.application.artifacts.staging.artifactReservationVerifier import ArtifactReservationVerifier
 
 
 class ArtifactStagingService:
     def __init__(self, registry: ArtifactFormatRegistryBinding, catalog: IArtifactCatalog,
                  leases: IArtifactLeases, holders: IArtifactHolders, gc: ArtifactGarbageCollector,
-                 ledger: OperationLedger, log: ArtifactLifecycleLog) -> None:
+                 ledger: OperationLedger, log: ArtifactLifecycleLog, *, verifier: ArtifactReservationVerifier) -> None:
+        verifier.assert_binding(registry, leases)
+        self._verifier = verifier
         self._registry, self._catalog, self._leases = registry, catalog, leases
         self._holders, self._gc, self._ledger, self._log = holders, gc, ledger, log
 
@@ -49,9 +52,7 @@ class ArtifactStagingService:
         reservation = StagingReservation.model_validate(reservation, strict=True)
         # Backend write claim has ended; acquire one short claim for verification/seal.
         async with self._leases.writer(reservation):
-            await self._leases.assert_writable(reservation.lease)
-            await self._registry.verify(reservation.ref)
-            await self._leases.assert_writable(reservation.lease)
+            await self._verifier.verify(reservation)
             ref = await self._catalog.seal(reservation)
             if ref != reservation.ref:
                 raise PublicationInfrastructureError("catalog seal differs from reservation")

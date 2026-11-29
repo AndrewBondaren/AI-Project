@@ -17,6 +17,7 @@ from app.db.models.artifacts.catalogRows import ArtifactCatalogRow, ArtifactStor
 from app.db.models.artifacts.leaseRows import ArtifactLeaseEventRow, ArtifactWriterClaimRow
 from app.db.repositories.sqlite.artifacts.access.artifactScope import SqliteArtifactScope
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
+from app.db.repositories.sqlite.artifacts.writerClaims import SqliteArtifactWriterClaims
 from app.db.repositories.sqlite.snapshotCore.operations.operationStore import SqliteOperationStore
 from app.db.repositories.sqlite.shared.validation.rowValues import _values, _wire
 from app.ids.deterministicIds import runtime_uid
@@ -33,7 +34,10 @@ class SqliteArtifactCatalog:
     """
 
     def __init__(self, scopes: SqliteArtifactScope, operations: SqliteOperationStore,
-                 artifacts: SqliteOperationArtifacts) -> None:
+                 artifacts: SqliteOperationArtifacts, *, writer_claims: SqliteArtifactWriterClaims) -> None:
+        if writer_claims.access is not scopes.access or writer_claims is not operations.writer_claims:
+            raise ValueError("catalog must share operation writer-claims reader/access")
+        self._writer_claims = writer_claims
         if (operations._commits is not scopes.commits or operations._access is not scopes.access
                 or artifacts._access is not scopes.access or operations._artifacts is not artifacts):
             raise ValueError("artifact adapters must share coordinator/access/artifact reader")
@@ -154,23 +158,7 @@ class SqliteArtifactCatalog:
 
     async def _writers(self, scope: CommitReadScope | CommitScope,
                        operation_id: EntityUid | None = None, artifact_id: EntityUid | None = None) -> tuple[ArtifactWriterClaimRow, ...]:
-        rows = await self._access.all_rows(scope, ArtifactWriterClaimRow, """SELECT * FROM artifact_writer_claims
-            WHERE (? IS NULL OR operation_id=?) AND (? IS NULL OR artifact_id=?)
-            ORDER BY artifact_id,operation_id,fence,event_seq""", (operation_id, operation_id, artifact_id, artifact_id))
-        latest: dict[tuple[str, str, int], ArtifactWriterClaimRow] = {}
-        for row in rows:
-            _values(uids=(row.event_id, row.artifact_id, row.operation_id),
-                optional_uids=(row.predecessor_id,), positives=(row.event_seq, row.fence))
-            key = (row.artifact_id, row.operation_id, row.fence)
-            previous = latest.get(key)
-            if (row.event_kind not in ("acquire", "release")
-                    or row.event_seq != (1 if previous is None else previous.event_seq + 1)
-                    or row.predecessor_id != (None if previous is None else previous.event_id)
-                    or (previous is None and row.event_kind != "acquire")
-                    or (previous is not None and row.event_kind == previous.event_kind)):
-                raise PublicationInfrastructureError("invalid writer claim chain")
-            latest[key] = row
-        return tuple(row for row in latest.values() if row.event_kind == "acquire")
+        return await self._writer_claims.read_active(scope, operation_id, artifact_id)
 
     async def read(self, ref: ArtifactRef) -> ArtifactRef | None:
         ref = ArtifactRef.model_validate(ref, strict=True)
@@ -195,26 +183,32 @@ class SqliteArtifactCatalog:
             return StagingReservation(artifact_id=row.artifact_id, lease=lease, ref=descriptor)
 
     async def seal(self, reservation: StagingReservation) -> ArtifactRef:
-        from app.db.repositories.sqlite.artifacts.holderStore import SqliteArtifactHolders
         reservation = StagingReservation.model_validate(reservation, strict=True)
         async with self._scopes.transaction(reservation.lease.operation_id) as scope:
-            row = await self._find(scope, reservation.ref)
-            if row is None or row.artifact_id != reservation.artifact_id:
-                raise ValueError("reservation identity mismatch")
-            await self._lease(scope, reservation.lease, writable=True)
-            claims = await self._writers(scope, artifact_id=row.artifact_id)
-            if not any(c.operation_id == reservation.lease.operation_id and c.fence == reservation.lease.fence for c in claims):
-                raise ValueError("seal requires the reservation's live writer")
-            holds = await SqliteArtifactHolders._chain(self._access, scope, row.artifact_id)
-            if not any(h.event_kind == "acquire" and h.operation_id == reservation.lease.operation_id
-                    and h.fence == reservation.lease.fence for h in holds):
-                raise ValueError("seal requires the reservation's hold")
-            previous = await self._storage(scope, row.artifact_id)
-            if previous is None or previous.kind != ArtifactStorageEventKind.SEALED.value:
-                await self._access.insert(scope, ArtifactStorageEventRow(runtime_uid(), row.artifact_id,
-                    None if previous is None else previous.event_id, 1 if previous is None else previous.event_seq + 1,
-                    ArtifactStorageEventKind.SEALED.value))
-            return reservation.ref
+            return await self.seal_in_scope(scope, reservation)
+
+    async def seal_in_scope(self, scope: CommitScope, reservation: StagingReservation) -> ArtifactRef:
+        """Append seal provisionally; the caller owns commit acknowledgement."""
+        from app.db.repositories.sqlite.artifacts.holderStore import SqliteArtifactHolders
+        reservation = StagingReservation.model_validate(reservation, strict=True)
+        self._access.registry.check(scope, True)
+        row = await self._find(scope, reservation.ref)
+        if row is None or row.artifact_id != reservation.artifact_id:
+            raise ValueError("reservation identity mismatch")
+        await self._lease(scope, reservation.lease, writable=True)
+        claims = await self._writers(scope, artifact_id=row.artifact_id)
+        if not any(c.operation_id == reservation.lease.operation_id and c.fence == reservation.lease.fence for c in claims):
+            raise ValueError("seal requires the reservation's live writer")
+        holds = await SqliteArtifactHolders._chain(self._access, scope, row.artifact_id)
+        if not any(h.event_kind == "acquire" and h.operation_id == reservation.lease.operation_id
+                and h.fence == reservation.lease.fence for h in holds):
+            raise ValueError("seal requires the reservation's hold")
+        previous = await self._storage(scope, row.artifact_id)
+        if previous is None or previous.kind != ArtifactStorageEventKind.SEALED.value:
+            await self._access.insert(scope, ArtifactStorageEventRow(runtime_uid(), row.artifact_id,
+                None if previous is None else previous.event_id, 1 if previous is None else previous.event_seq + 1,
+                ArtifactStorageEventKind.SEALED.value))
+        return reservation.ref
 
     async def is_sealed(self, ref: ArtifactRef) -> bool:
         ref = ArtifactRef.model_validate(ref, strict=True)

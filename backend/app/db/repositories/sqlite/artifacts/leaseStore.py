@@ -1,5 +1,6 @@
 """Durable staging admission and writer ownership."""
 import asyncio
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -7,6 +8,10 @@ from dataclasses import replace
 from pydantic import TypeAdapter, PositiveInt
 
 from app.application.publication.errors import OperationBusyError, PublicationInfrastructureError
+from app.application.publication.errors import UnknownCommitOutcome
+from app.application.artifacts.errors import ArtifactLiveDrainError, ArtifactLiveDrainUnknown
+from app.application.artifacts.storage.stageAttemptStore import IStageExecutionDrain
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from app.dataModel.artifacts.references import ArtifactRef
 from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef, StagingReservation
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind, OperationPhase
@@ -27,8 +32,12 @@ from app.ids.deterministicIds import runtime_uid
 
 class SqliteArtifactLeases[R: SnapshotApplyResult]:
     def __init__(self, scopes: SqliteArtifactScope, operations: SqliteOperationStore[R],
-                 artifacts: SqliteOperationArtifacts) -> None:
-        self._catalog = SqliteArtifactCatalog(scopes, operations, artifacts)
+                 artifacts: SqliteOperationArtifacts, *, stage_drain: IStageExecutionDrain) -> None:
+        if type(stage_drain) is not SqliteStageExecutionDrain or stage_drain.access is not scopes.access:
+            raise ValueError("lease full-stage drain must share access")
+        self._stage_drain = stage_drain
+        self._catalog = SqliteArtifactCatalog(scopes, operations, artifacts,
+                                              writer_claims=operations.writer_claims)
         self._scopes, self._operations, self._access = scopes, operations, scopes.access
 
     @property
@@ -94,7 +103,34 @@ class SqliteArtifactLeases[R: SnapshotApplyResult]:
                 await asyncio.shield(task)
             except asyncio.CancelledError:
                 cancelled = True
-        task.result()
+            except Exception:
+                break
+        try:
+            task.result()
+        except asyncio.CancelledError as error:
+            try:
+                async with self._scopes.read_scope() as scope:
+                    await self._catalog._writers(scope, claim.operation_id, claim.artifact_id)
+                    released = await self._access.one_row(scope, ArtifactWriterClaimRow,
+                        "SELECT * FROM artifact_writer_claims WHERE predecessor_id=? AND event_kind='release'",
+                        (claim.event_id,))
+                    if released is None or (released.artifact_id, released.operation_id, released.fence,
+                            released.event_seq) != (claim.artifact_id, claim.operation_id, claim.fence,
+                                                   claim.event_seq + 1):
+                        raise ArtifactLiveDrainError("local writer release is unconfirmed") from error
+            except UnknownCommitOutcome as lookup_error:
+                raise ArtifactLiveDrainUnknown("local writer release lookup is unknown") from lookup_error
+            except asyncio.CancelledError as lookup_error:
+                raise ArtifactLiveDrainError("local writer release lookup was cancelled") from lookup_error
+            except ArtifactLiveDrainError:
+                raise
+            except Exception as lookup_error:
+                raise ArtifactLiveDrainError("local writer release lookup failed") from lookup_error
+            cancelled = True
+        except UnknownCommitOutcome as error:
+            raise ArtifactLiveDrainUnknown("local writer release outcome is unknown") from error
+        except Exception as error:
+            raise ArtifactLiveDrainError("local writer cleanup failed") from error
         if cancelled:
             raise asyncio.CancelledError
 
@@ -119,6 +155,8 @@ class SqliteArtifactLeases[R: SnapshotApplyResult]:
                 claim = ArtifactWriterClaimRow(runtime_uid(), reservation.artifact_id, lease.operation_id, lease.fence,
                     previous.event_id if previous else None, previous.event_seq + 1 if previous else 1, "acquire")
                 await self._access.insert(scope, claim)
+        except UnknownCommitOutcome as error:
+            raise ArtifactLiveDrainUnknown("local writer acquisition outcome is unknown") from error
         except asyncio.CancelledError:
             # The coordinator can confirm COMMIT and still deliver cancellation.
             if claim is not None:
@@ -127,7 +165,17 @@ class SqliteArtifactLeases[R: SnapshotApplyResult]:
         try:
             yield
         finally:
-            await self._cleanup(claim)
+            body_error = sys.exception()
+            try:
+                await self._cleanup(claim)
+            except asyncio.CancelledError as error:
+                if isinstance(body_error, UnknownCommitOutcome):
+                    raise body_error from error
+                raise
+            except ArtifactLiveDrainError as error:
+                if isinstance(body_error, UnknownCommitOutcome):
+                    raise ArtifactLiveDrainUnknown("unknown body outcome and failed local cleanup") from error
+                raise
 
     async def _admission(self, scope, operation_id):
         return await self._access.one_row(scope, ArtifactLeaseEventRow, """SELECT * FROM artifact_lease_events
@@ -149,6 +197,7 @@ class SqliteArtifactLeases[R: SnapshotApplyResult]:
             await self._catalog._lease(scope, lease, writable=True)
             if await self._catalog._writers(scope, lease.operation_id):
                 raise OperationBusyError("preparation still has writers")
+            await self._stage_drain.assert_drained(scope, lease.operation_id)
             record = await self._record(scope, lease.operation_id)
             if len(set(refs)) != len(refs) or set(refs) != set(record.leased_artifacts):
                 raise ValueError("prepared refs must match every operation hold exactly once")
@@ -187,6 +236,8 @@ class SqliteArtifactLeases[R: SnapshotApplyResult]:
             await self._close(scope, lease)
         while True:
             async with self._scopes.read_scope() as read:
+                if not await self._stage_drain.is_drained(read, operation_id):
+                    raise OperationBusyError("operation still has full stage executions")
                 busy = await self._catalog._writers(read, operation_id)
             if not busy:
                 break
@@ -199,6 +250,11 @@ class SqliteArtifactLeases[R: SnapshotApplyResult]:
                 return record
             if await self._catalog._writers(scope, operation_id):
                 raise OperationBusyError("operation still has writers")
+            await self._stage_drain.assert_drained(scope, operation_id)
+            await self._operations._evidence.check(scope, outcome)
+            admission = await self._admission(scope, operation_id)
+            if admission is not None and admission.admission_open:
+                raise PublicationInfrastructureError("cancellation admission reopened")
             for ref in record.leased_artifacts:
                 row = await self._catalog._find(scope, ref)
                 if row is None:

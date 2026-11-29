@@ -7,6 +7,9 @@ from app.application.artifacts.staging.stageErrors import ArtifactInputRejected
 from app.dataModel.artifacts.staging.inputErrors import ArtifactInputError, ArtifactInputIssue, ArtifactInputIssueCode
 from app.dataModel.artifacts.staging.preparedArtifact import ArtifactPrepareStageInput, ArtifactPrepareStageInputBase, PreparedArtifactBase
 from app.dataModel.artifacts.staging.stageInput import ArtifactStageInput, ArtifactStageInputBase
+from app.dataModel.artifacts.staging.stageInput import ArtifactAuthorizedStageInput, ArtifactAuthorizedStageInputBase
+from app.dataModel.artifacts.staging.stageAttempt import ArtifactStageBindingIssue, ArtifactStageInputFailure
+from app.application.artifacts.staging.stageAttemptErrors import ArtifactStageInputRejected
 from app.dataModel.fields.checkedPath import CheckedPath
 from app.dataModel.fields.fieldRef import FieldRef
 from app.dataModel.fields.validatedFieldPath import ValidatedFieldPath
@@ -40,6 +43,28 @@ class ArtifactInputAdmission[C: bytes | BaseModel]:
             lambda: ArtifactPrepareStageInputBase, lambda value: value.content)
         self._content(content.select(request), CheckedPath.root(ArtifactPrepareStageInputBase).field(content).freeze(), errors)
         self._reject(errors)
+        return request
+
+    def authorized_stage(self, request: ArtifactAuthorizedStageInput[C]) -> ArtifactAuthorizedStageInput[C]:
+        errors = ValidatorAggregationHelper((ArtifactInputIssue,))
+        prepared_field: FieldRef[ArtifactAuthorizedStageInputBase, PreparedArtifactBase] = FieldRef(
+            lambda: ArtifactAuthorizedStageInputBase, lambda value: value.prepared)
+        content_field: FieldRef[PreparedArtifactBase, bytes | BaseModel] = FieldRef(
+            lambda: PreparedArtifactBase, lambda value: value.content)
+        prepared_path = CheckedPath.root(ArtifactAuthorizedStageInputBase).field(prepared_field)
+        prepared = prepared_field.select(request)
+        self._content(content_field.select(prepared), prepared_path.field(content_field).freeze(), errors)
+        descriptor = prepared.descriptor
+        if (descriptor.kind is not self._contract.kind or descriptor.format_key != self._contract.key
+                or descriptor.format_version not in self._contract.supported_versions):
+            errors.add(ArtifactInputIssue(code=ArtifactInputIssueCode.FORMAT_BINDING_MISMATCH,
+                path=prepared_path.freeze(), message="descriptor has another format binding"))
+        fields = errors.snapshot()
+        relation = (None if request.permit.binding.artifact == descriptor else
+            ArtifactStageBindingIssue(permit=request.permit, descriptor=descriptor))
+        if fields or relation is not None:
+            raise ArtifactStageInputRejected(ArtifactStageInputFailure(
+                fields=ArtifactInputError(issues=fields) if fields else None, binding=relation))
         return request
 
     def stage(self, request: ArtifactStageInput[C]) -> ArtifactStageInput[C]:

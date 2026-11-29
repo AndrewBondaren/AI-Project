@@ -5,6 +5,7 @@ from contextvars import copy_context
 import ctypes
 import hashlib
 import os
+import sys
 from pathlib import Path
 import tempfile
 from collections.abc import Callable
@@ -12,8 +13,8 @@ from collections.abc import Callable
 from app.application.artifacts.contracts.blobRead import ReadableBlobBackend
 from app.application.artifacts.contracts.formatBackend import ArtifactFormatContract
 from app.application.artifacts.storage.artifactLeases import IArtifactLeases
-from app.application.artifacts.errors import ArtifactCodecError, ArtifactStorageInvariantError
-from app.application.publication.errors import PublicationInfrastructureError
+from app.application.artifacts.errors import ArtifactCodecError, ArtifactStorageInvariantError, ArtifactLiveDrainError, ArtifactLiveDrainUnknown
+from app.application.publication.errors import PublicationInfrastructureError, UnknownCommitOutcome
 from app.dataModel.artifacts.lifecycle.lease import StagingReservation
 from app.dataModel.artifacts.references import ArtifactKind, ArtifactRef
 from app.storage.artifacts.blobRead import read_verified_file
@@ -73,8 +74,11 @@ class ContentAddressedBlobBackend(ReadableBlobBackend):
                     continue
                 except Exception:
                     break
-            if not worker.cancelled():
-                worker.exception()
+            if worker.cancelled():
+                raise ArtifactLiveDrainError("artifact worker completion is unconfirmed")
+            failure = worker.exception()
+            if isinstance(failure, (ArtifactLiveDrainError, ArtifactLiveDrainUnknown)):
+                raise failure
             raise
 
     @staticmethod
@@ -117,7 +121,10 @@ class ContentAddressedBlobBackend(ReadableBlobBackend):
             self._verify(temp, reservation.ref)
             return temp
         except BaseException:
-            temp.unlink(missing_ok=True)
+            try:
+                temp.unlink(missing_ok=True)
+            except Exception as error:
+                raise ArtifactLiveDrainError("artifact temp cleanup failed") from error
             raise
 
     def _place(self, temp: Path, ref: ArtifactRef) -> None:
@@ -164,8 +171,14 @@ class ContentAddressedBlobBackend(ReadableBlobBackend):
                 await self._leases.assert_writable(reservation.lease)
                 await self._io(lambda: self._place(temps[0], ref))
             finally:
+                body_error = sys.exception()
                 for temp in temps:
-                    self._contained(temp).unlink(missing_ok=True)
+                    try:
+                        self._contained(temp).unlink(missing_ok=True)
+                    except Exception as error:
+                        if isinstance(body_error, UnknownCommitOutcome):
+                            raise ArtifactLiveDrainUnknown("unknown body outcome and failed temp cleanup") from error
+                        raise ArtifactLiveDrainError("artifact temp cleanup failed") from error
 
     async def verify(self, ref: ArtifactRef) -> None:
         ref = self._ref(ref)

@@ -1,4 +1,5 @@
 """Service admission mapping with real independent SQLite connections."""
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from tests.snapshotCore.support.mockRequestCodec import mock_request_codec
 import asyncio
 import unittest
@@ -68,7 +69,7 @@ class SnapshotClaimMappingTests(unittest.TestCase):
             async with live_database() as bundle, live_database(bundle[0].path, seed=False) as peer:
                 catalog, _ = adapters(bundle)
                 operations = bundle[-1]
-                leases = SqliteArtifactLeases(catalog._scopes, operations, operations._artifacts)
+                leases = SqliteArtifactLeases(catalog._scopes, operations, operations._artifacts, stage_drain=SqliteStageExecutionDrain(catalog._scopes.access))
                 service = WorldSnapshotService(registry := SectionRegistry(FakeSectionRefused), bundle[2], bundle[3], bundle[4],
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
                 for bound in (False, True):

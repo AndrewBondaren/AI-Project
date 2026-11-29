@@ -15,6 +15,8 @@ class IArtifactLeases[R: SnapshotApplyResult](Protocol):
     @property
     def record_model(self) -> type[OperationRecord[R]]: ...
 
+    def require_standalone(self) -> None: ...
+
     async def open_operation(self, operation_id: EntityUid, world_uid: EntityUid, kind: OperationKind,
                              preparation_fingerprint: RevisionHex) -> OperationLeaseRef: ...
     async def assert_writable(self, lease: OperationLeaseRef) -> None: ...
@@ -28,7 +30,7 @@ class IArtifactLeases[R: SnapshotApplyResult](Protocol):
         """Read terminal/commit markers before permitting an explicit fenced resume."""
         ...
     async def cancel(self, operation_id: EntityUid, fence: int) -> OperationRecord[R]:
-        """Prove no publication, close admission and drain claims before cancelling.
+        """Close admission; full claims refuse busy, local-only claims are awaited.
 
         OperationCancelled confirms release of this fenced operation's holds;
         published/retention holds survive. Other terminal results do not assert release.

@@ -3,7 +3,9 @@
 from pydantic import TypeAdapter
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
 
-from app.application.publication.errors import PublicationInfrastructureError, OperationBindingMismatchError
+from app.application.publication.errors import PublicationInfrastructureError, OperationBindingMismatchError, OperationBusyError
+from app.application.artifacts.storage.stageAttemptStore import IStageExecutionDrain
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from app.dataModel.publication.operationBindingMismatch import OperationBindingMismatch
 from app.application.worldSnapshot.contracts.commitScope import CommitScope, CommitReadScope
 from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef
@@ -27,12 +29,20 @@ from app.ids.deterministicIds import runtime_uid
 from app.db.repositories.sqlite.snapshotCore.operations.terminalCodec import StoredTerminalCodec
 from app.db.repositories.sqlite.snapshotCore.operations.publicationEvidence import SqlitePublicationEvidence
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
+from app.db.repositories.sqlite.artifacts.writerClaims import SqliteArtifactWriterClaims
 
 
 class SqliteOperationStore[R: SnapshotApplyResult]:
     def __init__(self, commits: SqlitePublicationCommitStore, access: ScopedSqliteAccess,
                  codec: StoredTerminalCodec[R], evidence: SqlitePublicationEvidence[R],
-                 artifacts: SqliteOperationArtifacts, *, record_model: type[OperationRecord[R]]) -> None:
+                 artifacts: SqliteOperationArtifacts, *, record_model: type[OperationRecord[R]],
+                 writer_claims: SqliteArtifactWriterClaims, stage_drain: IStageExecutionDrain) -> None:
+        if type(stage_drain) is not SqliteStageExecutionDrain or stage_drain.access is not access:
+            raise ValueError("operation full-stage drain must share access")
+        self._stage_drain: IStageExecutionDrain = stage_drain
+        if type(writer_claims) is not SqliteArtifactWriterClaims or writer_claims.access is not access:
+            raise ValueError("operation writer-claims reader must share access")
+        self._writer_claims = writer_claims
         if record_model is not codec.result_binding.record_model:
             raise ValueError("operation record model differs from codec binding")
         self._record_model = record_model
@@ -41,6 +51,10 @@ class SqliteOperationStore[R: SnapshotApplyResult]:
             raise ValueError("operation dependencies must share one commit coordinator and access")
         self._access, self._registry, self._commits = access, access.registry, commits
         self._codec, self._evidence, self._artifacts = codec, evidence, artifacts
+
+    @property
+    def writer_claims(self) -> SqliteArtifactWriterClaims:
+        return self._writer_claims
 
     @property
     def result_binding(self) -> PublicationResultBinding[R]:
@@ -140,6 +154,9 @@ class SqliteOperationStore[R: SnapshotApplyResult]:
                     return PublicationTerminal[self.result_binding.result_model](record=record)
                 if record.phase is not OperationPhase.READY:
                     return PublicationBusy[self.result_binding.result_model](record=record)
+                if await self._writer_claims.read_active(scope, operation_id):
+                    raise OperationBusyError("publication still has local writers")
+                await self._stage_drain.assert_drained(scope, operation_id)
                 event_id = _UID.validate_python(runtime_uid(), strict=True)
                 if record.publication_fingerprint is None:
                     await self._access.insert(scope, PublicationRequestRow(operation_id, request_fingerprint))
@@ -165,6 +182,9 @@ class SqliteOperationStore[R: SnapshotApplyResult]:
             raise ValueError("publication outcome requires a claimed applying operation")
         self.record_model.model_validate({**{name: getattr(record, name) for name in self.record_model.model_fields}, "phase": OperationPhase.TERMINAL, "terminal": outcome}, strict=True)
         await self._evidence.check(scope, outcome)
+        if await self._writer_claims.read_active(scope, operation_id):
+            raise OperationBusyError("terminal requires drained local writers")
+        await self._stage_drain.assert_drained(scope, operation_id)
         terminal_row = self._codec.encode(outcome)
         previous = await self._event(operation_id, scope)
         event_id = _UID.validate_python(runtime_uid(), strict=True)

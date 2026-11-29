@@ -1,3 +1,4 @@
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from app.db.repositories.sqlite.snapshotCore.operations.terminalCodec import StoredTerminalCodec
 from app.db.repositories.sqlite.snapshotCore.operations.publicationEvidence import SqlitePublicationEvidence
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
@@ -42,7 +43,15 @@ class CommitCapabilityTests(unittest.TestCase):
                             factory(commits, second[2]._access)
                     with self.assertRaises(ValueError):
                         SqliteOperationStore(commits, second[2]._access, StoredTerminalCodec(binding=operations.result_binding),
-                            operations._evidence, operations._artifacts, record_model=operations.record_model)
+                            operations._evidence, operations._artifacts, record_model=operations.record_model,
+                            writer_claims=operations.writer_claims, stage_drain=SqliteStageExecutionDrain(world._access))
+                    self.assertIs(operations.writer_claims.access, world._access)
+                    with self.assertRaises(AttributeError):
+                        operations.writer_claims = second[-1].writer_claims
+                    with self.assertRaises(ValueError):
+                        SqliteOperationStore(commits, world._access, StoredTerminalCodec(binding=operations.result_binding),
+                            operations._evidence, operations._artifacts, record_model=operations.record_model,
+                            writer_claims=second[-1].writer_claims, stage_drain=SqliteStageExecutionDrain(world._access))
                     # A second registry for the same Database is also a different authority.
                     with self.assertRaises(ValueError):
                         SqliteWorldPublicationStore(commits, ScopedSqliteAccess(SqliteScopeRegistry(db)))

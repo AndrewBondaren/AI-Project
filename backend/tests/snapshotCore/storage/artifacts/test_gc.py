@@ -3,6 +3,9 @@
 import sqlite3
 import asyncio
 import unittest
+from app.application.artifacts.lifecycle.leaseErrors import ArtifactLeaseRefused
+from app.application.artifacts.errors import ArtifactDescriptorConflictError
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from app.application.publication.errors import PublicationInfrastructureError
 from app.dataModel.artifacts.lifecycle.holders import OperationHolder, ArtifactRetentionHolder, SnapshotHolder
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
@@ -99,10 +102,10 @@ class SqliteArtifactAdapterTests(unittest.TestCase):
                     self.assertEqual(await catalog.read(ref), ref)
                     self.assertEqual(set(await holders.holders(ref)), {OperationHolder(lease=first), OperationHolder(lease=second)})
                     self.assertFalse(await catalog.is_sealed(ref))
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(ArtifactDescriptorConflictError):
                         await catalog.reserve(first, ref.model_copy(update={"nbytes": ref.nbytes + 1}))
                 for invalid in (first.model_copy(update={"fence": 2}), first.model_copy(update={"world_uid": "other"})):
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(ArtifactLeaseRefused):
                         await catalog.reserve(invalid, descriptor("new"))
                 with self.assertRaises(ValueError):
                     await catalog.reserve(first, descriptor().model_copy(update={"nbytes": True}))
@@ -191,7 +194,7 @@ class SqliteArtifactBehaviorTests(unittest.TestCase):
                 self.assertEqual(await catalog.seal(reservation), reservation.ref)
                 self.assertEqual(await catalog.seal(reservation), reservation.ref)
                 await close_preparation(bundle, lease)
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ArtifactLeaseRefused):
                     await catalog.seal(reservation)
                 with self.assertRaises(ValueError):
                     await holders.release(reservation.ref, OperationHolder(lease=lease))
@@ -414,7 +417,7 @@ class SqliteArtifactBehaviorTests(unittest.TestCase):
                 async with bundle[1].transaction(lease.operation_id) as scope:
                     with self.assertRaises(PublicationInfrastructureError):
                         await holders.handoff(scope.read_scope, lease, (), (ref,))
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(ArtifactLeaseRefused):
                         await holders.handoff(scope, lease.model_copy(update={"fence": 2}), (), (ref,))
                     with self.assertRaises(ValueError):
                         await holders.handoff(scope, lease, (), (ref, ref))
@@ -437,9 +440,11 @@ class SqliteArtifactBehaviorTests(unittest.TestCase):
                 async with live_database(first[0].path, seed=False) as second:
                     scopes = SqliteArtifactScope(first[1], first[2]._access)
                     with self.assertRaises(ValueError):
-                        SqliteArtifactCatalog(scopes, second[-1], first[-1]._artifacts)
+                        SqliteArtifactCatalog(scopes, second[-1], first[-1]._artifacts,
+                                              writer_claims=second[-1].writer_claims)
                     with self.assertRaises(ValueError):
-                        SqliteArtifactCatalog(scopes, first[-1], second[-1]._artifacts)
+                        SqliteArtifactCatalog(scopes, first[-1], second[-1]._artifacts,
+                                              writer_claims=first[-1].writer_claims)
                     with self.assertRaises(ValueError):
-                        SqliteArtifactHolders(scopes, first[-1], first[-1]._artifacts, second[4])
+                        SqliteArtifactHolders(scopes, first[-1], first[-1]._artifacts, second[4], stage_drain=SqliteStageExecutionDrain(scopes.access))
         run_async(check())

@@ -1,7 +1,9 @@
+from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from app.db.repositories.sqlite.snapshotCore.operations.terminalCodec import StoredTerminalCodec
 from tests.snapshotCore.support.publicationBinding import TEST_PUBLICATION_BINDING, SnapshotTestResult
 from app.db.repositories.sqlite.snapshotCore.operations.publicationEvidence import SqlitePublicationEvidence
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
+from app.db.repositories.sqlite.artifacts.writerClaims import SqliteArtifactWriterClaims
 """Temporary SQLite fixtures only; no production adapter or Container binding."""
 
 import sqlite3
@@ -223,7 +225,7 @@ async def live_database(path=None, seed=True):
         history = SqliteSnapshotHistoryStore(commits, access)
         operations = SqliteOperationStore(commits, access, StoredTerminalCodec(binding=TEST_PUBLICATION_BINDING),
             SqlitePublicationEvidence(commits, world, players, access), SqliteOperationArtifacts(access),
-            record_model=TEST_PUBLICATION_BINDING.record_model)
+            record_model=TEST_PUBLICATION_BINDING.record_model, writer_claims=SqliteArtifactWriterClaims(access), stage_drain=SqliteStageExecutionDrain(access))
         yield db, commits, world, players, history, operations
     finally:
         await db.disconnect()
