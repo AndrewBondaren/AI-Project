@@ -1,6 +1,6 @@
 """Durable apply outcome data; no request, execution or persistence dependency."""
 
-from typing import Self
+from typing import Generic, Self, TypeVar
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from app.dataModel.identity.uid import EntityUid
@@ -29,14 +29,17 @@ class SnapshotCommitRefs(BaseModel):
         return self
 
 
-class SnapshotApplyResult[D: BaseModel = FieldPathError](BaseModel):
+D_co = TypeVar("D_co", bound=BaseModel, default=FieldPathError, covariant=True)
+
+
+class SnapshotApplyResult(BaseModel, Generic[D_co]):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, revalidate_instances="always")
 
     category: SnapshotApplyOutcomeKind
     operation_id: EntityUid
     request_fingerprint: RevisionHex
     committed: SnapshotCommitRefs | None
-    diagnostics: tuple[D | SnapshotApplyRelationIssue, ...]
+    diagnostics: tuple[D_co | SnapshotApplyRelationIssue, ...]
 
     @model_validator(mode="after")
     def coherent_outcome(self) -> Self:

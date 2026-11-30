@@ -1,5 +1,31 @@
 # Реализация нод записи: Time, настройки Time, Lifecycle
 
+## Принятие P1 Snapshot generic-bound — 2026-12-01
+
+Пользователь принял ограниченный двухфайловый контрактный пакет. Статус: **контракт принят; реализация и проверки actual после исправления отдельно**. Это не приёмка production/current-result chain.
+
+| Владелец / файл | Принятая дельта |
+|---|---|
+| Snapshot: [results/apply.py](../../backend/app/dataModel/worldSnapshot/results/apply.py) | Явный ковариантный TypeVar D_co с bound=BaseModel и сохранённым default=FieldPathError; SnapshotApplyResult(BaseModel, Generic[D_co]); diagnostics: tuple[D_co \| SnapshotApplyRelationIssue, ...]. Остальные поля, config и validators сохраняются |
+| Snapshot: [contracts/applyPort.py](../../backend/app/application/worldSnapshot/contracts/applyPort.py) | IWorldSnapshotApply[S: DomainSection, T: SnapshotApplyResult[BaseModel]]; apply(PatchSet[S]) возвращает точный T |
+
+Причина: bare SnapshotApplyResult в bound раскрывается с default FieldPathError и отвергает корректный MockSnapshotApplyResult[MockDiagnostic]. Только замена на BaseModel при инвариантном D недостаточна. Default не расширяется, concrete diagnostics не стираются. Engine, runtime алгоритм apply и persistence не меняются; Any/cast/ignore не являются исправлением.
+
+Приёмка реализации: positive scoped pyright без ошибок, сохранённые negative rejections, actual schema/JSON/carrier и Lifecycle regression, проверка сохранения nominal guards Publication. Изолированная модель-кандидат Snapshot — предварительное evidence, не PASS actual реализации. Риск изменения generic metadata при переходе к explicit Generic проверяется отдельно. Статическая связь произвольной пары S–T этим контрактом не добавляется.
+
+### Отдельный остаток для трассировки после исправления P1
+
+Аналогичные bare bounds существуют в следующих потребителях. Их изменение необходимо для совместимости всей current-result цепочки, но **не включается автоматически в двухфайловый фикс ноды**. Production/current-result chain остаётся OPEN.
+
+| Владелец | Потребители для последующей сверки |
+|---|---|
+| Snapshot | [WorldSnapshotService](../../backend/app/application/worldSnapshot/service/worldSnapshotService.py) |
+| Publication | [PublicationResultBinding](../../backend/app/application/publication/contracts/resultBinding.py), [IOperationStore](../../backend/app/application/publication/contracts/operationStore.py), [OperationLedger](../../backend/app/application/publication/service/operationLedger.py) |
+| Artifacts | [IArtifactLeases](../../backend/app/application/artifacts/storage/artifactLeases.py), [OperationRecord](../../backend/app/dataModel/artifacts/lifecycle/operation/record.py), [PublicationTerminal / PublicationBusy / OperationClaim](../../backend/app/dataModel/artifacts/lifecycle/operation/claim.py) |
+| SQLite adapters соответствующих владельцев | [StoredTerminalCodec](../../backend/app/db/repositories/sqlite/snapshotCore/operations/terminalCodec.py), [SqlitePublicationEvidence](../../backend/app/db/repositories/sqlite/snapshotCore/operations/publicationEvidence.py), [SqliteOperationStore](../../backend/app/db/repositories/sqlite/snapshotCore/operations/operationStore.py), [SqliteArtifactLeases](../../backend/app/db/repositories/sqlite/artifacts/leaseStore.py), [SqliteStageAttemptStore](../../backend/app/db/repositories/sqlite/artifacts/stageAttemptStore.py) |
+
+Порядок дальнейшего trace: после actual проверки двухфайлового исправления сверить concrete T от apply через result binding, operation record/claim, ledger/store до terminal codec и SQLite consumers. На каждом ребре предъявить точную необходимую bound-дельту и consumer impact; сохранить exact concrete result, closed diagnostics, nominal runtime guards и existing methods. Проверить положительные/отрицательные static cases и actual nominal binding/schema/JSON/persistence regression применимого сценария. Изолированные probes и mock COMMITTED не заменяют эту проверку. Миграция перечисленных потребителей требует отдельного согласованного scope, не разрешена этой записью.
+
 ## Актуализация плана нод — 2026-11-30
 
 Документальная сверка actual по поручению пользователя. Код и тесты этим обновлением не меняются. Ниже зафиксированы уже полученные результаты; новое выполнение тестов этим обновлением не заявляется. Статусы не означают production приёмку.
