@@ -21,6 +21,8 @@ from app.application.worldSnapshot.errors import SnapshotPublicError, SnapshotOp
 from app.dataModel.artifacts.lifecycle.operation.record import OperationCancelled, OperationCancellationReason
 from tests.lifecycle.support.writeNodeContracts import SnapshotPublicNodeError, SnapshotOperationCancelledNodeError
 from app.dataModel.engine.dag.identity import ExecutionId, PlanRevision
+from app.dataModel.engine.dag.diagnostics import ExecutionEventCode, ExecutionSeverity
+from app.dataModel.engine.dag.nodeStatus import NodeStatus
 from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationStatus
 from app.dataModel.worldSnapshot.errors.publicFault import SnapshotPublicFault, SnapshotPublicOperation, SnapshotPublicFailureKind
 from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind
@@ -140,6 +142,44 @@ class WriteChangesEngineTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.status, expected, result.diagnostics)
                 for node in nodes:
                     self.assertLessEqual(sum(r.node_id == node.id for r in records), 1)
+                if case in ("runtime", "apply_cancel"):
+                    root = graph.records[graph.root]
+                    child = next(r for r in records if r.node_id == ApplySnapshotNode.id)
+                    self.assertEqual(len(records), 5)
+                    self.assertEqual(child.execution_id, key)
+                    self.assertEqual(root.execution_id, key)
+                    self.assertEqual(child.caller_invocation_id, root.invocation_id)
+                    self.assertEqual(child.call_key, "apply_snapshot")
+                    self.assertEqual(child.caller_step, root.step_index - 1)
+                    self.assertEqual(child.plan_revision, root.plan_revision)
+                    self.assertEqual(child.attempt_counter, 1)
+                    self.assertEqual(child.step_attempts, 1)
+                    self.assertEqual(root.step_attempts, 1)
+                    self.assertEqual(root.attempt_counter, root.step_index + 1)
+                    self.assertIsNone(result.terminal)
+                    for record in (root, child):
+                        self.assertEqual(record.status, expected)
+                        self.assertIsNone(record.terminal)
+                        self.assertIsNone(record.error_index)
+                    self.assertEqual(result.diagnostics, root.diagnostics)
+                    if case == "runtime":
+                        for record in (root, child):
+                            self.assertEqual(len(record.diagnostics), 1)
+                            diagnostic = record.diagnostics[0]
+                            self.assertEqual(diagnostic.identity, record.identity())
+                            self.assertEqual(diagnostic.status, NodeStatus.FAILED)
+                            self.assertEqual(diagnostic.code, ExecutionEventCode.NODE_FINISHED)
+                            self.assertEqual(diagnostic.severity, ExecutionSeverity.ERROR)
+                    else:
+                        self.assertEqual(root.diagnostics, ())
+                        self.assertEqual(len(child.diagnostics), 1)
+                        diagnostic = child.diagnostics[0]
+                        self.assertEqual(diagnostic.identity, child.identity())
+                        self.assertEqual(diagnostic.status, NodeStatus.CANCELLED)
+                        self.assertEqual(diagnostic.code, ExecutionEventCode.CANCEL_OBSERVED)
+                        self.assertEqual(diagnostic.severity, ExecutionSeverity.WARNING)
+                        self.assertIsNotNone(diagnostic.cancel_source)
+                        self.assertIsNotNone(diagnostic.cancel_reason)
                 if case in ("error", "unknown", "infrastructure", "durable_cancel"):
                     root = graph.records[graph.root]
                     child = next(r for r in records if r.node_id == ApplySnapshotNode.id)
