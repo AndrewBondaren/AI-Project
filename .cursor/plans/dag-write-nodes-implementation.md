@@ -1,10 +1,30 @@
 # Реализация нод записи: Time, настройки Time, Lifecycle
 
+## Актуализация плана нод — 2026-11-30
+
+Документальная сверка actual по поручению пользователя. Код и тесты этим обновлением не меняются; новых прогонов/PASS не заявлено. Следующие статусы заменяют устаревшие сведения о наличии файлов, но не означают production приёмку.
+
+| Семейство / граница | Actual и точный остаток | Владелец результата |
+|---|---|---|
+| Lifecycle | Девять mock leaf существуют в tests/lifecycle/support/nodeBindings.py; перенос по единому реестру ещё не выполнен. Сохранить A/B types, IDs и вызовы; отдельный файл/класс для каждой ноды, registration отдельно | Разработчик нод |
+| PatchSet | tests/lifecycle/support/assemblePatchSetNode.py и MockAssemblePatchSetOutput уже реализуют MockPatchSet либо PatchSetAssemblyRefused. Wrappers не создавать повторно | Ноды: перенос/проверки; owning assembly остаётся PatchSet |
+| Snapshot | tests/lifecycle/support/applySnapshotNode.py вызывает IWorldSnapshotApply[MockSectionUnion,MockSnapshotApplyResult]. Mock binding не production union | Ноды: binding/transport; Snapshot: exact public apply guarantees |
+| prepare_changes / write_changes | Mock parents существуют в tests/lifecycle/support/nodes/writeChanges. test_write_changes_orchestrators.py существует и синхронно ведёт await-free CALL methods; это не end-to-end Engine trace | Разработчик нод: execution evidence по действующему маршруту |
+| Source / Pack | Отдельный план семейств содержит existing и PROJECT public цели. Не подключаются к текущему write flow автоматически | Координатор: exact node cards; владельцы: готовность public methods |
+
+**Порядок оставшихся работ в текущем срезе:** (1) перенести существующие mock leaf по реестру без semantic changes, обновить imports и единственные family registrations; (2) проверить сохранение unique IDs, типов и owning success/refusal/error/cancellation; (3) проверить mock prepare→assemble→apply через настоящий Engine по принятым CALL-контрактам. Если actual Engine не поддерживает требуемую гарантию, предъявить exact missing contract, не заменять Engine прямым execute. (4) Production specialization/cutover — отдельный gate с named concrete inputs/results и owning public target; mock типы не переносить в app.
+
+Критерии переноса: ровно один класс каждой ноды и одна регистрация ID, нет import-time registration и app→tests, дочерние вызовы только через CALL, прежний порядок и refusal short-circuit сохранены. Регистрационные модули не исполняют операции. Это перенос уже заданных классов, а не новый lifecycle domain/parent.
+
+Для apply_snapshot разделены две проверки: Snapshot подтверждает актуальную публичную операцию/гарантии по своему owning-плану; координатор проверяет concrete node binding и lossless outcome mapping. Принятый Artifacts/Publication stage1 reader/guard пакет не надо повторно согласовывать, но его приёмка не равна приёмке полного apply. Нижняя карточка «остаток public target» — исторический статус, его нельзя использовать как доказательство актуального отсутствия реализации без сверки владельца.
+
+Source/Pack остаются OUT этого write-среза. Их пооперационная актуализация — в gen-dag-cache-pack-source-families.md; никакого нового ребра в write_changes этим документом не назначается.
+
 ## Mock G5 implementation — 2026-11-25
 
 Исполнитель предъявил tests/lifecycle/support/writeChangesContracts.py и две ноды в tests/lifecycle/support/nodes/writeChanges/ с отдельной registration.py. NodeId: engine.write.mock_lifecycle.prepare_changes / engine.write.mock_lifecycle.write_changes, ContractVersion 1. Scope — subject A + Lifecycle AB, порядок sections=(subject,lifecycle), без Time. Production app paths остаются target; app→tests imports запрещены.
 
-Owner evidence: import/AST PASS, 13 unique mock registrations и rejection duplicate, 4 прежних tests.lifecycle.test_write_nodes PASS. Это не независимая приёмка новых родителей. Новый nested runtime trace с real scenario fixture не завершился более 60 секунд и был удалён исполнителем; причина пока неизвестна. Запрошено восстановление bounded regression coverage с разделением fixture setup и engine CALL. Success/refusal/error/cancellation trace новых родителей остаётся OPEN. Данный статус не означает durable apply или полного write flow PASS.
+Историческое owner evidence: import/AST PASS, 13 unique mock registrations и rejection duplicate, 4 прежних tests.lifecycle.test_write_nodes PASS. Сейчас существует tests/lifecycle/test_write_changes_orchestrators.py с синхронным driving await-free CALL methods; утверждение об отсутствии всех новых parent tests устарело. Этот тест не заменяет ранее незавершённый nested Engine trace с real scenario fixture. Причина прежнего зависания не установлена этим планом. Полный success/refusal/error/cancellation Engine trace остаётся отдельной проверкой; наличие файла не означает durable apply/full write flow PASS.
 
 ## Актуальный статус Time — 2026-11-25
 

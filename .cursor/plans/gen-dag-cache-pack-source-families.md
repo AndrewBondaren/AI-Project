@@ -1,5 +1,23 @@
 # GEN-DAG: семейства Cache, Pack и Source
 
+## Пооперационная актуализация Pack/Source — 2026-11-30
+
+Это уточнение delivery-статусов, не расширение общего write flow и не приёмка новых NodeId. Existing означает найденную public implementation, PROJECT — контракт, требующий подтверждения actual/owning readiness. Для каждого кандидата требуется отдельная node card: exact named Input/Output/Error, public class/method, producer/caller, mapping, branch outcomes, registration и проверка одного вызова. Нижние proposed имена/команды нельзя читать как уже утверждённый implementation backlog.
+
+| Owning public цель | Input → result по owning контракту | Actual / следующий ограниченный шаг |
+|---|---|---|
+| PinnedManifestReader.resolve | ManifestPinRead → ManifestAddress или ManifestReadRefusal | Метод найден в application/worldData/pack/read/pinnedManifestReader.py; зафиксировать exact node wrapper/error/caller/registration, не создавать повторный reader |
+| PinnedManifestReader.read_verified | ManifestStorageRead → VerifiedManifestBytes или ManifestReadRefusal | Метод найден; node card cold branch и один public call, без чтения storage из DAG |
+| PinnedManifestReader.admit_cached | ManifestCachedRead → VerifiedManifestBytes или ManifestReadRefusal | Метод найден; node card hit branch. Не вызывать безусловно вместе с read_verified |
+| PackPartReadPipelineOpenPipeline.read_part | Specializations и owning absent/refusal из §6.1 | PROJECT; подтвердить конкретный public target и readiness до кода binding. Ни manifest bytes, ни legacy facade не заменяют typed part contract |
+| PackPreparationService.describe_metadata и Pack write roster | Owning requests/results CRUD roster | Проверять readiness отдельно по каждому методу. Не выдавать наличие одного метода за готовность всех команд read_pack/write_pack |
+| SourceProofPipelineOpenPipeline.admit/read/admit_groups/verify_groups/select | Exact owning types перечислены в §6.1 | Целевой pipeline не найден в проверенном application/worldData/sourceVersioning; internal proof checkers не public замена. Владельцу подтвердить actual target, затем фиксировать leaf cards по каждой операции |
+| write_source | Принятый public write target для этой роли не указан | Не реализовывать пустую ноду. Source mutation-contract — отдельное предложение; internal builders/checkers не разрешают назначить public method или новое ребро |
+
+Все поля owning results/error taxonomy брать из owning DTO и §6.1, без зеркальных enum/универсального dict. Для existing manifest методов следующая задача — node-contract freeze, а не повторная реализация домена. Для PROJECT метода — адресная сверка готовности с владельцем, без миграции его внутреннего backlog в DAG.
+
+После отдельных leaf cards можно закрывать parent команды/aggregation/order. All-read требует принятого состава запросов, correlated output и error policy; не выводится из перечня payload classes. Read/write организация ранее выбрана пользователем и не переоткрывается; отсутствие точных contracts остаётся gate реализации соответствующего parent. Ни Source/Pack, ни Cache не становятся обязательной стадией prepare_changes/write_changes по наличию этой таблицы. Production bindings и активация отдельно.
+
 Дата: 2026-11-13. Статус: PROPOSAL / OPEN, варианты для совместного обсуждения. Полная приёмка НЕ ПРОЙДЕНА: exact node contracts, bindings и lifecycle ещё не согласованы. Документ не разрешает код, cutover, новые NodeId или изменение существующего родства.
 
 ## 1. Основание и граница

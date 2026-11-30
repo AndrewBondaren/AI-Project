@@ -79,6 +79,8 @@ Existing single NodeId равны указанным logical names; ContractId e
 
 ## Lifecycle: девять test-only registrations
 
+Проверено чтением actual 2026-11-30: все девять классов ещё находятся в L/nodeBindings.py. Целевые отдельные файлы ниже НЕ объявлять существующими. Аналогично AssemblePatchSetNode/ApplySnapshotNode пока в L/assemblePatchSetNode.py и L/applySnapshotNode.py. Перенос выполнять одним согласованным refactor imports/registration, без дублирования старых классов, изменения IDs/POJO или production cutover. WriteChanges parents уже находятся в L/nodes/writeChanges. Тесты этим обновлением не запускались.
+
 Семейство Lifecycle, пять logical операций; собственного parent нет. Caller prepare_changes, либо test invocation. Implementation/registration L/nodeBindings.py; node POJO L/nodeContracts.py. Owning DTO находятся в собственных доменных/test-support модулях, здесь не переносятся.
 
 | NodeId | Node class | Input → Output |

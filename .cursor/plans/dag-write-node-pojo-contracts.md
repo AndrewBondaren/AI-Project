@@ -1,5 +1,7 @@
 # Конкретные POJO нод записи и связи
 
+Актуализация 2026-11-30: concrete mock assemble/apply wrappers и owning refusal mapping §2–4 существуют в actual tests/lifecycle/support. Их повторное проектирование не требуется. test_write_changes_orchestrators.py проверяет переходы CALL синхронным driving coroutine, не полную Engine execution/transport. Остаток: перенос классов по единому реестру без изменения POJO/IDs; реальный Engine trace; отдельно production specialization и public outcome mapping. Новых union всех доменов, Source/Pack ветвей и production IDs этим обновлением не вводится. Актуальный статус публичного apply проверяется у Snapshot; Artifacts/Publication stage1 не переоткрывается и не выдаётся за full apply acceptance.
+
 Размещение и родительские связи: [единый реестр нод](dag-node-layout-register.md). Приоритетный статус 2026-11-24: concrete mock leaf-файлы, POJO и локальная регистрация уже существуют. Ниже контрактные карточки сохраняют целевой публичный маршрут; наличие wrappers не доказывает готовность полного Snapshot.apply или родителя write_changes.
 
 Сверочная таблица ребра и owning evidence: [assemble → apply](dag-assemble-apply-edge.md). Конкретные wrappers/предложенные регистрации задаёт этот документ; сверочная таблица не вводит второй набор. Изменения после engine/public-boundary проверки вносятся сюда адресной дельтой. Отсутствие cast/reconstruction при передаче base-typed результата требует доказательства exact typing binding до реализации, не компенсируется обещанием runtime subtype.

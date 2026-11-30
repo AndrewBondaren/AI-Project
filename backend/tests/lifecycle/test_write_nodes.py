@@ -13,8 +13,8 @@ from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcome
 from app.dataModel.worldSnapshot.errors.publicFault import (
     SnapshotPublicFailureKind, SnapshotPublicFault, SnapshotPublicOperation,
 )
-from tests.lifecycle.support.assemblePatchSetNode import AssemblePatchSetNode
-from tests.lifecycle.support.applySnapshotNode import ApplySnapshotNode
+from tests.lifecycle.support.nodes.patchSet.assemblePatchSetNode import AssemblePatchSetNode
+from tests.lifecycle.support.nodes.snapshot.applySnapshotNode import ApplySnapshotNode
 from tests.lifecycle.support.snapshotContracts import MockAssemblyInput, MockPatchSet, MockSnapshotApplyResult
 from tests.lifecycle.support.writeNodeBindings import (
     APPLY_SNAPSHOT_CONTRACT, ASSEMBLE_PATCH_SET_CONTRACT, register_mock_write_leaves,

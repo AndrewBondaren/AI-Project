@@ -11,7 +11,8 @@ from app.application.lifecycle.publication.sectionPipelineOpenPipeline import Li
 from app.dataModel.engine.dag.identity import NodeId
 from app.dataModel.lifecycle.operations.kind import LifecycleOperation
 from app.dataModel.lifecycle.results.errors import LifecycleFieldError, LifecycleSectionRefused
-from tests.lifecycle.support import nodeContracts as c, nodeBindings as b, mixedContracts as m
+from tests.lifecycle.support import nodeContracts as c, mixedContracts as m
+from tests.lifecycle.support.nodes.lifecycle import registration as b
 from tests.lifecycle import test_preparation as preparation, test_section as section
 
 
