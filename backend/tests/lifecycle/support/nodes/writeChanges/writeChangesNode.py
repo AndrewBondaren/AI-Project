@@ -59,7 +59,7 @@ class WriteChangesNode(ResumablePythonNode[
                 value = result.output.value
                 if isinstance(value, LifecycleSectionRefused):
                     return Complete(MockWriteChangesOutput(value=value))
-                if not isinstance(value, MockAssemblyInput):
+                if type(value) is not MockAssemblyInput:
                     raise TypeError("unexpected preparation result")
                 return Call(ASSEMBLE_KEY, ASSEMBLE_TARGET, MockAssemblePatchSetInput(request=value),
                             MockWriteChangesState(stage="assemble", request=state.request))
@@ -69,7 +69,7 @@ class WriteChangesNode(ResumablePythonNode[
                 value = result.output.value
                 if isinstance(value, PatchSetAssemblyRefused):
                     return Complete(MockWriteChangesOutput(value=value))
-                if not isinstance(value, MockPatchSet):
+                if type(value) is not MockPatchSet:
                     raise TypeError("unexpected assembly result")
                 return Call(APPLY_KEY, APPLY_TARGET, MockApplySnapshotInput(patch_set=value),
                             MockWriteChangesState(stage="apply", request=state.request))
@@ -77,7 +77,7 @@ class WriteChangesNode(ResumablePythonNode[
             result = event.get(APPLY_KEY, APPLY_TARGET)
             if isinstance(result, CallSuccess):
                 value = result.output.value
-                if not isinstance(value, MockSnapshotApplyResult):
+                if type(value) is not MockSnapshotApplyResult:
                     raise TypeError("unexpected apply result")
                 return Complete(MockWriteChangesOutput(value=value))
         else:
@@ -86,6 +86,6 @@ class WriteChangesNode(ResumablePythonNode[
             raise PythonNodeError(result.error)
         if isinstance(result, CallCancelled):
             raise asyncio.CancelledError
-        if isinstance(result, CallRuntimeFailure):
+        if type(result) is CallRuntimeFailure:
             raise RuntimeError("write child CALL failed")
         raise TypeError("unexpected write CALL result")

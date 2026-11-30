@@ -1,7 +1,10 @@
 {
   "include": [
     "support/nodeContracts.py",
-    "support/nodes/lifecycle",
+    "support/nodes",
+    "support/writeNodeBindings.py",
+    "support/writeNodeContracts.py",
+    "support/writeChangesContracts.py",
     "../../app/application/lifecycle",
     "support/subjectMock.py",
     "support/evidenceBinding.py",

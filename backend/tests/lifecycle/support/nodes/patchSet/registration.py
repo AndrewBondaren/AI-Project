@@ -4,11 +4,8 @@ from app.application.engine.runtime.execution.pythonNodeExecutor import PythonNo
 from app.application.engine.registration.nodeRegistry import NodeRegistry
 from app.dataModel.engine.dag.identity import ContractId, ContractVersion
 from tests.lifecycle.support.nodes.patchSet.assemblePatchSetNode import AssemblePatchSetNode
-from tests.lifecycle.support.nodes.snapshot.applySnapshotNode import ApplySnapshotNode
 from tests.lifecycle.support.writeNodeContracts import (
     MockAssemblePatchSetInput, MockAssemblePatchSetOutput,
-    MockApplySnapshotInput, MockApplySnapshotOutput,
-    SnapshotOperationCancelledNodeError, SnapshotPublicNodeError,
 )
 from typing import Never
 

@@ -42,7 +42,7 @@ class PrepareChangesNode(ResumablePythonNode[MockPrepareChangesInput, MockPrepar
             value = result.output.value
             if isinstance(value, LifecycleSectionRefused):
                 return Complete(MockPrepareChangesOutput(value=value))
-            if not isinstance(value, LifecycleSectionAB):
+            if type(value) is not LifecycleSectionAB:
                 raise TypeError("unexpected section result")
             context = state.assembly_context
             request = MockAssemblyInput(

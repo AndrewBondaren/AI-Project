@@ -7,10 +7,6 @@ from app.dataModel.engine.dag.identity import NodeId
 from tests.lifecycle.support import mixedContracts as m
 from tests.lifecycle.support import nodeContracts as c
 from app.application.lifecycle.changes.createPipelineOpenPipeline import ILifecycleCreatePipelineOpenPipeline
-from app.application.lifecycle.changes.replacementPipelineOpenPipeline import ILifecycleReplacementPipelineOpenPipeline
-from app.application.lifecycle.changes.endPipelineOpenPipeline import ILifecycleEndPipelineOpenPipeline
-from app.application.lifecycle.changes.reactivatePipelineOpenPipeline import ILifecycleReactivatePipelineOpenPipeline
-from app.application.lifecycle.publication.sectionPipelineOpenPipeline import ILifecycleSectionPipelineOpenPipeline
 
 
 @dataclass(frozen=True, kw_only=True)
