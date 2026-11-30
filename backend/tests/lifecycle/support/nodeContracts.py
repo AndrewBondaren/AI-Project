@@ -1,42 +1,37 @@
 """Closed mock DAG envelopes. Refusals are output values, never NodeError."""
-from typing import Never, cast, get_args
-from pydantic import BaseModel, ConfigDict, model_validator
+from typing import Annotated, Never, get_args
+from pydantic import BaseModel, ConfigDict, GetCoreSchemaHandler, GetPydanticSchema
+from pydantic_core import CoreSchema, core_schema
 from app.application.engine.contracts.nodeContract import NodeContract
 from app.dataModel.engine.dag.identity import ContractId, ContractVersion
 from app.dataModel.lifecycle.results.errors import LifecycleFieldError, LifecycleLogicError, LifecycleSectionRefused
 from tests.lifecycle.support import mixedContracts as m
 
 
-def _raw_field(value: object, name: str) -> object:
-    if isinstance(value, dict):
-        return cast(dict[str, object], value).get(name)
-    return None
+def _exact_payload_schema(source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
+    schema = handler(source)
+    allowed = get_args(source) or (source,)
+
+    def exact(value: object) -> object:
+        if type(value) not in allowed:
+            raise ValueError("node payload requires an exact declared model")
+        return value
+
+    return core_schema.json_or_python_schema(
+        json_schema=core_schema.no_info_after_validator_function(exact, schema),
+        python_schema=core_schema.no_info_after_validator_function(exact,
+            core_schema.no_info_before_validator_function(exact, schema)),
+    )
 
 
 class RequestEnvelope[Q: BaseModel](BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid", revalidate_instances="always")
-    request: Q
-
-    @model_validator(mode="before")
-    @classmethod
-    def exact_request(cls, value: object) -> object:
-        request = value.request if isinstance(value, cls) else _raw_field(value, "request")
-        if type(request) is not cls.model_fields["request"].annotation:
-            raise ValueError("node input requires the exact named request model")
-        return value
+    request: Annotated[Q, GetPydanticSchema(_exact_payload_schema)]
 
 
 class OutputEnvelope[V: BaseModel](BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid", revalidate_instances="always")
-    value: V
-
-    @model_validator(mode="before")
-    @classmethod
-    def exact_value(cls, value: object) -> object:
-        result = value.value if isinstance(value, cls) else _raw_field(value, "value")
-        if type(result) not in get_args(cls.model_fields["value"].annotation):
-            raise ValueError("node output requires an exact declared result model")
-        return value
+    value: Annotated[V, GetPydanticSchema(_exact_payload_schema)]
 
 
 class CreateNodeInputA(RequestEnvelope[m.CreateRequestA]):

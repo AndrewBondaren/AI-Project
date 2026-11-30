@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator
 
 from app.dataModel.identity.uid import EntityUid
 from app.dataModel.lifecycle.identity import LifecycleEntityRef
@@ -18,7 +18,9 @@ class DomainEffect[T](BaseModel):
 
     @field_validator("effect", mode="before")
     @classmethod
-    def require_enum_member(cls, value: object) -> object:
+    def require_enum_member(cls, value: object, info: ValidationInfo) -> object:
+        if info.mode == "json" and type(value) is str:
+            return LifecycleOperation(value)
         if type(value) is not LifecycleOperation:
             raise ValueError("effect requires a LifecycleOperation enum member")
         return value

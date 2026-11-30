@@ -1,4 +1,6 @@
 import unittest
+import json
+from enum import StrEnum
 from pydantic import ValidationError
 from app.dataModel.lifecycle.operations.kind import LifecycleOperation as Op
 from app.encoding.canonicalCodec import CanonicalCodec, encode, decode, content_digest, CanonicalEncodingError
@@ -13,6 +15,27 @@ from tests.lifecycle.test_apply_predicates import subject_section
 
 
 class EffectEnumTests(unittest.TestCase):
+    def test_json_roundtrip_and_strict_admission(self):
+        class ForeignOperation(StrEnum):
+            CREATE = "create"
+
+        for model, ref_model, kind in ((m.EffectA, m.RefA, "test_entity_a"),
+                                       (m.EffectB, m.RefB, "test_entity_b")):
+            for operation in (Op.CREATE, Op.END, Op.REACTIVATE):
+                effect = model(entity=ref_model(kind=kind, entity_uid="one"),
+                               effect=operation, reason_action_uid="action")
+                restored = model.model_validate_json(effect.model_dump_json(), strict=True)
+                self.assertEqual(restored, effect)
+                self.assertIs(restored.effect, operation)
+            payload = effect.model_dump(mode="python")
+            for invalid in (ForeignOperation.CREATE, "create", Op.REPLACEMENT):
+                with self.subTest(model=model, python=invalid), self.assertRaises(ValidationError):
+                    model.model_validate({**payload, "effect": invalid}, strict=True)
+            wire = effect.model_dump(mode="json")
+            for invalid in ("replacement", "unknown", "CREATE", None, 1, True, [], {}):
+                with self.subTest(model=model, json=invalid), self.assertRaises(ValidationError):
+                    model.model_validate_json(json.dumps({**wire, "effect": invalid}), strict=True)
+
     def test_exact_enum_and_replacement_string_rejection(self):
         ref = m.RefA(kind="test_entity_a", entity_uid="one")
         for operation in (Op.CREATE, Op.END, Op.REACTIVATE):

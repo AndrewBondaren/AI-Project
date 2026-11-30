@@ -32,6 +32,12 @@ class NodeTests(IsolatedAsyncioTestCase):
                 self.assertIs(registration.executor_cls, PythonNodeExecutor)
                 registration.validate_node(node)
                 output = await PythonNodeExecutor().execute(node, ready)
+                decoded_input = contract.input_type.model_validate_json(ready.model_dump_json())
+                self.assertEqual(decoded_input, ready)
+                self.assertIs(type(decoded_input.request), type(ready.request))
+                decoded_output = contract.output_type.model_validate_json(output.model_dump_json())
+                self.assertEqual(decoded_output, output)
+                self.assertIs(type(decoded_output.value), type(output.value))
                 admitted, status = ContractValidator().validate(output, contract.output_type)
                 self.assertIs(admitted, output)
                 self.assertIs(status.status, ValidationStatus.OK)
@@ -46,6 +52,8 @@ class NodeTests(IsolatedAsyncioTestCase):
             pipeline=LifecycleSectionPipelineOpenPipeline(binding=section.section_binding()))
         result = await PythonNodeExecutor().execute(node, ready)
         self.assertIs(type(result.value), m.LifecycleSectionAB)
+        self.assertEqual(c.SectionNodeInputAB.model_validate_json(ready.model_dump_json()), ready)
+        self.assertEqual(c.SectionNodeOutputAB.model_validate_json(result.model_dump_json()), result)
         self.assertEqual(result.value.domain_evidence, request.domain_evidence)
         self.assertIs(registry.get(node.id, c.SECTIONAB_CONTRACT).node_cls, b.SectionABNode)
         self.assertIs(ContractValidator().validate(result, c.SectionNodeOutputAB)[1].status, ValidationStatus.OK)
@@ -70,6 +78,13 @@ class NodeTests(IsolatedAsyncioTestCase):
         request_b = preparation.request_for(LifecycleOperation.CREATE, "B")
         with self.assertRaises(ValidationError):
             c.CreateNodeInputA(request=request_b)
+        with self.assertRaises(ValidationError):
+            c.CreateNodeInputA(request=request_a.model_dump())
+        with self.assertRaises(ValidationError):
+            c.CreateNodeInputA.model_validate_json(c.CreateNodeInputB(request=request_b).model_dump_json())
+        for wire in ('{"request":{}}', '{"request":null}', '{"value":{}}'):
+            with self.subTest(wire=wire), self.assertRaises(ValidationError):
+                c.CreateNodeInputA.model_validate_json(wire)
         class DerivedRequest(m.CreateRequestA):
             pass
         with self.assertRaises(ValidationError):
@@ -77,6 +92,10 @@ class NodeTests(IsolatedAsyncioTestCase):
         result_b = preparation.PreparationTests().pipeline(LifecycleOperation.CREATE, "B").prepare_create(request_b)
         with self.assertRaises(ValidationError):
             c.CreateNodeOutputA(value=result_b)
+        with self.assertRaises(ValidationError):
+            c.CreateNodeOutputA.model_validate_json(c.CreateNodeOutputB(value=result_b).model_dump_json())
+        with self.assertRaises(ValidationError):
+            c.CreateNodeOutputA.model_validate_json('{"value":{}}')
         fake = Mock()
         node = b.CreateANode(ready_input=c.CreateNodeInputA(request=request_a), pipeline=fake)
         with self.assertRaises(TypeError):
