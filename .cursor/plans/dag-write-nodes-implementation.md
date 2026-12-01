@@ -2,7 +2,15 @@
 
 ## Принятие P1 Snapshot generic-bound — 2026-12-01
 
-Пользователь принял ограниченный двухфайловый контрактный пакет. Статус: **контракт принят; реализация и проверки actual после исправления отдельно**. Это не приёмка production/current-result chain.
+Пользователь принял ограниченный двухфайловый контрактный пакет. Статус на 2026-12-01: **реализован; локальная техническая и контрактная приёмка P1–P3 PASS** в пределах 13 mock-нод и двухфайловой дельты. Это не приёмка production/current-result chain.
+
+### Итог локальной приёмки P1–P3 — 2026-12-01
+
+Независимый ревьюер (чат 01a22e75-8075-7a83-b4d5-25388e87261f) подтвердил P1 actual covariance/bound/default, P2 классы/регистрации/CALL и owning SoT/обязательные критерии DAG для текущего пакета. Проверки: scoped positive pyright **0 errors**, negative fixture **4 ожидаемых rejection**, Lifecycle **65 PASS, 1.056s**, Publication current binding **8 PASS**. Эти результаты не суммируются с последующими адресными прогонами.
+
+Остаток P3 по raw runtime/asyncio cancellation закрыт: [Engine test](../../backend/tests/lifecycle/test_write_changes_engine.py) проверяет JSON-restored root/child status, отсутствие terminal/error_index, identity/correlation/revision, attempts/no retry, diagnostic code/status и наличие cancellation source/reason. По [принятому уточнению §10 ТЗ](../../docs/tz_engine_node_context.md#10-диагностика-и-логирование) WARNING относится к публикуемому событию, не к локальному runner fact. Последний diff удаляет только ошибочный assertion WARNING; INFO не закрепляется. Координатор независимо прочитал actual assertions/diff и выполнил из backend `.venv/Scripts/python.exe -B -m unittest tests.lifecycle.test_write_changes_engine -q`: **1 test / 11 subcases PASS, 0.443s**. Engine diff пуст. Исполнитель отдельно подтвердил **2 PASS** existing logging tests (parent cancel и node cancellation), 0.025s; это evidence исполнителя, не новый независимый прогон координатора.
+
+Mock COMMITTED, REJECTED, section/assembly refusal, declared fault/unknown/infrastructure, runtime failure, durable и invocation cancellation проверены в заявленном test-only маршруте. Остаток этой локальной приёмки закрыт; Time, N5, production commit и миграция остальных bounds ниже остаются OPEN. Технический PASS не расширяет пользовательский scope.
 
 | Владелец / файл | Принятая дельта |
 |---|---|
@@ -38,7 +46,7 @@
 | prepare_changes / write_changes | Mock parents в tests/lifecycle/support/nodes/writeChanges. Помимо синхронного теста добавлен test_write_changes_engine.py с настоящим Engine и public-port spies; пределы evidence ниже | Разработчик нод: execution evidence по действующему маршруту |
 | Source / Pack | Отдельный план семейств содержит existing и PROJECT public цели. Не подключаются к текущему write flow автоматически | Координатор: exact node cards; владельцы: готовность public methods |
 
-**Порядок оставшихся работ:** (1) независимо проверить последний COMMITTED subcase; (2) завершить runtime/static приёмку 12 Time нод; (3) сверить G2/G4/G6 для конкретного следующего сценария с существующим owning evidence; (4) выполнить N5 с реальными участниками этого сценария. Production specialization/cutover — отдельный gate с named concrete inputs/results и owning public target; mock типы не переносить в app. Любые изменения Engine сначала предъявить пользователю и согласовать.
+**Порядок оставшихся работ:** (1) завершить runtime/static приёмку 12 Time нод; (2) провести отдельно согласуемый current-result trace, сверить G2/G4/G6 для конкретного следующего сценария с existing owning evidence; (3) выполнить N5 с реальными участниками этого сценария. Локальная приёмка mock-пакета P1–P3 закрыта выше. Production specialization/cutover — отдельный gate; mock типы не переносить в app. Любые изменения Engine сначала предъявить пользователю и согласовать.
 
 ### Сводка выполнения N0–N5
 
@@ -47,17 +55,17 @@
 | Этап / ссылка на требования | Выполнено | Остаток / статус |
 |---|---|---|
 | [N0. Preflight](#n0-preflight-и-freeze) | Mock Lifecycle/PatchSet/Snapshot cards, структура и registrations конкретизированы | Частично: readiness остальных сценариев и production bindings отдельно |
-| [N1. Lifecycle / Time clock](#n1-leaf-подготовки-lifecycle-и-time-clock) | 9 Lifecycle leaf перенесены; Python/JSON admission и runtime tests проходят. Time clock leaf существует | Lifecycle: завершить полноту per-node/static приёмки; Time: актуальная runtime/static приёмка OPEN |
+| [N1. Lifecycle / Time clock](#n1-leaf-подготовки-lifecycle-и-time-clock) | 9 Lifecycle mock leaf: локальная приёмка PASS. Time clock leaf существует | Time: актуальная runtime/static приёмка OPEN |
 | [N2. Settings leaf](#n2-leaf-настроек-time) | 8 single, batch и section leaf реализованы | Проверить все outcomes, batch→section mapping, indices/reason, no-op, отказ без зависимых CALL и типизацию. Приёмка OPEN |
-| [N3. Assemble / Apply](#n3-leaf-сборки-и-применения) | Mock binding, assembly refusal/no apply, declared apply error, result transport | Полная fault/unknown/cancel матрица и real transactional binding не закрыты |
-| [N4. Оркестраторы](#n4-оркестраторы-снизу-вверх) | Settings parent реализован; mock prepare/write имеют real Engine trace | Time parent runtime/static OPEN; последний COMMITTED требует независимой проверки; отказы на каждой границе и production/mixed bindings отдельно |
+| [N3. Assemble / Apply](#n3-leaf-сборки-и-применения) | Mock binding и заявленная outcome matrix: локальная приёмка PASS | Real transactional binding OPEN |
+| [N4. Оркестраторы](#n4-оркестраторы-снизу-вверх) | Mock prepare/write: локальная приёмка PASS, включая COMMITTED и остановку зависимых CALL; settings parent реализован | Time parent runtime/static и production/mixed bindings OPEN |
 | [N5. Сквозная приёмка](#n5-сквозная-приёмка-выбранных-сценариев) | Есть mock transport evidence, не physical commit | Не закрыто: Lifecycle 100 transitions/Replacement/mixed и all-equal retry/evidence/wrong payload; Time IC-1; settings single/batch/no-op; совместный settings+advance после G4/G6. Manifest closure/round-trip, C2, rollback/CAS/unknown/exact replay требуют evidence реальной цепочки |
 
 ### Evidence и его границы
 
 - [Node tests](../../backend/tests/lifecycle/test_nodes.py): 9 input/output round-trips, Python exact-type negatives, wrong A/B и malformed JSON. [Wrappers](../../backend/tests/lifecycle/support/nodeContracts.py) используют отдельные Python/JSON schema по существующему подходу Snapshot: native JSON validation, exact checks, без ручной tuple conversion. Owning enum fix: [DomainEffect](../../backend/app/dataModel/lifecycle/evidence/effects.py), [regressions](../../backend/tests/lifecycle/test_effect_enum.py).
 - [Engine trace](../../backend/tests/lifecycle/test_write_changes_engine.py): GraphCompiler/DAGExecutor/NodeRunner/MemoryExecutionStore, public-port spies. REJECTED, assembly refusal/no apply, declared apply error, assembly cancellation/no apply независимо проверены координатором. Команда из backend: `.venv/Scripts/python.exe -B -m unittest discover -s tests/lifecycle -t . -q` — **64 PASS, 0.723s**, вне sandbox. Sandbox запуск завис до выполнения тестов и был прерван. Engine diff при проверке пуст.
-- Последующий COMMITTED subcase: **evidence исполнителя**, та же команда — **64 PASS, 0.732s**. Пять invocation records по одному, точный apply input и terminal payload после JSON restore. Независимая проверка последнего изменения OPEN. COMMITTED выдаёт spy; это НЕ физическая запись Snapshot и НЕ production commit. Счётчики прогонов не суммировать.
+- Исторический COMMITTED evidence исполнителя: **64 PASS, 0.732s**. Последующая независимая проверка завершена; актуальный итог 11 subcases приведён в разделе локальной приёмки выше. COMMITTED выдаёт spy; это НЕ физическая запись Snapshot и НЕ production commit. Счётчики прогонов не суммировать.
 - Layout: [реестр](dag-node-layout-register.md); mapping: [POJO-контракты](dag-write-node-pojo-contracts.md); Lifecycle: [карты](gen-dag-lifecycle-node-contracts.md); Time: [clock](gen-dag-time-local-node-contracts.md), [settings](gen-dag-time-settings-method-contracts.md). Остаток сверяется по actual, существующие owning проверки не реализовывать повторно.
 
 ### Статусы gates G0–G6
@@ -67,11 +75,11 @@
 | Gate | Статус |
 |---|---|
 | G0 | Выполнено для текущего mock-пакета; остальные сценарии отдельно |
-| G1 | 9 Lifecycle bindings реализованы и runtime проверены; полнота per-node/static приёмки ещё не закрыта |
+| G1 | 9 Lifecycle mock bindings: локальная per-node/static/контрактная приёмка PASS |
 | G2 | В плане остаётся OPEN; свежего подтверждения решения по allocations/manifest closure нет |
 | G3 | Time settings реализованы; полная проверка соответствия frozen I/O/Error/CALL не закрыта |
 | G4 | OPEN для совместного settings+advance: base/effective_at/dependencies/no-op |
-| G5 | Реализован для mock Lifecycle; не означает готовность всех aggregate сценариев |
+| G5 | Mock Lifecycle реализован и локально проверен; остальные aggregate сценарии отдельно OPEN |
 | G6 | Общая real integration приёмка codec/handlers/results/H2/C2 не закрыта; spies её не заменяют |
 
 Критерии переноса: ровно один класс каждой ноды и одна регистрация ID, нет import-time registration и app→tests, дочерние вызовы только через CALL, прежний порядок и refusal short-circuit сохранены. Регистрационные модули не исполняют операции. Это перенос уже заданных классов, а не новый lifecycle domain/parent.
@@ -299,8 +307,8 @@ Mock composition classes — tests/lifecycle/support/snapshotContracts.py; subje
 | Критерий | Где проверяется | Текущий статус |
 |---|---|---|
 | Три запрета DAG, direct caller/nested trace | §§2,4; N0/N4 | Предписаны; actual evidence после кода |
-| Ответственность каждого concrete класса | §4 и per-node owning карты | Mock Lifecycle G5 реализован; полнота его приёмки отдельно OPEN. G3 и остальные aggregate сценарии требуют сверки по верхней сводке |
-| Input/Output/Error, POJO ownership без дубликатов | §§3–4, owning tables | Lifecycle и mock aggregate transport реализованы, runtime evidence указан выше. Полная outcome matrix/static приёмка, Time и production/mixed aggregate bindings не закрыты |
+| Ответственность каждого concrete класса | §4 и per-node owning карты | 13 mock-нод: scoped PASS; G3 и остальные aggregate сценарии отдельно OPEN |
+| Input/Output/Error, POJO ownership без дубликатов | §§3–4, owning tables | Mock transport и заявленная outcome/static приёмка PASS; Time и production/mixed aggregate bindings OPEN |
 | Неизменный порядок/эффекты | §2, N4/N5 | Основной порядок принят; settings dependencies G4 OPEN |
 | CRUD данных/настроек и междоменные зависимости | §1, G4/G6 и owning ТЗ | План покрывает подготовку/запись; не заявляет полный CRUD доменов |
 | Контрактная валидация и failure transport | §4, N1–N5 | Mock Lifecycle runtime evidence есть (см. верхнюю сводку); полная матрица и остальные сценарии OPEN |

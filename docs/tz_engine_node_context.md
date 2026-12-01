@@ -346,6 +346,8 @@ LifecycleDiagnostic в application diagnostics содержит execution_id/pla
 
 ERROR: fail/конфликт/невалидный snapshot; WARNING: cancel; INFO: lifecycle/pass/level/replan и итог сохранения; DEBUG: детали требований и read evidence. Для диагноза отмены обязательные сведения сохраняются в событии отмены/барьера независимо от включённости DEBUG. Trace фиксирует те же идентификаторы; один факт не эмитится повторно задачей и координатором. Задачи сообщают локальные факты, координатор владеет итоговыми состояниями.
 
+Уточнение области severity — принято пользователем 2026-12-01: правило `WARNING: cancel` выше относится к конечным публикуемым событиям координатора через ExecutionEvents/dagLog. Локальная диагностика NodeRunner описывает факт исхода попытки; её сохранение в invocation record либо включение в causes не делает её конечным публикуемым событием и не требует той же severity. ExecutionEvents назначает severity итогового события по статусу самостоятельно. В проверке сохранённого CALL outcome подтверждаются CANCELLED/CANCEL_OBSERVED, отсутствие успешного или declared-error payload, identity/correlation и cancellation source/reason; WARNING проверяется на границе публикации события. Это уточнение не меняет Engine runtime и не заявляет полноту логирования invocation-маршрута.
+
 ### 10.1. Python lifecycle events (A2.5)
 
 **Реализовано и проверено 2026-10-31; production handoff остаётся GEN-DAG-1.**

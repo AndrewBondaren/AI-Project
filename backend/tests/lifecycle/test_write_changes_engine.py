@@ -177,7 +177,6 @@ class WriteChangesEngineTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(diagnostic.identity, child.identity())
                         self.assertEqual(diagnostic.status, NodeStatus.CANCELLED)
                         self.assertEqual(diagnostic.code, ExecutionEventCode.CANCEL_OBSERVED)
-                        self.assertEqual(diagnostic.severity, ExecutionSeverity.WARNING)
                         self.assertIsNotNone(diagnostic.cancel_source)
                         self.assertIsNotNone(diagnostic.cancel_reason)
                 if case in ("error", "unknown", "infrastructure", "durable_cancel"):

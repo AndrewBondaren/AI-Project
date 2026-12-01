@@ -109,34 +109,33 @@ class PrepareWorldTimeSettingsChangesNode(ResumablePythonNode[
 
     async def start(self, input: PrepareWorldTimeSettingsChangesInput) -> NodeStep[PrepareWorldTimeSettingsChangesOutput, PrepareWorldTimeSettingsChangesInput]:
         commands = input.request.commands
-        if len(commands) > 1:
-            return Call(CALL_KEY, BATCH_TARGET, PrepareTimeSettingsBatchInput(request=input.request), input)
-        command = commands[0]
-        if isinstance(command, HoursChange):
-            return Call(CALL_KEY, HOURS_CHANGE_TARGET, PrepareHoursChangeInput(request=command), input)
-        if isinstance(command, CalendarCreate):
-            return Call(CALL_KEY, CALENDAR_CREATE_TARGET, PrepareCalendarCreateInput(request=command), input)
-        if isinstance(command, CalendarUpdate):
-            return Call(CALL_KEY, CALENDAR_UPDATE_TARGET, PrepareCalendarUpdateInput(request=command), input)
-        if isinstance(command, CalendarSelect):
-            return Call(CALL_KEY, CALENDAR_SELECT_TARGET, PrepareCalendarSelectInput(request=command), input)
-        if isinstance(command, CalendarRemove):
-            return Call(CALL_KEY, CALENDAR_REMOVE_TARGET, PrepareCalendarRemoveInput(request=command), input)
-        if isinstance(command, EpochCreate):
-            return Call(CALL_KEY, EPOCH_CREATE_TARGET, PrepareEpochCreateInput(request=command), input)
-        if isinstance(command, EpochUpdate):
-            return Call(CALL_KEY, EPOCH_UPDATE_TARGET, PrepareEpochUpdateInput(request=command), input)
-        if isinstance(command, EpochRemove):
-            return Call(CALL_KEY, EPOCH_REMOVE_TARGET, PrepareEpochRemoveInput(request=command), input)
-        raise TypeError("unsupported Time settings command")
+        if len(commands) == 1:
+            command = commands[0]
+            if isinstance(command, HoursChange):
+                return Call(CALL_KEY, HOURS_CHANGE_TARGET, PrepareHoursChangeInput(request=command), input)
+            if isinstance(command, CalendarCreate):
+                return Call(CALL_KEY, CALENDAR_CREATE_TARGET, PrepareCalendarCreateInput(request=command), input)
+            if isinstance(command, CalendarUpdate):
+                return Call(CALL_KEY, CALENDAR_UPDATE_TARGET, PrepareCalendarUpdateInput(request=command), input)
+            if isinstance(command, CalendarSelect):
+                return Call(CALL_KEY, CALENDAR_SELECT_TARGET, PrepareCalendarSelectInput(request=command), input)
+            if isinstance(command, CalendarRemove):
+                return Call(CALL_KEY, CALENDAR_REMOVE_TARGET, PrepareCalendarRemoveInput(request=command), input)
+            if isinstance(command, EpochCreate):
+                return Call(CALL_KEY, EPOCH_CREATE_TARGET, PrepareEpochCreateInput(request=command), input)
+            if isinstance(command, EpochUpdate):
+                return Call(CALL_KEY, EPOCH_UPDATE_TARGET, PrepareEpochUpdateInput(request=command), input)
+            if isinstance(command, EpochRemove):
+                return Call(CALL_KEY, EPOCH_REMOVE_TARGET, PrepareEpochRemoveInput(request=command), input)
+            raise TypeError("unsupported Time settings command")
+        return Call(CALL_KEY, BATCH_TARGET, PrepareTimeSettingsBatchInput(request=input.request), input)
 
     async def resume(self, state: PrepareWorldTimeSettingsChangesInput, event: ResumeEvent) -> NodeStep[PrepareWorldTimeSettingsChangesOutput, PrepareWorldTimeSettingsChangesInput]:
         if not isinstance(event, CallResults):
             raise TypeError("Time settings preparation requires a CALL result")
-        if len(state.request.commands) > 1:
-            result = event.get(CALL_KEY, BATCH_TARGET)
-        else:
-            command = state.request.commands[0]
+        commands = state.request.commands
+        if len(commands) == 1:
+            command = commands[0]
             if isinstance(command, HoursChange):
                 result = event.get(CALL_KEY, HOURS_CHANGE_TARGET)
             elif isinstance(command, CalendarCreate):
@@ -155,6 +154,8 @@ class PrepareWorldTimeSettingsChangesNode(ResumablePythonNode[
                 result = event.get(CALL_KEY, EPOCH_REMOVE_TARGET)
             else:
                 raise TypeError("unsupported Time settings command")
+        else:
+            result = event.get(CALL_KEY, BATCH_TARGET)
         if isinstance(result, CallSuccess):
             return Complete(PrepareWorldTimeSettingsChangesOutput(value=result.output.value))
         if isinstance(result, CallFailure):

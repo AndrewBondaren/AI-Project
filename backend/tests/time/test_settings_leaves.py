@@ -14,7 +14,7 @@ from app.application.engine.runtime.validation.nodeValidator import NodeValidato
 from app.application.worldData.timeSettings.factory import (
     make_hours_settings_pipeline, make_calendar_settings_pipeline, make_epoch_settings_pipeline,
 )
-from app.dataModel.engine.dag.identity import ExecutionId, PlanRevision
+from app.dataModel.engine.dag.identity import ExecutionId, NodeId, PlanRevision
 from app.dataModel.engine.dag.nodeStatus import NodeStatus
 from app.dataModel.registryKey import RegistryKey
 from app.dataModel.world.calendar.epochs.epoch import WorldCalendarEpoch
@@ -60,7 +60,23 @@ class SettingsLeafTests(unittest.IsolatedAsyncioTestCase):
         return outcome.output.value
 
     async def test_all_eight_real_methods_and_registration(self):
-        self.assertEqual(len(self.registry.ids()), 9)
+        # Accepted roster: dag-node-layout-register.md, Time / Time settings.
+        expected_ids = (
+            NodeId("prepare_time_section"),
+            NodeId("prepare_hours_change"),
+            NodeId("prepare_calendar_create"),
+            NodeId("prepare_calendar_update"),
+            NodeId("prepare_calendar_select"),
+            NodeId("prepare_calendar_remove"),
+            NodeId("prepare_epoch_create"),
+            NodeId("prepare_epoch_update"),
+            NodeId("prepare_epoch_remove"),
+            NodeId("prepare_time_settings_batch"),
+            NodeId("prepare_time_settings_section"),
+            NodeId("prepare_world_time_settings_changes"),
+        )
+        with self.subTest(registration="accepted_time_roster"):
+            self.assertCountEqual(self.registry.ids(), expected_ids)
         entry = self.base.capture.settings.calendars.entries[0]
         epoch = WorldCalendarEpoch(system_epoch=RegistryKey("reign"), display_epoch="Reign",
                                    description="", calendar=self.key, start_seconds=0,
