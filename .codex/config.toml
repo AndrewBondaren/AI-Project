@@ -3,7 +3,7 @@ approval_policy = "on-request"
 approvals_reviewer = "user"
 
 [[hooks.PreToolUse]]
-matcher = "^Bash$"
+matcher = "^(Bash|Shell|exec_command|functions[.]exec_command|shell|shell_command|write_stdin)$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
