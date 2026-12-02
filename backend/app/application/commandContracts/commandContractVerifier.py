@@ -8,12 +8,18 @@ from typing import Annotated, Literal, TypeAliasType, TypeVar, Union, get_args, 
 
 from pydantic import BaseModel, TypeAdapter
 from pydantic.fields import FieldInfo
+from pydantic._internal._core_utils import get_type_ref
+from pydantic._internal._forward_ref import PydanticRecursiveRef
 
 from app.dataModel.commandEnvelope import CommandEnvelope
 from app.dataModel.annotationPolicy import WireFieldPolicy, EnumWire
 from app.dataModel.validation.modelContractChecks import ModelContractChecks
 from app.dataModel.commandContracts.check import CommandContractCheck, CommandContractCheckResult, CommandUnionDeclaration, PythonUnionValue
 from app.dataModel.commandContracts.issues import CommandContractIssue, CommandContractIssueCode as Code
+from app.dataModel.commandContracts.issues import (
+    CommandSchemaSegment, CommandSchemaFieldSegment, CommandSchemaIndexSegment,
+    CommandSchemaSegmentKind as SegmentKind,
+)
 from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 
 
@@ -28,7 +34,7 @@ class CommandContractVerifier:
             raise TypeError("expected exact CommandContractCheck")
         errors = ValidatorAggregationHelper((CommandContractIssue,))
         for declaration in request.declarations:
-            def issue(code: Code, path: tuple[str | int, ...], message: str) -> None:
+            def issue(code: Code, path: tuple[CommandSchemaSegment, ...], message: str) -> None:
                 errors.add(CommandContractIssue(code=code, declaration_name=declaration.name, schema_path=path, message=message))
 
             annotation: object = declaration.annotation
@@ -70,7 +76,7 @@ class CommandContractVerifier:
                 continue
             tags: set[str] = set()
             for index, branch in enumerate(get_args(annotation)):
-                path: tuple[str | int, ...] = ("branch", index)
+                path: tuple[CommandSchemaSegment, ...] = (CommandSchemaIndexSegment(kind=SegmentKind.BRANCH, index=index),)
                 branch_aliases: set[TypeAliasType] = set()
                 while isinstance(branch, TypeAliasType) and branch not in branch_aliases:
                     branch_aliases.add(branch)
@@ -94,22 +100,22 @@ class CommandContractVerifier:
                 field = branch.model_fields["kind"]
                 labels = get_args(field.annotation)
                 if get_origin(field.annotation) is not Literal or len(labels) != 1 or not isinstance(labels[0], StrEnum) or not field.is_required():
-                    issue(Code.INVALID_DISCRIMINATOR, path + ("kind",), "one required Literal enum member required")
+                    issue(Code.INVALID_DISCRIMINATOR, path + (CommandSchemaFieldSegment(kind=SegmentKind.FIELD, name="kind"),), "one required Literal enum member required")
                 elif labels[0].value in tags:
-                    issue(Code.INVALID_DISCRIMINATOR, path + ("kind",), "duplicate discriminator value")
+                    issue(Code.INVALID_DISCRIMINATOR, path + (CommandSchemaFieldSegment(kind=SegmentKind.FIELD, name="kind"),), "duplicate discriminator value")
                 else:
                     tags.add(labels[0].value)
                 if any(alias not in (None, "kind") for alias in (field.alias, field.validation_alias, field.serialization_alias)):
-                    issue(Code.INVALID_DISCRIMINATOR, path + ("kind",), "discriminator wire names must agree")
+                    issue(Code.INVALID_DISCRIMINATOR, path + (CommandSchemaFieldSegment(kind=SegmentKind.FIELD, name="kind"),), "discriminator wire names must agree")
                 payload = branch.model_fields["command"].annotation
                 if not isinstance(payload, type) or not issubclass(payload, BaseModel) or payload is BaseModel:
-                    issue(Code.OPEN_TYPE, path + ("command",), "concrete payload model required")
+                    issue(Code.OPEN_TYPE, path + (CommandSchemaFieldSegment(kind=SegmentKind.FIELD, name="command"),), "concrete payload model required")
                     continue
-                self._inspect(payload, path + ("command",), set(), issue)
+                self._inspect(payload, path + (CommandSchemaFieldSegment(kind=SegmentKind.FIELD, name="command"),), set(), issue)
         return CommandContractCheckResult(issues=errors.snapshot())
 
     @staticmethod
-    def _inspect_metadata(metadata: object, path: tuple[str | int, ...], issue: Callable[[Code, tuple[str | int, ...], str], None], active: tuple[int, ...] = ()) -> None:
+    def _inspect_metadata(metadata: object, path: tuple[CommandSchemaSegment, ...], issue: Callable[[Code, tuple[CommandSchemaSegment, ...], str], None], active: tuple[int, ...] = ()) -> None:
         if id(metadata) in active:
             issue(Code.UNSUPPORTED_SCHEMA, path, "recursive field metadata")
             return
@@ -120,7 +126,13 @@ class CommandContractVerifier:
                 CommandContractVerifier._inspect_metadata(child, path, issue, active + (id(metadata),))
 
     @staticmethod
-    def _inspect(annotation: object, path: tuple[str | int, ...], active: set[type[BaseModel]], issue: Callable[[Code, tuple[str | int, ...], str], None], bindings: tuple[tuple[object, object, tuple[object, ...]], ...] = (), aliases: tuple[object, ...] = ()) -> None:
+    def _inspect(annotation: object, path: tuple[CommandSchemaSegment, ...], active: set[type[BaseModel]], issue: Callable[[Code, tuple[CommandSchemaSegment, ...], str], None], bindings: tuple[tuple[object, object, tuple[object, ...]], ...] = (), aliases: tuple[object, ...] = ()) -> None:
+        if isinstance(annotation, PydanticRecursiveRef):
+            # Match Pydantic's reference identity, including generic arguments.
+            # Only an active model closes a cycle; unknown references remain errors.
+            if not any(get_type_ref(model) == annotation.type_ref for model in active):
+                issue(Code.UNSUPPORTED_SCHEMA, path, "unresolved recursive model reference")
+            return
         for parameter, concrete, argument_aliases in bindings:
             if annotation is parameter:
                 remaining = tuple(pair for pair in bindings if pair[0] is not parameter)
@@ -166,9 +178,12 @@ class CommandContractVerifier:
             CommandContractVerifier._inspect(get_args(annotation)[0], path, active, issue, bindings, aliases)
             return
         if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-            if annotation is BaseModel or annotation.__pydantic_generic_metadata__["parameters"]:
+            parameters = annotation.__pydantic_generic_metadata__["parameters"]
+            if annotation is BaseModel or any(not any(parameter is bound for bound, _, _ in bindings) for parameter in parameters):
                 issue(Code.OPEN_TYPE, path, "concrete model required")
                 return
+            for index, parameter in enumerate(parameters):
+                CommandContractVerifier._inspect(parameter, path + (CommandSchemaIndexSegment(kind=SegmentKind.PARAMETER, index=index),), active, issue, bindings, aliases)
             if annotation in active:
                 return
             if annotation.model_config.get("revalidate_instances") != "always":
@@ -177,9 +192,10 @@ class CommandContractVerifier:
                 issue(Code.UNSUPPORTED_SCHEMA, path, "custom schema requires explicit support")
             active.add(annotation)
             for name, field in annotation.model_fields.items():
+                field_path = path + (CommandSchemaFieldSegment(kind=SegmentKind.FIELD, name=name),)
                 for metadata in field.metadata:
-                    CommandContractVerifier._inspect_metadata(metadata, path + ("field", name), issue)
-                CommandContractVerifier._inspect(field.annotation, path + ("field", name), active, issue)
+                    CommandContractVerifier._inspect_metadata(metadata, field_path, issue)
+                CommandContractVerifier._inspect(field.annotation, field_path, active, issue, bindings)
             active.remove(annotation)
             return
         if origin in (tuple, list, dict, set, frozenset, Union, UnionType):
@@ -187,7 +203,8 @@ class CommandContractVerifier:
                 issue(Code.OPEN_TYPE, path, "container parameters required")
             for index, argument in enumerate(get_args(annotation)):
                 if argument is not Ellipsis:
-                    CommandContractVerifier._inspect(argument, path + ("items", index), active, issue, bindings, aliases)
+                    segment_kind = SegmentKind.BRANCH if origin in (Union, UnionType) else SegmentKind.TYPE_ARGUMENT
+                    CommandContractVerifier._inspect(argument, path + (CommandSchemaIndexSegment(kind=segment_kind, index=index),), active, issue, bindings, aliases)
             return
         if origin is Literal or annotation in (str, int, float, bool, bytes, type(None)):
             return

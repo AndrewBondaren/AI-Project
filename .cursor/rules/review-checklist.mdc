@@ -1,0 +1,43 @@
+---
+description: Единый чеклист ревью архитектуры, ошибок и типизации с проверенными примерами
+alwaysApply: false
+---
+
+# Единый чеклист ревью
+
+Обязателен при каждом запрошенном code/architecture review. Процесс — [review-split](review-split.mdc). Предметные правила и ТЗ остаются источниками требований; здесь только проверяемые вопросы и ссылки, без копирования спецификаций.
+
+По каждому пункту: PASS / FAIL / OPEN / N/A с evidence либо причиной неприменимости. Для дефекта: источник требования → actual файл/символ → нарушенная гарантия → сценарий или причинное доказательство. Гипотезы и улучшения отделять. OPEN обязательного критерия исключает приёмку соответствующего scope. Зелёные тесты не заменяют архитектурную проверку.
+
+- [ ] **Scope и источники:** актуальные ТЗ, принятый срез, diff и новые файлы, producers/consumers; legacy, proposed и production различены. [Code gates](code-gates.mdc), [legacy inventory](legacy-folder.mdc).
+- [ ] **Ответственность и маршруты:** проверены обязанности каждого класса, зависимости, эффекты и вложенные вызовы, включая helpers/callbacks; соблюдены single-writer и утверждённый порядок действий. [Обязательная приёмка DAG](dag-generator-interface.mdc#обязательная-приёмка-плана-любого-домена), [декомпозиция](class-size-limit.mdc), [слои](layer-boundaries.mdc), [композиция](folder-composition.mdc).
+- [ ] **Reuse и контракт:** найдены существующие POJO/enum/keys/validators; reuse или различие гарантий обоснованы символами. Нет параллельного SoT или фабрики без отдельной обязанности. Сверены Input/Output/Error, consumers и wire-совместимость. [Создание контрактов](contract-creation.mdc), [freeze](code-gates.mdc), [междоменная координация](interdomain-contract-coordination.mdc).
+- [ ] **Типизация всей цепочки:** owning типы, generic-связь входа с результатом и семантика ключей сохраняются также в параметрах helpers, callbacks и return types. Нет стирания структурного контракта в смесь примитивов или обхода гарантий через Any/cast/ignore/raw dict/model_construct/model_copy. [Контракты](contract-creation.mdc), [ключи и закрытые варианты](type-kind-str-fields.mdc), применимое ТЗ; примеры B–D.
+- [ ] **Смысл ошибки и адреса:** различены поле значения, отношение объектов и объявление схемы; проверены owning code/payload, root и владельцы сегментов. Schema address не выдан за validated value path; принятые typed segments не заменены строковыми маркерами. [Owning issues](../../.agents/skills/implement-plan/SKILL.md#агрегация-ошибок-валидации); примеры A–C.
+- [ ] **Агрегация и перенос:** независимые ошибки собраны в стабильном порядке, зависимая ветвь пропускается после нарушенного предусловия, следующий эффект не вызывается при отказе. Проверены concrete issue admission, immutable payload и сохранение диагностики в принятом exception/result carrier. [Правило агрегации](../../.agents/skills/implement-plan/SKILL.md#агрегация-ошибок-валидации); A, B, D.
+- [ ] **Runtime и wire:** проверены обещанные контрактом missing/null/extra, strict admission, unknown variants, forged instances, повторная валидация, вложенная изменяемость и round-trip. Static typing не доказывает runtime admission; frozen не доказывает deep immutability. [JSON validation](json-validation-architecture.mdc), [wire projection](pojo-world-row-wire.mdc), доменное ТЗ; A–D в пределах их гарантий.
+- [ ] **Поведение и эксплуатация:** проверены логика, edge cases, инварианты, детерминизм, retry/cancellation и частичные effects; применимые security/performance/resource риски. Основание — конкретный контракт или сценарий, без придумывания требований.
+- [ ] **Доказательства:** позитивный сценарий и отказ на границе гарантии; для typing — точные ожидаемые диагностики, а не просто ненулевой exit code; для агрегации — несколько ошибок, порядок и отсутствие следующего эффекта. Фактические команды, результаты и ограничения указаны. Отсутствие теста само по себе не дефект. Пример D.
+
+## Проверенные примеры
+
+Сверены с actual кодом и адресными тестами 2026-12-02. Это примеры конкретных свойств, не приёмка всего домена или разрешение копировать контракт в другой домен. При изменении источников ревьювер повторно проверяет символы и тесты; устаревший пример не доказывает PASS.
+
+**A. Поле значения.** [ArtifactInputAdmission.stage](../../backend/app/application/artifacts/staging/artifactInputAdmission.py) читает данные через `FieldRef` и строит `CheckedPath.root(...).field(prepared_field).field(content_field).freeze()`. [ArtifactInputIssue](../../backend/app/dataModel/artifacts/staging/inputErrors.py) — concrete `FieldPathError[ArtifactInputIssueCode]`; `_reject` переносит issues в owning carrier. [test_content_identity.py](../../backend/tests/snapshotCore/storage/artifacts/test_content_identity.py): `test_diagnostic_schema_paths_and_full_transport` проверяет путь и его transport. Это не доказательство production DAG wiring.
+
+**B. Отношение и варианты.** [PatchSetInvariantDetails](../../backend/app/dataModel/patch/validation/invariantDetails.py) — discriminated union по `code`; `WorldMismatchDetails` содержит expected/actual UID. [PatchSetInvariantViolation.coherent_location](../../backend/app/dataModel/patch/validation/invariantViolation.py) проверяет соответствие индексов варианту, без фиктивного field path. [test_patch_invariants.py](../../backend/tests/snapshotCore/contracts/test_patch_invariants.py): `test_detail_records_and_every_index_combination`, `test_all_batch_relations_aggregate_in_order` проверяют отказ, round-trip и порядок.
+
+**C. Объявление схемы, включая helpers.** [CommandSchemaSegment](../../backend/app/dataModel/commandContracts/issues.py) различает FIELD с именем и BRANCH/TYPE_ARGUMENT/PARAMETER с индексом. [CommandContractVerifier](../../backend/app/application/commandContracts/commandContractVerifier.py) сохраняет тип в `issue`, traversal и Callable. Предписанная пользователем пара:
+
+```python
+# Антипример: запрещён для адреса схемы command contracts.
+def issue(code: Code, path: tuple[str | int, ...], message: str) -> None: ...
+# Корректно: owning typed segments сохраняются внутри helper.
+def issue(code: Code, path: tuple[CommandSchemaSegment, ...], message: str) -> None: ...
+```
+
+Соответствие адреса конкретному declaration обеспечивает verifier; сегменты сами не доказывают существование переходов. Это не CheckedPath и не универсальная замена внешнего Pydantic `loc`. [test_command_union_admission.py](../../backend/tests/commandContracts/test_command_union_admission.py) проверяет segments, различение branch/type argument, отказ на старую смесь скаляров и JSON round-trip.
+
+**D. Collector и static гарантии.** [ValidatorAggregationHelper](../../backend/app/dataModel/validation/diagnostics/validatorAggregationHelper.py) проверяет exact concrete class, immutable issue и сохраняет порядок. [test_core.py](../../backend/tests/errorContracts/test_core.py): `test_exact_admission_order_and_failure`, `test_forged_code_is_not_admitted`. [valid.py](../../backend/tests/typing/errorContracts/valid.py) проверяет `assert_type` пути и результата collector; [invalid.py](../../backend/tests/typing/errorContracts/invalid.py) — чужой owner/code, неверный шаг и тип issue. [test_typing.py](../../backend/tests/errorContracts/test_typing.py) сверяет точные строки и правила Pyright, исключая ложный PASS из-за посторонней ошибки.
+
+Воспроизведение из `backend`: `.venv/Scripts/python.exe -B -m unittest tests.snapshotCore.contracts.test_patch_invariants tests.snapshotCore.storage.artifacts.test_content_identity tests.errorContracts.test_core tests.errorContracts.test_typing tests.commandContracts.test_command_union_admission`. Используется установленный project Pyright; backend-сервер не нужен.

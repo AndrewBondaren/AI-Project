@@ -137,7 +137,23 @@ runtime получает исходный CommandUnionDeclaration[T]. Metadata �
 CommandContractIssueCode, CommandContractIssue с code, declaration name,
 schema_path и message. Коды: OPEN_TYPE, UNTAGGED_RECORD_UNION,
 INVALID_DISCRIMINATOR, INVALID_ENVELOPE, UNSUPPORTED_SCHEMA,
-PAYLOAD_REVALIDATION_REQUIRED. Путь указывает field/items/branch.
+PAYLOAD_REVALIDATION_REQUIRED.
+
+Согласованная унификация diagnostics (2026-12-02): schema_path —
+tuple[CommandSchemaSegment, ...], discriminated union по kind двух owning POJO:
+CommandSchemaFieldSegment(kind=FIELD, name: непустой StrictStr) и
+CommandSchemaIndexSegment(kind=BRANCH | TYPE_ARGUMENT | PARAMETER, index: StrictInt >= 0).
+CommandSchemaSegmentKind — StrEnum со значениями field, branch, type_argument, parameter.
+Оба сегмента strict/frozen/extra=forbid/revalidate_instances=always, kind обязателен.
+Пустой путь обозначает корень declaration. kind/command — FIELD, ветви любого union —
+BRANCH, аргументы контейнера — TYPE_ARGUMENT, generic-параметры модели — PARAMETER.
+Раскрытие alias не добавляет сегмент; declaration_name идентифицирует корневой alias.
+declaration_name и message — непустые StrictStr.
+Это типизированный адрес обхода, не CheckedPath: соответствие переходов конкретной
+схеме обеспечивает verifier. POJO не импортирует/не разрешает alias и не проверяет
+существование переходов. FieldPathError/ValidatedFieldPath и WireLocation не заменяются.
+JSON schema_path теперь содержит объекты сегментов, старый массив скаляров не принимается.
+Production-потребители не подключены; изменяются verifier и адресные тесты.
 Issue относится к схеме, не runtime field error. Result/issue models —
 strict/frozen/extra=forbid/revalidate_instances=always. In-process metadata —
 frozen dataclasses, без Pydantic сериализации type objects.

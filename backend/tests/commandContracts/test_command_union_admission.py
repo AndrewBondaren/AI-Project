@@ -11,6 +11,10 @@ from app.dataModel.commandEnvelope import CommandEnvelope
 from app.dataModel.commandContracts.check import CommandContractCheck, CommandUnionDeclaration, PythonUnionValue
 from app.application.commandContracts.commandContractVerifier import CommandContractVerifier
 from app.dataModel.commandContracts.issues import CommandContractIssueCode as Code
+from app.dataModel.commandContracts.issues import (
+    CommandContractIssue, CommandSchemaSegment, CommandSchemaFieldSegment,
+    CommandSchemaIndexSegment, CommandSchemaSegmentKind as SegmentKind,
+)
 from app.dataModel.annotationPolicy import EnumWire
 from pydantic import GetCoreSchemaHandler, PlainValidator, PydanticUserError
 from pydantic_core import CoreSchema, core_schema
@@ -138,6 +142,67 @@ class EmptyTuplePayload(Payload):
     empty: tuple[()]
 
 
+class Box[T](BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, revalidate_instances="always")
+    value: T
+
+
+type BoxAlias[T] = Box[T]
+type TupleBoxAlias[T] = Box[tuple[T, ...]]
+
+
+class BoxPayload(Payload):
+    box: BoxAlias[int]
+    tuple_box: TupleBoxAlias[int]
+
+
+class OpenBoxPayload(Payload):
+    box: Box
+
+
+class Node[T](BaseModel):
+    model_config = ConfigDict(revalidate_instances="always", strict=True, frozen=True)
+    value: T
+    children: tuple['Node[T]', ...] = ()
+
+
+type NodeAlias[T] = Node[T]
+
+
+class NodePayload(Payload):
+    node: NodeAlias[int]
+
+
+class BrokenNode[T](BaseModel):
+    model_config = ConfigDict(revalidate_instances="always", strict=True, frozen=True)
+    value: T
+    children: tuple['BrokenNode[T]', ...] = ()
+    unchecked: Unchecked
+
+
+type BrokenNodeAlias[T] = BrokenNode[T]
+
+
+class BrokenNodePayload(Payload):
+    node: BrokenNodeAlias[int]
+
+
+type NodeCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], NodePayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
+type BrokenNodeCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], BrokenNodePayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
+
+
+type BoxCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], BoxPayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
+type OpenBoxCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], OpenBoxPayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
+
+
+class AddressPayload(Payload):
+    mixed: tuple[int | object, ...]
+    box: BoxAlias[object]
+
+
+type AddressCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], AddressPayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
+
+
 type EmptyTupleCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], EmptyTuplePayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
 
 
@@ -159,6 +224,14 @@ class RecursiveAliasPayload(Payload):
 type EnumCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], EnumPayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
 type FiniteAliasCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], FiniteAliasPayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
 type RecursiveAliasCommands = Annotated[CommandEnvelope[Literal[Kind.CREATE], RecursiveAliasPayload] | CommandEnvelope[Literal[Kind.UPDATE], Other], Field(discriminator="kind")]
+
+
+def payload_path(*names: str) -> tuple[CommandSchemaSegment, ...]:
+    return (
+        CommandSchemaIndexSegment(kind=SegmentKind.BRANCH, index=0),
+        CommandSchemaFieldSegment(kind=SegmentKind.FIELD, name="command"),
+        *(CommandSchemaFieldSegment(kind=SegmentKind.FIELD, name=name) for name in names),
+    )
 
 
 class CommandUnionTests(unittest.TestCase):
@@ -210,7 +283,7 @@ class CommandUnionTests(unittest.TestCase):
         request = CommandContractCheck((CommandUnionDeclaration(BrokenCommands), CommandUnionDeclaration(Untagged)))
         result = self.verifier.staticUnionVerify(request)
         self.assertEqual([issue.code for issue in result.issues[:3]], [Code.PAYLOAD_REVALIDATION_REQUIRED, Code.OPEN_TYPE, Code.UNTAGGED_RECORD_UNION])
-        self.assertEqual(result.issues[0].schema_path, ("branch", 0, "command", "field", "nested"))
+        self.assertEqual(result.issues[0].schema_path, payload_path("nested"))
         self.assertEqual(result, self.verifier.staticUnionVerify(request))
 
     def test_metadata_admission(self) -> None:
@@ -295,13 +368,13 @@ class CommandUnionTests(unittest.TestCase):
     def test_incomplete_model_keeps_independent_errors(self) -> None:
         result = self.verifier.staticUnionVerify(CommandContractCheck((CommandUnionDeclaration(IncompleteCommands),)))
         self.assertEqual([issue.code for issue in result.issues], [Code.UNSUPPORTED_SCHEMA, Code.PAYLOAD_REVALIDATION_REQUIRED, Code.OPEN_TYPE])
-        self.assertEqual([issue.schema_path for issue in result.issues], [("branch", 0, "command", "field", name) for name in ("unresolved", "unchecked", "open_value")])
+        self.assertEqual([issue.schema_path for issue in result.issues], [payload_path(name) for name in ("unresolved", "unchecked", "open_value")])
 
     def test_alias_metadata_schema_hook_is_rejected(self) -> None:
         declaration = CommandUnionDeclaration(HiddenCommands)
         result = self.verifier.staticUnionVerify(CommandContractCheck((declaration,)))
         self.assertEqual([issue.code for issue in result.issues], [Code.UNSUPPORTED_SCHEMA])
-        self.assertEqual(result.issues[0].schema_path, ("branch", 0, "command", "field", "hidden"))
+        self.assertEqual(result.issues[0].schema_path, payload_path("hidden"))
         sentinel = object()
         self.assertIs(HiddenPayload.model_validate({"values": (), "hidden": sentinel}).hidden, sentinel)
 
@@ -325,7 +398,7 @@ class CommandUnionTests(unittest.TestCase):
     def test_enum_schema_hook_is_rejected(self) -> None:
         result = self.verifier.staticUnionVerify(CommandContractCheck((CommandUnionDeclaration(EnumCommands),)))
         self.assertEqual([issue.code for issue in result.issues], [Code.UNSUPPORTED_SCHEMA])
-        self.assertEqual(result.issues[0].schema_path, ("branch", 0, "command", "field", "choice"))
+        self.assertEqual(result.issues[0].schema_path, payload_path("choice"))
         sentinel = object()
         self.assertIs(EnumPayload.model_validate({"values": (), "choice": sentinel}).choice, sentinel)
 
@@ -365,6 +438,74 @@ class CommandUnionTests(unittest.TestCase):
         for empty in ((1,), []):
             with self.subTest(empty=empty), self.assertRaises(ValidationError):
                 self.verifier.runtimeUnionVerify(declaration, PythonUnionValue({"kind": "create", "command": {"values": (), "empty": empty}}))
+
+    def test_model_generic_alias_substitution(self) -> None:
+        declaration = CommandUnionDeclaration(BoxCommands)
+        result = self.verifier.staticUnionVerify(CommandContractCheck((declaration,)))
+        self.assertTrue(result.ok, result.issues)
+        value = self.verifier.runtimeUnionVerify(declaration, PythonUnionValue({"kind": "create", "command": {"values": (), "box": {"value": 1}, "tuple_box": {"value": (2,)}}}))
+        self.assertIsInstance(value.command, BoxPayload)
+        if isinstance(value.command, BoxPayload):
+            self.assertIs(type(value.command.box), Box[int])
+            self.assertIs(type(value.command.tuple_box), Box[tuple[int, ...]])
+        with self.assertRaises(ValidationError):
+            self.verifier.runtimeUnionVerify(declaration, PythonUnionValue({"kind": "create", "command": {"values": (), "box": {"value": "bad"}, "tuple_box": {"value": (2,)}}}))
+
+    def test_unbound_model_generic_still_rejected(self) -> None:
+        result = self.verifier.staticUnionVerify(CommandContractCheck((CommandUnionDeclaration(OpenBoxCommands),)))
+        self.assertEqual([issue.code for issue in result.issues], [Code.OPEN_TYPE])
+
+    def test_recursive_generic_model_alias(self) -> None:
+        declaration = CommandUnionDeclaration(NodeCommands)
+        result = self.verifier.staticUnionVerify(CommandContractCheck((declaration,)))
+        self.assertTrue(result.ok, result.issues)
+        value = self.verifier.runtimeUnionVerify(declaration, PythonUnionValue({"kind": "create", "command": {"values": (), "node": {"value": 1, "children": ({"value": 2},)}}}))
+        adapter = TypeAdapter(NodeCommands)
+        restored = adapter.validate_json(adapter.dump_json(value), strict=True)
+        self.assertEqual(restored, value)
+        self.assertIsInstance(restored.command, NodePayload)
+        if isinstance(restored.command, NodePayload):
+            self.assertIs(type(restored.command.node.children[0]), Node[int])
+        with self.assertRaises(ValidationError):
+            self.verifier.runtimeUnionVerify(declaration, PythonUnionValue({"kind": "create", "command": {"values": (), "node": {"value": 1, "children": ({"value": "bad"},)}}}))
+
+    def test_recursive_generic_model_keeps_later_field_checks(self) -> None:
+        result = self.verifier.staticUnionVerify(CommandContractCheck((CommandUnionDeclaration(BrokenNodeCommands),)))
+        self.assertEqual([issue.code for issue in result.issues], [Code.PAYLOAD_REVALIDATION_REQUIRED])
+        self.assertEqual(result.issues[0].schema_path, payload_path("node", "unchecked"))
+
+    def test_schema_issue_serialization(self) -> None:
+        result = self.verifier.staticUnionVerify(CommandContractCheck((CommandUnionDeclaration(BrokenCommands),)))
+        for issue in result.issues:
+            self.assertEqual(CommandContractIssue.model_validate_json(issue.model_dump_json()), issue)
+        self.assertEqual(result.issues[0].model_dump(mode="json")["schema_path"], [
+            {"kind": "branch", "index": 0}, {"kind": "field", "name": "command"},
+            {"kind": "field", "name": "nested"},
+        ])
+        root = CommandContractIssue(code=Code.OPEN_TYPE, declaration_name="test.Commands", schema_path=(), message="open declaration")
+        self.assertEqual(CommandContractIssue.model_validate_json(root.model_dump_json()), root)
+
+    def test_schema_address_distinguishes_type_arguments_and_branches(self) -> None:
+        result = self.verifier.staticUnionVerify(CommandContractCheck((CommandUnionDeclaration(AddressCommands),)))
+        paths = tuple(issue.schema_path for issue in result.issues)
+        self.assertIn(payload_path("mixed") + (
+            CommandSchemaIndexSegment(kind=SegmentKind.TYPE_ARGUMENT, index=0),
+            CommandSchemaIndexSegment(kind=SegmentKind.BRANCH, index=1),
+        ), paths)
+        self.assertIn(payload_path("box") + (CommandSchemaIndexSegment(kind=SegmentKind.PARAMETER, index=0),), paths)
+
+    def test_schema_segment_admission(self) -> None:
+        for data in ({"kind": "field", "name": ""}, {"kind": "branch", "name": "x"}, {"kind": "field", "name": "x", "extra": 1}):
+            with self.subTest(data=data), self.assertRaises(ValidationError):
+                CommandSchemaFieldSegment.model_validate(data)
+        for data in ({"kind": "branch", "index": -1}, {"kind": "branch", "index": True}, {"kind": "field", "index": 0}, {"kind": "items", "index": 0}):
+            with self.subTest(data=data), self.assertRaises(ValidationError):
+                CommandSchemaIndexSegment.model_validate(data)
+        for update in ({"declaration_name": ""}, {"message": ""}, {"schema_path": ("branch", 0)}):
+            issue_data: dict[str, object] = {"code": Code.OPEN_TYPE, "declaration_name": "test.Commands", "schema_path": (), "message": "open"}
+            issue_data.update(update)
+            with self.subTest(update=update), self.assertRaises(ValidationError):
+                CommandContractIssue.model_validate(issue_data)
 
 
 if __name__ == "__main__":
