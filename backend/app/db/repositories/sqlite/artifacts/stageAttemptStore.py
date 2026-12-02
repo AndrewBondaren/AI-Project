@@ -2,7 +2,7 @@
 
 import asyncio
 import sys
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from collections.abc import AsyncIterator
 from app.application.artifacts.storage.artifactCatalog import IArtifactCatalog
@@ -52,18 +52,22 @@ class SqliteStageAttemptStore[R: SnapshotApplyResult]:
                 or operations._access is not scopes.access or stage_drain.access is not scopes.access):
             raise ValueError("stage authority must share the artifact transaction graph")
         self._scopes, self._operations, self._catalog = scopes, operations, catalog
-        self._access, self._drain = scopes.access, stage_drain
+        self._access = scopes.access
+        self._drain: IStageExecutionDrain = stage_drain
 
     def assert_write_binding(self, catalog: IArtifactCatalog, admission: object) -> None:
         if catalog is not self._catalog:
             raise PublicationInfrastructureError("stage writer uses another catalog")
         self._catalog.assert_write_admission(admission)
 
-    def _transaction(self, operation_id):
+    def _transaction(self, operation_id: EntityUid) -> AbstractAsyncContextManager[CommitScope]:
         self._scopes._require_unbound()
         return self._scopes.commits.transaction(operation_id)
 
-    async def _facts(self, scope, binding):
+    async def _facts(self, scope: CommitScope, binding: StageBinding) -> tuple[
+        StageBindingRow | None, StageGenerationRow | None, StageAcquisitionRow | None,
+        StageCompletionRow | None, StageReleaseRow | None,
+    ]:
         key = (binding.lease.operation_id, binding.stage_id)
         # Validate operation history even when returning historical completion.
         await self._operations._load(key[0], scope)
@@ -94,11 +98,11 @@ class SqliteStageAttemptStore[R: SnapshotApplyResult]:
             raise PublicationInfrastructureError("invalid stage registration")
         return b, g, a, c, x
 
-    async def _observe(self, request, create):
+    async def _observe(self, request: StageBeginInput | StageRecoveryInput) -> StageAttemptResult:
         binding = request.binding
         async with self._transaction(binding.lease.operation_id) as scope:
             b, g, a, c, x = await self._facts(scope, binding)
-            if g is not None and not create and request.generation != g.generation:
+            if g is not None and isinstance(request, StageRecoveryInput) and request.generation != g.generation:
                 return StageRecoveryRefused(binding=binding, code=StageRecoveryRefusalCode.STALE_STAGE_ATTEMPT, cancelled=None)
             if c is not None:
                 return StageConfirmed(binding=binding, completed_generation=c.generation)
@@ -116,7 +120,7 @@ class SqliteStageAttemptStore[R: SnapshotApplyResult]:
                     raise
                 return StageRecoveryRefused(binding=binding, code=code, cancelled=None)
             if b is None:
-                if not create:
+                if isinstance(request, StageRecoveryInput):
                     return StageRecoveryUnresolved(binding=binding, code=StageRecoveryUnresolvedCode.STAGE_UNTRACKED)
                 lease, ref = binding.lease, binding.artifact
                 await self._access.insert(scope, StageBindingRow(lease.operation_id, binding.stage_id, lease.world_uid,
@@ -129,10 +133,10 @@ class SqliteStageAttemptStore[R: SnapshotApplyResult]:
             return StageAttemptAllowed(permit=StageAttemptPermit(binding=binding, generation=1))
 
     async def begin(self, request: StageBeginInput) -> StageAttemptResult:
-        return await self._observe(StageBeginInput.model_validate(request, strict=True), True)
+        return await self._observe(StageBeginInput.model_validate(request, strict=True))
 
     async def recover(self, request: StageRecoveryInput) -> StageAttemptResult:
-        return await self._observe(StageRecoveryInput.model_validate(request, strict=True), False)
+        return await self._observe(StageRecoveryInput.model_validate(request, strict=True))
 
     async def _acquire(self, permit: StageAttemptPermit, claim_id: EntityUid) -> _Claim:
         binding = permit.binding
@@ -140,7 +144,7 @@ class SqliteStageAttemptStore[R: SnapshotApplyResult]:
             b, g, a, c, x = await self._facts(scope, binding)
             await self._catalog._lease(scope, binding.lease, writable=True)
             code = (StageAdmissionCode.PERMIT_UNREGISTERED if b is None else
-                    StageAdmissionCode.GENERATION_STALE if permit.generation != g.generation else
+                    StageAdmissionCode.GENERATION_STALE if g is None or permit.generation != g.generation else
                     StageAdmissionCode.GENERATION_COMPLETED if c is not None else
                     StageAdmissionCode.GENERATION_STALE if x is not None else
                     StageAdmissionCode.GENERATION_ACTIVE if a is not None else None)
@@ -250,7 +254,7 @@ class SqliteStageAttemptStore[R: SnapshotApplyResult]:
             raise PublicationInfrastructureError("reservation differs from stage binding")
         async with self._transaction(binding.lease.operation_id) as scope:
             _, _, a, c, x = await self._facts(scope, binding)
-            if a != claim.acquisition or c is not None or x is not None:
+            if a is None or a != claim.acquisition or c is not None or x is not None:
                 raise PublicationInfrastructureError("stage execution is not sealable")
             ref = await self._catalog.seal_in_scope(scope, reservation)
             await self._access.insert(scope, StageCompletionRow(a.operation_id, a.stage_id, a.generation,

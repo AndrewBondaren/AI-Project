@@ -7,6 +7,8 @@ from app.dataModel.world.calendar.projection.errors import CalendarFieldIssue, C
 from app.dataModel.world.settings.timeOperations.read import ResolveCalendarAt
 from app.dataModel.world.calendar.projection.request import ResolvedCalendarAt
 from .sourcePort import IWorldTimeSettingsSource
+from app.dataModel.fields.checkedPath import CheckedPath
+from app.dataModel.fields.fieldRef import FieldRef
 
 
 class WorldTimeSettingsReader:
@@ -27,4 +29,6 @@ class WorldCalendarResolver:
         for version in capture.versions:
             if version.calendar_key == request.calendar:
                 return ResolvedCalendarAt(source=capture.source, version=version, settings=capture.settings)
-        return SettingsInvalid(issues=(CalendarFieldIssue.at(ResolveCalendarAt, ("calendar",), CalendarIssueCode.INVALID_SETTINGS_CHANGE, "unknown calendar"),))
+        return SettingsInvalid(issues=(CalendarFieldIssue(path=CheckedPath.root(ResolveCalendarAt).field(
+            FieldRef(lambda: ResolveCalendarAt, lambda value: value.calendar)).freeze(),
+            code=CalendarIssueCode.INVALID_SETTINGS_CHANGE, message="unknown calendar"),))

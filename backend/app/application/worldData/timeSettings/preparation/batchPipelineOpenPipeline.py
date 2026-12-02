@@ -17,12 +17,13 @@ class ITimeSettingsBatchPipelineOpenPipeline(Protocol):
 class TimeSettingsBatchPipelineOpenPipeline:
     def prepare_batch(self, request: PrepareTimeSettingsBatch) -> PreparedTimeSettingsChange | SettingsBatchInputMismatch | SettingsBatchRefused:
         request = PrepareTimeSettingsBatch.model_validate(request, strict=True)
-        base = request.commands[0].base
-        indices = tuple(i for i, command in enumerate(request.commands) if command.base != base)
+        base = request.commands[0].command.base
+        indices = tuple(i for i, envelope in enumerate(request.commands) if envelope.command.base != base)
         if indices:
             return SettingsBatchInputMismatch(request=request, indices=indices)
         context = CandidatePreparation(base, base.capture.settings, work=Work.from_budget(base.budget))
-        for index, command in enumerate(request.commands):
+        for index, envelope in enumerate(request.commands):
+            command = envelope.command
             match command:
                 case HoursChange():
                     result = hours_change(command, context)

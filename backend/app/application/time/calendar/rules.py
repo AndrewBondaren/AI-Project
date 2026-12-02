@@ -1,4 +1,8 @@
 from dataclasses import dataclass
+from pydantic import BaseModel
+from app.dataModel.fields.checkedPath import CheckedPath
+from app.dataModel.fields.fieldRef import FieldRef
+from app.dataModel.fields.validatedFieldPath import ModelIdentity, ValidatedFieldPath
 
 from app.dataModel.world.calendar.definitions.definition import CalendarDefinition
 from app.dataModel.world.calendar.projection.request import CalendarBudget
@@ -7,9 +11,15 @@ from app.dataModel.world.calendar.rules.predicates import Predicate, YearModuloP
 
 
 class InvalidCalendar(ValueError):
-    def __init__(self, path: tuple[str | int, ...], message: str):
+    def __init__(self, path: ValidatedFieldPath, message: str):
         super().__init__(message)
         self.path = path
+
+    def under[R: BaseModel, M: BaseModel](self, prefix: CheckedPath[R, M], owner: type[M]) -> "InvalidCalendar":
+        if self.path.root != ModelIdentity.of(owner):
+            raise TypeError("calendar diagnostic owner differs from prefix target")
+        head = prefix.freeze()
+        return InvalidCalendar(ValidatedFieldPath(root=head.root, segments=(*head.segments, *self.path.segments)), str(self))
 
 
 class ExhaustedBudget(Exception):
@@ -45,7 +55,8 @@ def year_shape(definition: CalendarDefinition, year: int, work: Work) -> tuple[C
         if any(matches(p, year) for p in rule.condition.none_of):
             continue
         keys = [span.span for span in spans]
-        path = ("rules", index)
+        path = CheckedPath.root(CalendarDefinition).field(
+            FieldRef(lambda: CalendarDefinition, lambda value: value.rules)).item(index).freeze()
         if isinstance(rule, InsertSpanRule):
             if rule.value.span in keys or (rule.after is not None and rule.after not in keys):
                 raise InvalidCalendar(path, "invalid insert target")
@@ -59,5 +70,6 @@ def year_shape(definition: CalendarDefinition, year: int, work: Work) -> tuple[C
                 raise InvalidCalendar(path, "missing replace target")
             spans[keys.index(rule.value.span)] = rule.value
     if not spans:
-        raise InvalidCalendar(("rules",), "year must contain at least one day")
+        raise InvalidCalendar(CheckedPath.root(CalendarDefinition).field(
+            FieldRef(lambda: CalendarDefinition, lambda value: value.rules)).freeze(), "year must contain at least one day")
     return tuple(spans)

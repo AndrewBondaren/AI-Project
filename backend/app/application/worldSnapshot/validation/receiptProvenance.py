@@ -1,6 +1,6 @@
 """Receipt/state provenance for assigned snapshots and a pinned base; no IO."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pydantic import TypeAdapter
 
 from app.application.worldSnapshot.contracts.context import SnapshotApplyContext, SnapshotValidationContext
@@ -102,9 +102,17 @@ def collect_owned_receipt_provenance(facts: ReceiptFacts, assigned: SnapshotRef,
                                      base: SnapshotEnvelope | None, *, base_available: bool = True
                                      ) -> tuple[SnapshotMetadataRelationIssue, ...]:
     errors = ValidatorAggregationHelper((SnapshotMetadataRelationIssue,))
+    for _, issue in _owned_receipt_issues(facts, assigned, base, base_available=base_available):
+        errors.add(issue)
+    return errors.snapshot()
+
+
+def _owned_receipt_issues(facts: ReceiptFacts, assigned: SnapshotRef,
+                          base: SnapshotEnvelope | None, *, base_available: bool
+                          ) -> Iterator[tuple[int, SnapshotMetadataRelationIssue]]:
     for item in facts.history:
         if _same_owner(item.ref.snapshot, assigned) and not history_uses_assigned(item.ref, assigned):
-            errors.add(_receipt_issue(facts, Code.FOREIGN_HISTORY, item.index))
+            yield item.index, _receipt_issue(facts, Code.FOREIGN_HISTORY, item.index)
     replacements = {item.ref.section_key for item in facts.states if item.ref.snapshot == assigned}
     for item in facts.states:
         if not _same_owner(item.ref.snapshot, assigned):
@@ -112,8 +120,7 @@ def collect_owned_receipt_provenance(facts: ReceiptFacts, assigned: SnapshotRef,
         for code in state_provenance_codes(item, assigned=assigned, base=base,
                 changed_empty=facts.changed_empty, replaces_same_owner_section=item.ref.section_key in replacements,
                 base_available=base_available):
-            errors.add(_receipt_issue(facts, code, item.index))
-    return errors.snapshot()
+            yield item.index, _receipt_issue(facts, code, item.index)
 
 
 def collect_receipt_provenance(facts: ReceiptFacts, context: SnapshotApplyContext,
@@ -122,23 +129,23 @@ def collect_receipt_provenance(facts: ReceiptFacts, context: SnapshotApplyContex
     players = {head.player_uid: head.expected_head for head in context.validation.expected_players}
     parents = (context.validation.expected_world.snapshot_head,
                *(players.get(ref.player_uid) for ref in context.player_snapshots))
-    owned: list[SnapshotMetadataRelationIssue] = []
+    owned: list[tuple[int, SnapshotMetadataRelationIssue]] = []
     for target, parent in zip(assigned, parents, strict=True):
         available = parent is None or (parent in bases and bases[parent].ref == parent)
         base = bases[parent] if parent is not None and available else None
-        owned.extend(collect_owned_receipt_provenance(facts, target, base, base_available=available))
+        owned.extend(_owned_receipt_issues(facts, target, base, base_available=available))
     errors = ValidatorAggregationHelper((SnapshotMetadataRelationIssue,))
     for item in facts.history:
         if receipt_owner(item.ref.snapshot, assigned) is None:
             errors.add(_receipt_issue(facts, Code.FOREIGN_HISTORY, item.index))
-        for issue in owned:
-            if issue.code is Code.FOREIGN_HISTORY and issue.address[2] == item.index:
+        for source_index, issue in owned:
+            if issue.code is Code.FOREIGN_HISTORY and source_index == item.index:
                 errors.add(issue)
     for item in facts.states:
         if receipt_owner(item.ref.snapshot, assigned) is None:
             errors.add(_receipt_issue(facts, Code.UNREACHABLE_STATE, item.index))
-        for issue in owned:
-            if issue.code is not Code.FOREIGN_HISTORY and issue.address[2] == item.index:
+        for source_index, issue in owned:
+            if issue.code is not Code.FOREIGN_HISTORY and source_index == item.index:
                 errors.add(issue)
     return errors.snapshot()
 

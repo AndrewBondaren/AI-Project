@@ -18,6 +18,7 @@ from app.dataModel.physics.settings.settingsIssues import (
 )
 from app.dataModel.physics.settings.worldPhysicsSettings import WorldPhysicsSettings
 from app.dataModel.physics.settings.settingsValidationCode import PhysicsSettingsValidationCode
+from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 from app.dataModel.validation.immutableValue import validate_immutable
 from app.dataModel.validation.importIssues.jsonFieldError import JsonFieldError
 from app.dataModel.validation.importIssues.jsonValidationCode import JsonValidationCode
@@ -68,10 +69,10 @@ def validation_failure(
     # Unknown custom validator kinds must not fall through the generic mapper.
     if any(error["type"] not in _ERROR_TYPES and error["type"] != PhysicsSettingsValidationCode.IMMUTABLE for error in errors):
         raise PhysicsSettingsBoundaryFault("unmapped Physics settings validation code") from exc
-    issues: list[JsonFieldError | WireShapeIssue] = []
+    issues = ValidatorAggregationHelper[JsonFieldError | WireShapeIssue]((JsonFieldError, WireShapeIssue))
     for error in exc.errors():
         if error["type"] == PhysicsSettingsValidationCode.IMMUTABLE:
-            issues.append(WireShapeIssue(
+            issues.add(WireShapeIssue(
                 code=JsonValidationCode.VALIDATION_ERROR,
                 location=WireLocation(parts=error["loc"]), message="incomplete or invalid immutable settings",
             ))
@@ -82,8 +83,9 @@ def validation_failure(
             detail = InitErrorDetails(type=error["type"], loc=error["loc"], input=error["input"],
                                       ctx=error.get("ctx", {}))
             single = ValidationError.from_exception_data("settings", [detail])
-            issues.extend(_structural_issues(pydantic_issues(ResolveContext(), model, single)))
-    return PhysicsSettingsAdmissionFailure(causes=(SettingsMalformedContract(subject=subject, issues=tuple(issues)),))
+            for issue in _structural_issues(pydantic_issues(ResolveContext(), model, single)):
+                issues.add(issue)
+    return PhysicsSettingsAdmissionFailure(causes=(SettingsMalformedContract(subject=subject, issues=issues.snapshot()),))
 
 
 def admit_record[RecordT: BaseModel](

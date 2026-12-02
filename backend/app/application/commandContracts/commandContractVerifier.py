@@ -6,7 +6,8 @@ import typing
 from types import UnionType
 from typing import Annotated, Literal, TypeAliasType, TypeVar, Union, get_args, get_origin
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, StringConstraints, TypeAdapter
+from pydantic.types import Strict
 from pydantic.fields import FieldInfo
 from pydantic._internal._core_utils import get_type_ref
 from pydantic._internal._forward_ref import PydanticRecursiveRef
@@ -173,7 +174,7 @@ class CommandContractVerifier:
         if origin is Annotated:
             for metadata in get_args(annotation)[1:]:
                 CommandContractVerifier._inspect_metadata(metadata, path, issue)
-                if not isinstance(metadata, (WireFieldPolicy, EnumWire, FieldInfo)):
+                if not isinstance(metadata, (WireFieldPolicy, EnumWire, FieldInfo)) and type(metadata) not in (Strict, StringConstraints):
                     issue(Code.UNSUPPORTED_SCHEMA, path, "opaque annotation metadata")
             CommandContractVerifier._inspect(get_args(annotation)[0], path, active, issue, bindings, aliases)
             return

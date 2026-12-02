@@ -18,11 +18,12 @@ from app.dataModel.engine.dag.identity import ContractId, ContractVersion
 from app.dataModel.engine.nodes.timeSettingsContracts import TimeSettingsNodeError, PrepareHoursChangeInput, PrepareHoursChangeOutput, PrepareCalendarCreateInput, PrepareCalendarCreateOutput, PrepareCalendarUpdateInput, PrepareCalendarUpdateOutput, PrepareCalendarSelectInput, PrepareCalendarSelectOutput, PrepareCalendarRemoveInput, PrepareCalendarRemoveOutput, PrepareEpochCreateInput, PrepareEpochCreateOutput, PrepareEpochUpdateInput, PrepareEpochUpdateOutput, PrepareEpochRemoveInput, PrepareEpochRemoveOutput
 from app.dataModel.engine.nodes.timeSettingsWorkflowContracts import PrepareTimeSettingsBatchInput, PrepareTimeSettingsBatchOutput, PrepareTimeSettingsSectionInput, PrepareTimeSettingsSectionOutput, PrepareWorldTimeSettingsChangesInput, PrepareWorldTimeSettingsChangesOutput
 from typing import Never
+from app.application.worldData.timeSettings.contractAdmission import admit_time_contracts
 
 PREPARE_TIME_SETTINGS_BATCH_CONTRACT = NodeContract[PrepareTimeSettingsBatchInput, PrepareTimeSettingsBatchOutput, Never](
     input_type=PrepareTimeSettingsBatchInput, output_type=PrepareTimeSettingsBatchOutput,
     contract_id=ContractId("engine.time.settings.prepare_time_settings_batch"),
-    version=ContractVersion("1"), reads=(), calls=(), error_types=(),
+    version=ContractVersion("2"), reads=(), calls=(), error_types=(),
 )
 
 PREPARE_TIME_SETTINGS_SECTION_CONTRACT = NodeContract[PrepareTimeSettingsSectionInput, PrepareTimeSettingsSectionOutput, Never](
@@ -37,8 +38,8 @@ PREPARE_WORLD_TIME_SETTINGS_CHANGES_CONTRACT = NodeContract[
     input_type=PrepareWorldTimeSettingsChangesInput,
     output_type=PrepareWorldTimeSettingsChangesOutput,
     contract_id=ContractId("engine.time.settings.prepare_world_time_settings_changes"),
-    version=ContractVersion("1"), reads=(), calls=SETTINGS_CALLS,
-    continuation=ContinuationContract(ContractId("engine.time.settings.prepare_world_time_settings_changes.state"), ContractVersion("1"), PrepareWorldTimeSettingsChangesInput),
+    version=ContractVersion("2"), reads=(), calls=SETTINGS_CALLS,
+    continuation=ContinuationContract(ContractId("engine.time.settings.prepare_world_time_settings_changes.state"), ContractVersion("2"), PrepareWorldTimeSettingsChangesInput),
     error_types=(TimeSettingsNodeError,),
 )
 
@@ -99,6 +100,11 @@ PREPARE_EPOCH_REMOVE_CONTRACT = NodeContract(
 )
 
 def register_time_settings_nodes(registry: NodeRegistry) -> None:
+    admit_time_contracts()
+    _register_time_settings_nodes(registry)
+
+
+def _register_time_settings_nodes(registry: NodeRegistry) -> None:
     registry.register_python(PrepareTimeSettingsBatchNode, PythonNodeExecutor, PREPARE_TIME_SETTINGS_BATCH_CONTRACT)
     registry.register_python(PrepareTimeSettingsSectionNode, PythonNodeExecutor, PREPARE_TIME_SETTINGS_SECTION_CONTRACT)
     registry.register_resumable(PrepareWorldTimeSettingsChangesNode, PythonNodeExecutor, PREPARE_WORLD_TIME_SETTINGS_CHANGES_CONTRACT)

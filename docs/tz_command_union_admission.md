@@ -306,7 +306,13 @@ Static proof не заменяет тесты custom validators/serializers.
 явный union input, статическая глубина, отдельные имена методов и однократное
 подключение Time с отказом при schema errors.
 Metadata/runtime API конкретизированы TypeForm[T] и PythonUnionValue.
-Production Time caller/carrier подключения и его общая цепочка остаются отдельно OPEN.
+Принято пользователем 2026-12-02: Time проверяет alias до первой регистрации
+любой Time-ноды. Оба entry points register_time_nodes и register_time_settings_nodes
+обеспечивают проверку без обхода и без повторной проверки одного подключения.
+Отказ останавливает подключение до registry mutations. Owning типизированный
+exception подключения Time содержит полный CommandContractCheckResult;
+registration signatures сохраняют возвращаемый None. Это не runtime error команд
+и не общий gate/service. Generic Engine и verifier не изменяются.
 Пользовательское согласование перечисленного не распространяется автоматически
 на неуточнённые API детали.
 

@@ -80,7 +80,7 @@ EPOCH_REMOVE_TARGET = CallTarget[PrepareEpochRemoveInput, PrepareEpochRemoveOutp
 
 BATCH_TARGET = CallTarget[PrepareTimeSettingsBatchInput, PrepareTimeSettingsBatchOutput, TimeSettingsNodeError](
     NodeId("prepare_time_settings_batch"), ContractId("engine.time.settings.prepare_time_settings_batch"),
-    ContractVersion("1"), PrepareTimeSettingsBatchInput, PrepareTimeSettingsBatchOutput, (),
+    ContractVersion("2"), PrepareTimeSettingsBatchInput, PrepareTimeSettingsBatchOutput, (),
 )
 
 SETTINGS_CALLS = (
@@ -110,7 +110,7 @@ class PrepareWorldTimeSettingsChangesNode(ResumablePythonNode[
     async def start(self, input: PrepareWorldTimeSettingsChangesInput) -> NodeStep[PrepareWorldTimeSettingsChangesOutput, PrepareWorldTimeSettingsChangesInput]:
         commands = input.request.commands
         if len(commands) == 1:
-            command = commands[0]
+            command = commands[0].command
             if isinstance(command, HoursChange):
                 return Call(CALL_KEY, HOURS_CHANGE_TARGET, PrepareHoursChangeInput(request=command), input)
             if isinstance(command, CalendarCreate):
@@ -135,7 +135,7 @@ class PrepareWorldTimeSettingsChangesNode(ResumablePythonNode[
             raise TypeError("Time settings preparation requires a CALL result")
         commands = state.request.commands
         if len(commands) == 1:
-            command = commands[0]
+            command = commands[0].command
             if isinstance(command, HoursChange):
                 result = event.get(CALL_KEY, HOURS_CHANGE_TARGET)
             elif isinstance(command, CalendarCreate):

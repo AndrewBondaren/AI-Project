@@ -3,6 +3,9 @@ import asyncio
 import unittest
 
 from pydantic import ValidationError
+from typing import Literal
+from app.dataModel.commandEnvelope import CommandEnvelope
+from app.dataModel.world.settings.timeOperations.command import TimeSettingsCommandKind as Kind
 
 from app.application.engine.nodes.time.timeSettings import prepareWorldTimeSettingsChangesNode as parent
 from app.application.engine.contracts.invocation.nodeStep import Call
@@ -39,12 +42,14 @@ class SettingsParentTests(unittest.TestCase):
                                    description="", calendar=key, start_seconds=0,
                                    start_nanoseconds=1, start_year_label=10)
         commands = (
-            HoursChange(base=base, hours_per_day=30, anchors=()),
-            CalendarCreate(base=base, entry=entry), CalendarUpdate(base=base, entry=entry),
-            CalendarSelect(base=base, calendar=key),
-            CalendarRemove(base=base, calendar=key, replacement=key),
-            EpochCreate(base=base, epoch=epoch), EpochUpdate(base=base, epoch=epoch),
-            EpochRemove(base=base, epoch=epoch.system_epoch),
+            CommandEnvelope[Literal[Kind.HOURS_CHANGE], HoursChange](kind=Kind.HOURS_CHANGE, command=HoursChange(base=base, hours_per_day=30, anchors=())),
+            CommandEnvelope[Literal[Kind.CALENDAR_CREATE], CalendarCreate](kind=Kind.CALENDAR_CREATE, command=CalendarCreate(base=base, entry=entry)),
+            CommandEnvelope[Literal[Kind.CALENDAR_UPDATE], CalendarUpdate](kind=Kind.CALENDAR_UPDATE, command=CalendarUpdate(base=base, entry=entry)),
+            CommandEnvelope[Literal[Kind.CALENDAR_SELECT], CalendarSelect](kind=Kind.CALENDAR_SELECT, command=CalendarSelect(base=base, calendar=key)),
+            CommandEnvelope[Literal[Kind.CALENDAR_REMOVE], CalendarRemove](kind=Kind.CALENDAR_REMOVE, command=CalendarRemove(base=base, calendar=key, replacement=key)),
+            CommandEnvelope[Literal[Kind.EPOCH_CREATE], EpochCreate](kind=Kind.EPOCH_CREATE, command=EpochCreate(base=base, epoch=epoch)),
+            CommandEnvelope[Literal[Kind.EPOCH_UPDATE], EpochUpdate](kind=Kind.EPOCH_UPDATE, command=EpochUpdate(base=base, epoch=epoch)),
+            CommandEnvelope[Literal[Kind.EPOCH_REMOVE], EpochRemove](kind=Kind.EPOCH_REMOVE, command=EpochRemove(base=base, epoch=epoch.system_epoch)),
         )
         targets = (parent.HOURS_CHANGE_TARGET, parent.CALENDAR_CREATE_TARGET,
                    parent.CALENDAR_UPDATE_TARGET, parent.CALENDAR_SELECT_TARGET,
@@ -61,7 +66,7 @@ class SettingsParentTests(unittest.TestCase):
                 self.assertEqual(call.target, target)
                 self.assertEqual(call.key, parent.CALL_KEY)
                 self.assertIs(call.state, value)
-                self.assertEqual(call.input.request, group[0] if len(group) == 1 else value.request)
+                self.assertEqual(call.input.request, group[0].command if len(group) == 1 else value.request)
                 restored = type(value).model_validate_json(value.model_dump_json())
                 event = CallResults((ReturnedCall(parent.CALL_KEY, target, CallCancelled()),))
                 for state in (value, restored):

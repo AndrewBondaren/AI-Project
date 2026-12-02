@@ -4,13 +4,12 @@ from pydantic import Field, StrictInt, model_validator
 
 from app.dataModel.world.calendar.scalars import CalendarRecord
 from app.dataModel.world.calendar.projection.errors import CalendarBudgetExceeded
-from .changes import HoursChange, CalendarCreate, CalendarUpdate, CalendarSelect, CalendarRemove, EpochCreate, EpochUpdate, EpochRemove
+from .command import TimeSettingsCommand
 from .results import SettingsInvalid, SettingsAnchorRequired, SettingsInUse
 
 
 class PrepareTimeSettingsBatch(CalendarRecord):
-    commands: tuple[HoursChange | CalendarCreate | CalendarUpdate | CalendarSelect | CalendarRemove |
-                    EpochCreate | EpochUpdate | EpochRemove, ...] = Field(min_length=1)
+    commands: tuple[TimeSettingsCommand, ...] = Field(min_length=1)
 
 
 class SettingsBatchInputMismatch(CalendarRecord):
@@ -19,8 +18,8 @@ class SettingsBatchInputMismatch(CalendarRecord):
 
     @model_validator(mode="after")
     def exact_indices(self) -> Self:
-        base = self.request.commands[0].base
-        expected = tuple(i for i, command in enumerate(self.request.commands) if command.base != base)
+        base = self.request.commands[0].command.base
+        expected = tuple(i for i, envelope in enumerate(self.request.commands) if envelope.command.base != base)
         if self.indices != expected:
             raise ValueError("indices must identify all mismatching original command bases")
         return self

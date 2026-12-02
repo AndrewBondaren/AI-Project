@@ -5,6 +5,7 @@ from typing import Any
 from typing import cast
 from app.application.lifecycle.contracts.typedViews import section_request_view, ReasonView
 from app.dataModel.lifecycle.identity import LifecycleEntityRef
+from app.dataModel.lifecycle.evidence.effects import LifecycleEffectKind
 from app.dataModel.identity.uid import EntityUid
 from app.dataModel.patch.changes.header import PatchRef
 from app.dataModel.patch.sections.section import DomainSection
@@ -37,7 +38,7 @@ class LifecycleSectionValidator[Q: BaseModel, S: DomainSection[Any]]:
 
         seen_changes: set[EntityUid] = set()
         seen_entities: set[LifecycleEntityRef[object]] = set()
-        expected: dict[tuple[EntityUid, LifecycleEntityRef[object], str], tuple[int, EntityUid]] = {}
+        expected: dict[tuple[EntityUid, LifecycleEntityRef[object], LifecycleEffectKind], tuple[int, EntityUid]] = {}
         for index, prepared in enumerate(changes):
             intent = prepared.transition.intent
             if prepared.base != request.expected_world:
@@ -57,7 +58,7 @@ class LifecycleSectionValidator[Q: BaseModel, S: DomainSection[Any]]:
                 expected[(intent.change_uid, entity, effect)] = (index, cast(ReasonView, intent.reason).action_uid)
             seen_entities.update(local_entities)
 
-        entries: dict[tuple[EntityUid, LifecycleEntityRef[object], str], list[int]] = {}
+        entries: dict[tuple[EntityUid, LifecycleEntityRef[object], LifecycleEffectKind], list[int]] = {}
         for index, entry in enumerate(evidence):
             key = (entry.change_uid, entry.effect.entity, entry.effect.effect)
             entries.setdefault(key, []).append(index)

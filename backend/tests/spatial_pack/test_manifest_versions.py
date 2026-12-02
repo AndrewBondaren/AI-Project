@@ -34,6 +34,18 @@ def descriptor():
 
 
 class ManifestVersionsTests(TestCase):
+    def test_parser_recursion_is_an_input_refusal(self):
+        wire = b'{"pack_version":"2.0.0","x":' + b'[' * 20000 + b'0' + b']' * 20000 + b'}'
+        binding = manifest_format(len(wire))
+        for read in (decode_manifest, binding.encode,
+                     lambda data: binding.decode(data, MANIFEST_STORAGE_VERSION)):
+            with self.subTest(read=read), self.assertRaises(ValueError) as caught:
+                read(wire)
+            self.assertIsInstance(caught.exception.__cause__, RecursionError)
+        with patch.object(WorldPackManifest, "model_validate", side_effect=AssertionError("unexpected schema admission")):
+            with self.assertRaises(ValueError):
+                decode_manifest(wire)
+
     def test_v2_rejects_extra_fields_at_every_nested_wire_object(self):
         volume = dict(x0=0, y0=0, z0=0, x1=1, y1=1, z1=1)
         climate = dict(kind="blob", format_key=CLIMATE_FIELD_FORMAT_KEY, format_version=1,

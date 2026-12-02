@@ -4,7 +4,8 @@ from typing import Never
 
 from app.application.engine.contracts.nodeContract import NodeContract
 from app.application.engine.nodes.time.prepareTimeSectionNode import PrepareTimeSectionNode
-from app.application.engine.nodes.time.timeSettings.registration import register_time_settings_nodes
+from app.application.engine.nodes.time.timeSettings.registration import _register_time_settings_nodes
+from app.application.worldData.timeSettings.contractAdmission import admit_time_contracts
 from app.application.engine.registration.nodeRegistry import NodeRegistry
 from app.application.engine.runtime.execution.pythonNodeExecutor import PythonNodeExecutor
 from app.dataModel.engine.dag.identity import ContractId, ContractVersion
@@ -23,5 +24,6 @@ PREPARE_TIME_SECTION_CONTRACT = NodeContract[PrepareTimeSectionInput, PrepareTim
 
 
 def register_time_nodes(registry: NodeRegistry) -> None:
+    admit_time_contracts()
     registry.register_python(PrepareTimeSectionNode, PythonNodeExecutor, PREPARE_TIME_SECTION_CONTRACT)
-    register_time_settings_nodes(registry)
+    _register_time_settings_nodes(registry)

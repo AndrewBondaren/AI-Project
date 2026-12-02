@@ -3,6 +3,9 @@ from asyncio import CancelledError
 from unittest.mock import patch
 
 from pydantic import ValidationError
+from typing import Literal
+from app.dataModel.commandEnvelope import CommandEnvelope
+from app.dataModel.world.settings.timeOperations.command import TimeSettingsCommandKind as Kind
 
 from app.application.time.calendar.rules import Work
 from app.application.time.calendar.validation import validated_indexes
@@ -36,6 +39,9 @@ class SettingsPreparationTests(unittest.TestCase):
 
     def select(self, base=None):
         return CalendarSelect(base=base or self.base, calendar=self.base.capture.settings.selected)
+
+    def selected_command(self, base=None):
+        return CommandEnvelope[Literal[Kind.CALENDAR_SELECT], CalendarSelect](kind=Kind.CALENDAR_SELECT, command=self.select(base))
 
     def test_all_single_operations_revalidate_before_algorithm(self):
         from app.application.time.calendar.validation import CalendarValidator
@@ -76,8 +82,10 @@ class SettingsPreparationTests(unittest.TestCase):
         entry = self.base.capture.settings.calendars.entries[0]
         key = RegistryKey("added")
         entry = entry.model_copy(update={"definition": entry.definition.model_copy(update={"system_calendar": key})})
-        request = PrepareTimeSettingsBatch(commands=(CalendarCreate(base=self.base, entry=entry),
-            CalendarSelect(base=self.base, calendar=key), CalendarUpdate(base=self.base, entry=entry)))
+        request = PrepareTimeSettingsBatch(commands=(
+            CommandEnvelope[Literal[Kind.CALENDAR_CREATE], CalendarCreate](kind=Kind.CALENDAR_CREATE, command=CalendarCreate(base=self.base, entry=entry)),
+            CommandEnvelope[Literal[Kind.CALENDAR_SELECT], CalendarSelect](kind=Kind.CALENDAR_SELECT, command=CalendarSelect(base=self.base, calendar=key)),
+            CommandEnvelope[Literal[Kind.CALENDAR_UPDATE], CalendarUpdate](kind=Kind.CALENDAR_UPDATE, command=CalendarUpdate(base=self.base, entry=entry))))
         before = self.base.model_copy(deep=True)
         with patch.object(WorldCalendarSettingsPipelineOpenPipeline, "prepare_calendar_create", side_effect=AssertionError("public dispatch")), \
              patch.object(WorldCalendarSettingsPipelineOpenPipeline, "prepare_calendar_update", side_effect=AssertionError("public dispatch")):
@@ -94,7 +102,7 @@ class SettingsPreparationTests(unittest.TestCase):
     def test_all_mismatched_indices_before_any_execution(self):
         other = self.base.model_copy(update={"operation_id": "other"})
         budget = self.base.model_copy(update={"budget": CalendarBudget(max_rule_checks=99, max_year_patterns=99)})
-        request = PrepareTimeSettingsBatch(commands=(self.select(), self.select(other), self.select(), self.select(budget)))
+        request = PrepareTimeSettingsBatch(commands=(self.selected_command(), self.selected_command(other), self.selected_command(), self.selected_command(budget)))
         with patch.object(CandidatePreparation, "prepare", side_effect=AssertionError("must not execute")):
             result = self.batch.prepare_batch(request)
         self.assertIsInstance(result, SettingsBatchInputMismatch)
@@ -108,7 +116,7 @@ class SettingsPreparationTests(unittest.TestCase):
         spent = self.base.budget.max_year_patterns - work.patterns
         self.assertGreater(spent, 0)
         base = self.base.model_copy(update={"budget": CalendarBudget(max_rule_checks=10000, max_year_patterns=spent)})
-        command = self.select(base)
+        command = self.selected_command(base)
         self.assertIsInstance(self.batch.prepare_batch(PrepareTimeSettingsBatch(commands=(command,))), PreparedTimeSettingsChange)
         result = self.batch.prepare_batch(PrepareTimeSettingsBatch(commands=(command, command)))
         self.assertIsInstance(result, SettingsBatchRefused)
@@ -119,12 +127,12 @@ class SettingsPreparationTests(unittest.TestCase):
         for error in (RuntimeError("fault"), CancelledError()):
             with self.subTest(error=type(error)), patch.object(CandidatePreparation, "prepare", side_effect=error):
                 with self.assertRaises(type(error)):
-                    self.batch.prepare_batch(PrepareTimeSettingsBatch(commands=(self.select(),)))
+                    self.batch.prepare_batch(PrepareTimeSettingsBatch(commands=(self.selected_command(),)))
 
     def test_admission_revalidates_and_rejects_empty(self):
         with self.assertRaises(ValidationError):
             PrepareTimeSettingsBatch(commands=())
-        request = PrepareTimeSettingsBatch(commands=(self.select(),)).model_copy(update={"commands": ()})
+        request = PrepareTimeSettingsBatch(commands=(self.selected_command(),)).model_copy(update={"commands": ()})
         with self.assertRaises(ValidationError):
             self.batch.prepare_batch(request)
 
@@ -136,12 +144,12 @@ class SettingsPreparationTests(unittest.TestCase):
         entry = entry.model_copy(update={"definition": entry.definition.model_copy(update={"system_calendar": key})})
         epoch = WorldCalendarEpoch(system_epoch=RegistryKey("reign"), display_epoch="Reign", description="",
             calendar=key, start_seconds=0, start_nanoseconds=0, start_year_label=1)
-        create = CalendarCreate(base=self.base, entry=entry)
-        add_epoch = EpochCreate(base=self.base, epoch=epoch)
-        remove_epoch = EpochRemove(base=self.base, epoch=epoch.system_epoch)
-        remove_calendar = CalendarRemove(base=self.base, calendar=key, replacement=self.base.capture.settings.selected)
+        create = CommandEnvelope[Literal[Kind.CALENDAR_CREATE], CalendarCreate](kind=Kind.CALENDAR_CREATE, command=CalendarCreate(base=self.base, entry=entry))
+        add_epoch = CommandEnvelope[Literal[Kind.EPOCH_CREATE], EpochCreate](kind=Kind.EPOCH_CREATE, command=EpochCreate(base=self.base, epoch=epoch))
+        remove_epoch = CommandEnvelope[Literal[Kind.EPOCH_REMOVE], EpochRemove](kind=Kind.EPOCH_REMOVE, command=EpochRemove(base=self.base, epoch=epoch.system_epoch))
+        remove_calendar = CommandEnvelope[Literal[Kind.CALENDAR_REMOVE], CalendarRemove](kind=Kind.CALENDAR_REMOVE, command=CalendarRemove(base=self.base, calendar=key, replacement=self.base.capture.settings.selected))
         result = self.batch.prepare_batch(PrepareTimeSettingsBatch(commands=(create, add_epoch,
-            HoursChange(base=self.base, hours_per_day=24, anchors=()), remove_epoch, remove_calendar)))
+            CommandEnvelope[Literal[Kind.HOURS_CHANGE], HoursChange](kind=Kind.HOURS_CHANGE, command=HoursChange(base=self.base, hours_per_day=24, anchors=())), remove_epoch, remove_calendar)))
         self.assertIsInstance(result, PreparedTimeSettingsChange)
         self.assertEqual(result.after.hours_per_day, 24)
         self.assertIsNone(result.after.calendars.entry_for(key))
@@ -152,7 +160,7 @@ class SettingsPreparationTests(unittest.TestCase):
         self.assertIsInstance(refused.reason, SettingsInUse)
 
     def test_section_aggregates_context_and_does_not_reprepare(self):
-        result = self.batch.prepare_batch(PrepareTimeSettingsBatch(commands=(self.select(),)))
+        result = self.batch.prepare_batch(PrepareTimeSettingsBatch(commands=(self.selected_command(),)))
         expected = publication().model_copy(update={"world_uid": "other", "snapshot_head": None})
         request = PrepareTimeSettingsSection(change=result, operation_id="other", expected_world=expected)
         refusal = self.section.prepare_section(request)

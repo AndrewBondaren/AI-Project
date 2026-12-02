@@ -1,4 +1,8 @@
 from app.dataModel.time.operations.arithmetic import PointResult
+from app.dataModel.fields.checkedPath import CheckedPath
+from app.dataModel.fields.fieldRef import FieldRef
+from app.dataModel.world.calendar.dates.date import CalendarDate
+from app.dataModel.world.calendar.projection.request import ResolvedCalendarAt
 from app.dataModel.time.reads.capture import TimeCapture
 from app.dataModel.time.values.point import MAX_SECONDS, NANOS_PER_SECOND, TimePoint
 from app.dataModel.world.calendar.dates.clock import CalendarClockTime
@@ -11,7 +15,6 @@ from app.dataModel.world.calendar.projection.errors import (
 from app.dataModel.world.calendar.projection.request import CalendarProjectionInput, CalendarResolveInput
 from app.dataModel.world.calendar.projection.result import CalendarProjection
 from app.dataModel.worldSnapshot.identity.publication import WorldPublicationRef
-from app.dataModel.world.settings.timeSettings import WorldTimeSettings
 from .ordinal import CalendarIndex
 from .rules import ExhaustedBudget, InvalidCalendar
 from .validation import invalid, validated_indexes
@@ -27,13 +30,16 @@ def origin_offset(entry: CalendarEntry, index: CalendarIndex, day_length: int) -
     return index.ordinal(anchor.origin.date) * day_length + clock_nanos(anchor.origin.time) - coordinate
 
 
-def entry_for(request: CalendarProjectionInput | CalendarResolveInput) -> CalendarEntry:
+def entry_for[R: (CalendarProjectionInput, CalendarResolveInput)](request: R) -> CalendarEntry:
     resolved = request.resolved
     if request.calendar != resolved.version.calendar_key:
-        raise InvalidCalendar(("resolved", "version"), "calendar differs from pinned version")
+        raise InvalidCalendar(CheckedPath.root(type(request)).field(
+            FieldRef(lambda: type(request), lambda value: value.resolved)).field(
+            FieldRef(lambda: ResolvedCalendarAt, lambda value: value.version)).freeze(), "calendar differs from pinned version")
     entry = resolved.settings.calendars.entry_for(request.calendar)
     if entry is None:
-        raise InvalidCalendar(("calendar",), "unknown calendar")
+        raise InvalidCalendar(CheckedPath.root(type(request)).field(
+            FieldRef(lambda: type(request), lambda value: value.calendar)).freeze(), "unknown calendar")
     return entry
 
 
@@ -66,7 +72,7 @@ class CalendarProjector:
         except ExhaustedBudget:
             return CalendarBudgetExceeded(budget=request.budget)
         except InvalidCalendar as error:
-            return invalid(error, WorldTimeSettings if error.path[0] in ("selected", "calendars", "epochs") else type(request))
+            return invalid(error)
         definition = entry.definition
         day_length = resolved.settings.hours_per_day * 3600 * NANOS_PER_SECOND
         point = request.point
@@ -102,24 +108,33 @@ class CalendarProjector:
         timeline = source.active_timeline_id if isinstance(source, WorldPublicationRef) else source.timeline_id
         try:
             if source.world_uid != request.scope.world_uid or timeline != request.scope.timeline_id:
-                raise InvalidCalendar(("scope",), "scope differs from calendar source")
+                raise InvalidCalendar(CheckedPath.root(CalendarResolveInput).field(
+                    FieldRef(lambda: CalendarResolveInput, lambda value: value.scope)).freeze(), "scope differs from calendar source")
             entry = entry_for(request)
             settings = request.resolved.settings
             index = validated_indexes(settings, request.budget)[request.calendar]
             if request.time.hour >= settings.hours_per_day:
-                raise InvalidCalendar(("time", "hour"), "hour outside day")
+                raise InvalidCalendar(CheckedPath.root(CalendarResolveInput).field(
+                    FieldRef(lambda: CalendarResolveInput, lambda value: value.time)).field(
+                    FieldRef(lambda: CalendarClockTime, lambda value: value.hour)).freeze(), "hour outside day")
             day_length = settings.hours_per_day * 3600 * NANOS_PER_SECOND
             try:
                 ordinal = index.ordinal(request.date)
             except InvalidCalendar as error:
-                path = ("date", "year") if error.path == ("year",) else ("date",)
+                date_path = CheckedPath.root(CalendarResolveInput).field(
+                    FieldRef(lambda: CalendarResolveInput, lambda value: value.date))
+                year_path = CheckedPath.root(CalendarOrigin).field(
+                    FieldRef(lambda: CalendarOrigin, lambda value: value.date)).field(
+                    FieldRef(lambda: CalendarDate, lambda value: value.year)).freeze()
+                path = (date_path.field(FieldRef(lambda: CalendarDate, lambda value: value.year)).freeze()
+                        if error.path == year_path else date_path.freeze())
                 raise InvalidCalendar(path, str(error)) from error
             total = ordinal * day_length + clock_nanos(request.time)
             seconds, nanos = divmod(total - origin_offset(entry, index, day_length), NANOS_PER_SECOND)
         except ExhaustedBudget:
             return CalendarBudgetExceeded(budget=request.budget)
         except InvalidCalendar as error:
-            return invalid(error, WorldTimeSettings if error.path[0] in ("selected", "calendars", "epochs") else type(request))
+            return invalid(error)
         if not -MAX_SECONDS-1 <= seconds <= MAX_SECONDS:
             return CalendarTimeOverflow(operation=CalendarConversionKind.RESOLVE)
         return PointResult(point=TimePoint(world_uid=source.world_uid, timeline_id=request.scope.timeline_id,

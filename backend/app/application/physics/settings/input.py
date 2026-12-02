@@ -19,6 +19,7 @@ from app.dataModel.physics.settings.settingsIssues import (
     SettingsPolicyMismatch,
 )
 from app.dataModel.physics.settings.worldPhysicsSettings import STANDARD_GRAVITY_M_S2, WorldPhysicsSettings
+from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 from app.dataModel.validation.importIssues.jsonFieldError import JsonFieldError
 from app.dataModel.validation.importIssues.jsonValidationCode import JsonValidationCode
 from app.dataModel.validation.importIssues.wireShapeIssue import WireShapeIssue
@@ -42,17 +43,19 @@ def _read_full_input(raw: object, ctx: ResolveContext) -> PhysicsSettingsInputRe
     try:
         return PhysicsSettingsInputResolved(settings=WorldPhysicsSettings.model_validate(raw, strict=True))
     except ValidationError as exc:
-        issues: list[PhysicsGravityTypeError | JsonFieldError | WireShapeIssue] = []
+        issues = ValidatorAggregationHelper[PhysicsGravityTypeError | JsonFieldError | WireShapeIssue](
+            (PhysicsGravityTypeError, JsonFieldError, WireShapeIssue),
+        )
         for error in exc.errors(include_input=False):
             if error["loc"] == ("gravity_acceleration_m_s2",) and error["type"] in _GRAVITY_ERRORS:
-                issues.append(PhysicsGravityTypeError(
+                issues.add(PhysicsGravityTypeError(
                     code=PhysicsGravityCode.INVALID_GRAVITY, path=GRAVITY_PATH,
                     arguments=PhysicsGravityArguments.model_validate({"pydantic_type": error["type"]}),
                     location=ctx.location, message="gravity must be a finite nonnegative number in m/s²",
                 ))
             elif error["type"] == "invalid_key":
                 # A malformed mapping key is not a field/index in WireLocation.
-                issues.append(WireShapeIssue(
+                issues.add(WireShapeIssue(
                     code=JsonValidationCode.VALIDATION_ERROR, location=ctx.location,
                     message="Physics settings keys must be strings",
                 ))
@@ -62,10 +65,10 @@ def _read_full_input(raw: object, ctx: ResolveContext) -> PhysicsSettingsInputRe
                                      if error["loc"] == ("g",) else JsonValidationCode.VALIDATION_ERROR)
                 if not isinstance(mapped, (JsonFieldError, WireShapeIssue)):
                     raise PhysicsSettingsBoundaryFault("unexpected shared settings issue type")
-                issues.append(mapped)
+                issues.add(mapped)
             else:
                 raise PhysicsSettingsBoundaryFault("unmapped Physics settings input error") from exc
-        return PhysicsSettingsInputRefused(issues=tuple(dict.fromkeys(issues)))
+        return PhysicsSettingsInputRefused(issues=tuple(dict.fromkeys(issues.snapshot())))
 
 
 def validate_world_physics_settings_input(

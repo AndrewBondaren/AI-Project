@@ -28,7 +28,10 @@ def _invalid_constant(token: str):
 
 
 def decode_manifest(payload: bytes) -> WorldPackManifest:
-    raw = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+    try:
+        raw = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+    except RecursionError as error:
+        raise ValueError("World Pack JSON exceeds parser nesting capacity") from error
     if not isinstance(raw, dict):
         raise ValueError("expected World Pack JSON object")
     version = raw.get("pack_version", PACK_WIRE_VERSION)

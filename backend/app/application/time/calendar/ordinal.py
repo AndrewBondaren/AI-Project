@@ -2,6 +2,9 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from itertools import accumulate, chain, pairwise
 from math import lcm
+from app.dataModel.fields.checkedPath import CheckedPath
+from app.dataModel.fields.fieldRef import FieldRef
+from app.dataModel.world.calendar.dates.anchor import CalendarOrigin
 
 from app.dataModel.world.calendar.dates.date import CalendarDate
 from app.dataModel.world.calendar.definitions.definition import CalendarDefinition
@@ -91,7 +94,8 @@ class CalendarIndex:
     def astronomical(self, label: int) -> int:
         if self.definition.numbering == CalendarNumbering.NO_YEAR_ZERO:
             if label == 0:
-                raise InvalidCalendar(("year",), "year zero is unavailable")
+                raise InvalidCalendar(CheckedPath.root(CalendarDate).field(
+                    FieldRef(lambda: CalendarDate, lambda value: value.year)).freeze(), "year zero is unavailable")
             return label + int(label < 0)
         return label
 
@@ -99,14 +103,19 @@ class CalendarIndex:
         return year - int(year <= 0 and self.definition.numbering == CalendarNumbering.NO_YEAR_ZERO)
 
     def ordinal(self, date: CalendarDate) -> int:
-        year = self.astronomical(date.year)
+        try:
+            year = self.astronomical(date.year)
+        except InvalidCalendar as error:
+            raise error.under(CheckedPath.root(CalendarOrigin).field(
+                FieldRef(lambda: CalendarOrigin, lambda value: value.date)), CalendarDate) from error
         region = self.regions[bisect_right(self.starts, year)]
         offset = region.day_origin + region.count(year, region.days)
         for span in region.shapes[(year - region.origin) % len(region.shapes)]:
             if span.span == date.span and date.day <= span.days:
                 return offset + date.day - 1
             offset += span.days
-        raise InvalidCalendar(("date",), "date outside year shape")
+        raise InvalidCalendar(CheckedPath.root(CalendarOrigin).field(
+            FieldRef(lambda: CalendarOrigin, lambda value: value.date)).freeze(), "date outside year shape")
 
     def locate(self, ordinal: int) -> tuple[CalendarDate, CalendarSpan, int, int]:
         region = self.regions[bisect_right(self.day_starts, ordinal)]

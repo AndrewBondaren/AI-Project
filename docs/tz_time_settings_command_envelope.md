@@ -145,7 +145,16 @@ CallRuntimeFailure → RuntimeError. Никаких retry/добавочных C
 Состав семейства, стадии и их порядок не меняются. Любое нарушение таблицы или
 отсутствующее доказательство означает OPEN/FAIL приёмки, не автоматический PASS.
 
-## Совместимость и версии — предложение для решения
+## Совместимость и версии — принятое решение
+
+Пользователь принял 2026-12-02 переход batch/parent NodeContract, continuation
+и BATCH_TARGET на v2; single-ноды и section остаются v1. Сохраняется existing
+whole-registry rejection. Checkpoints не удаляются, не мигрируют и не угадываются.
+Production activation и operational судьба старых запусков не входят в решение.
+Time проверяет alias до первой регистрации любой Time-ноды, включая прямой вход
+register_time_settings_nodes, однократно на подключение. Owning типизированный
+exception подключения содержит полный CommandContractCheckResult; обе registration
+signatures сохраняют None. При schema отказе registry не изменяется.
 
 Источник actual: `application/engine/nodes/time/timeSettings/registration.py`.
 NodeContract имеет общую version для input/output, отдельной output version нет.
