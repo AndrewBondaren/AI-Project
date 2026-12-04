@@ -797,6 +797,10 @@ class AssignedPublicationTests(unittest.TestCase):
                         with self.assertRaises(SnapshotMetadataFailure) as malformed:
                             SnapshotMetadataBuilder.build(context, 2, STAMP, (a, b), {})
                         diagnostics = malformed.exception.diagnostics
+                        self.assertEqual([i.details.expected for i in diagnostics[:2 if player_parent else 1]],
+                            [old] + ([player_parent] if player_parent else []))
+                        self.assertEqual(diagnostics[-1].details.patch_ref, b.changed[0])
+                        self.assertEqual(diagnostics[-1].details.expected_operation_id, validation.operation_id)
                         self.assertEqual([i.code.removeprefix("snapshot.metadata.") for i in diagnostics],
                             ["missing_base"] * (2 if player_parent else 1) +
                             ["invalid_receipt", "foreign_history", "foreign_operation"])

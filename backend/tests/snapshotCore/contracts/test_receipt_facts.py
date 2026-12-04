@@ -58,7 +58,7 @@ class ReceiptFactsTests(unittest.TestCase):
         self.assertIsNone(facts.states[0].retention)
         issues = collect_receipt_provenance(facts, self.context, self.bases)
         self.assertEqual([i.code for i in issues], [Code.UNREACHABLE_STATE] * 2)
-        self.assertEqual([i.address[:3] for i in issues], [(7, "states", 0), (7, "states", 2)])
+        self.assertEqual([i.diagnostic_path[:4] for i in issues], [("receipts", 7, "states", 0), ("receipts", 7, "states", 2)])
         with self.assertRaises(SnapshotMetadataFailure) as caught:
             SnapshotMetadataBuilder.build(self.context, 2, STAMP, (raw,), self.bases)
         self.assertEqual([i.code for i in caught.exception.diagnostics][-2:], [Code.UNREACHABLE_STATE] * 2)
@@ -95,7 +95,7 @@ class ReceiptFactsTests(unittest.TestCase):
 
     def test_wrong_root_and_index_do_not_fabricate_fields(self):
         facts = ReceiptFactsAdmission.admit(object(), section_index=3)
-        self.assertEqual(facts.structural_issues[0].address, (3,))
+        self.assertEqual(facts.structural_issues[0].diagnostic_path, ("receipts", 3))
         self.assertEqual(facts.states, ())
         for index, error in ((True, TypeError), (-1, ValueError)):
             with self.assertRaises(error):
@@ -120,10 +120,22 @@ class ReceiptFactsTests(unittest.TestCase):
             SectionHistoryRetention(history=SectionHistoryRef(snapshot=self.old, section_key=KEY, format_version=1), artifacts=()),
         ))
         issues = collect_receipt_provenance(ReceiptFactsAdmission.admit(raw, section_index=4), context, self.bases)
-        self.assertEqual([(i.code, i.address) for i in issues], [
-            (Code.FOREIGN_HISTORY, (4, "history", 0, "history", "snapshot")),
-            (Code.FOREIGN_HISTORY, (4, "history", 2, "history", "snapshot")),
+        self.assertEqual([(i.code, i.diagnostic_path) for i in issues], [
+            (Code.FOREIGN_HISTORY, ("receipts", 4, "history", 0, "history", "snapshot")),
+            (Code.FOREIGN_HISTORY, ("receipts", 4, "history", 2, "history", "snapshot")),
         ])
+
+    def test_missing_and_mismatched_base_suppress_only_reachability(self):
+        inherited = SectionStateRetention(state=SectionStateRef(snapshot=self.old,
+            section_key=KEY, format_version=1), artifacts=())
+        replacement = inherited.model_copy(update={"state": inherited.state.model_copy(update={"snapshot": self.new})})
+        receipt = SectionApplyReceipt.model_construct(section_key=KEY, states=(inherited, replacement), changed=(), history=(
+            SectionHistoryRetention(history=SectionHistoryRef(snapshot=self.old, section_key=KEY, format_version=1), artifacts=()),))
+        for bases, base_code in (({}, Code.MISSING_BASE), ({self.old: envelope(self.new)}, Code.BASE_IDENTITY)):
+            with self.assertRaises(SnapshotMetadataFailure) as caught:
+                SnapshotMetadataBuilder.build(self.context, 2, STAMP, (receipt,), bases)
+            self.assertEqual([i.code for i in caught.exception.diagnostics],
+                [base_code, Code.INVALID_RECEIPT, Code.FOREIGN_HISTORY, Code.SUPERSEDED_STATE, Code.NOOP_STATE])
 
 
 class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):

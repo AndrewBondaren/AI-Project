@@ -1,15 +1,15 @@
 """Build immutable tick metadata from pinned envelopes and assigned participants."""
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StrictInt, TypeAdapter, ValidationError
+from pydantic import Field, StrictInt, TypeAdapter, ValidationError
 
 from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
-from app.dataModel.fields.fieldBinding import bind_field
-from app.dataModel.fields.fieldRef import FieldRef
 from app.dataModel.worldSnapshot.metadata.metadataIssues import (
-    SnapshotBuilderIssue, SnapshotMetadataCode as Code, SnapshotMetadataFieldIssue, SnapshotMetadataRelationIssue,
+    SnapshotBuilderIssue, SnapshotMetadataCode as Code, SnapshotMetadataArgumentIssue, SnapshotMetadataRelationIssue,
+    BUILDER_ISSUE_ROSTER,
 )
+from app.dataModel.worldSnapshot.metadata import metadataRelationDetails as D
 
 from app.application.worldSnapshot.contracts.context import SnapshotApplyContext
 from app.application.worldSnapshot.validation.receiptProvenance import (
@@ -28,13 +28,13 @@ _CREATED = TypeAdapter(CreatedAtUtc)
 
 class SnapshotMetadataFailure(ValueError):
     def __init__(self, diagnostics: tuple[SnapshotBuilderIssue, ...]) -> None:
-        self.diagnostics = diagnostics
-        super().__init__(diagnostics)
-
-
-def metadata_field[M: BaseModel, T](model: M, select: Callable[[M], T]) -> tuple[str, T]:
-    ref = FieldRef(lambda: type(model), select)
-    return bind_field(ref).field, ref.select(model)
+        if type(diagnostics) is not tuple or not diagnostics:
+            raise ValueError("diagnostics must be a nonempty tuple of concrete issues")
+        errors: ValidatorAggregationHelper[SnapshotBuilderIssue] = ValidatorAggregationHelper(BUILDER_ISSUE_ROSTER)
+        for issue in diagnostics:
+            errors.add(issue)
+        self.diagnostics = errors.snapshot()
+        super().__init__(self.diagnostics)
 
 
 class SnapshotMetadataBuilder:
@@ -43,50 +43,52 @@ class SnapshotMetadataBuilder:
               receipts: tuple[SectionApplyReceipt, ...], bases: Mapping[SnapshotRef, SnapshotEnvelope]) -> tuple[SnapshotEnvelope, ...]:
         """Inherit exact closures and replace only the assigned owner/section."""
         errors: ValidatorAggregationHelper[SnapshotBuilderIssue] = ValidatorAggregationHelper(
-            (SnapshotMetadataFieldIssue, SnapshotMetadataRelationIssue))
+            BUILDER_ISSUE_ROSTER)
 
-        def report(path: tuple[str | int, ...], code: Code, message: str, snapshot: SnapshotRef | None = None) -> None:
-            errors.add(SnapshotMetadataRelationIssue.model_validate(dict(location=path[0], address=path[1:],
-                code=code, message=message, snapshot=snapshot), strict=True))
-
-        for label, adapter, value, code in (("turn_id", _TURN, turn_id, Code.INVALID_TURN_ID),
-                                            ("created_at", _CREATED, created_at, Code.INVALID_CREATED_AT)):
-            try:
-                adapter.validate_python(value, strict=True)
-            except ValidationError as error:
-                for issue in error.errors():
-                    report((label,), code, issue["msg"])
+        try:
+            _TURN.validate_python(turn_id, strict=True)
+        except ValidationError as error:
+            for issue in error.errors():
+                errors.add(SnapshotMetadataArgumentIssue(code=Code.INVALID_TURN_ID, message=issue["msg"]))
+        try:
+            _CREATED.validate_python(created_at, strict=True)
+        except ValidationError as error:
+            for issue in error.errors():
+                errors.add(SnapshotMetadataArgumentIssue(code=Code.INVALID_CREATED_AT, message=issue["msg"]))
         expected = context.validation.expected_world
         players = {}
         for i, head in enumerate(context.validation.expected_players):
-            field, uid = metadata_field(head, lambda p: p.player_uid)
+            uid = head.player_uid
             if uid in players:
-                report(("validation", "expected_players", i, field), Code.DUPLICATE_EXPECTATION, "duplicate expected player")
+                errors.add(SnapshotMetadataRelationIssue(details=D.DuplicateExpectationDetails(
+                    code=Code.DUPLICATE_EXPECTATION, expected_player_index=i, player_uid=uid), message="duplicate expected player"))
             players[uid] = head.expected_head
         parents: dict[SnapshotRef, SnapshotRef | None] = {}
         parents[context.world_snapshot] = expected.snapshot_head
         assigned_uids = set()
         for i, player in enumerate(context.player_snapshots):
-            field, uid = metadata_field(player, lambda p: p.player_uid)
+            uid = player.player_uid
             if uid not in players or uid in assigned_uids:
-                report(("player_snapshots", i, field), Code.UNEXPECTED_PLAYER, "unmatched or duplicate assigned player")
+                errors.add(SnapshotMetadataRelationIssue(details=D.UnexpectedPlayerDetails(
+                    code=Code.UNEXPECTED_PLAYER, assigned_player_index=i, player_uid=uid), message="unmatched or duplicate assigned player"))
             assigned_uids.add(uid)
             parents[player] = players.get(uid)
         for i, head in enumerate(context.validation.expected_players):
-            field, uid = metadata_field(head, lambda p: p.player_uid)
+            uid = head.player_uid
             if uid not in assigned_uids:
-                report(("validation", "expected_players", i, field), Code.MISSING_PLAYER, "missing assigned player")
+                errors.add(SnapshotMetadataRelationIssue(details=D.MissingPlayerDetails(
+                    code=Code.MISSING_PLAYER, expected_player_index=i, player_uid=uid), message="missing assigned player"))
         for ref, parent in parents.items():
             if ref == parent:
-                report(("parents", ref.snapshot_id), Code.SELF_PARENT, "assigned snapshot cannot be its own parent")
+                errors.add(SnapshotMetadataRelationIssue(details=D.SelfParentDetails(
+                    code=Code.SELF_PARENT, snapshot=ref), message="assigned snapshot cannot be its own parent"))
         for issue in collect_pinned_base_issues(context.validation, bases):
             errors.add(issue)
         if not isinstance(receipts, tuple):
-            report(("receipts",), Code.INVALID_RECEIPTS, "receipts must be a tuple")
+            errors.add(SnapshotMetadataArgumentIssue(code=Code.INVALID_RECEIPTS, message="receipts must be a tuple"))
         validated: list[SectionApplyReceipt] = []
         seen_sections = set()
         for i, raw in enumerate(receipts if isinstance(receipts, tuple) else ()):
-            path = ("receipts", i)
             facts = ReceiptFactsAdmission.admit(raw, section_index=i)
             for issue in facts.structural_issues:
                 errors.add(issue)
@@ -94,17 +96,20 @@ class SnapshotMetadataBuilder:
                 validated.append(facts.validated)
             if facts.section_key is not None:
                 if facts.section_key in seen_sections:
-                    report((*path, "section_key"), Code.DUPLICATE_SECTION, "duplicate section receipt")
+                    errors.add(SnapshotMetadataRelationIssue(details=D.DuplicateSectionDetails(
+                        code=Code.DUPLICATE_SECTION, section_index=i, section_key=facts.section_key), message="duplicate section receipt"))
                 seen_sections.add(facts.section_key)
             for item in facts.changed:
                 if not patch_matches_operation(item.ref, context.validation.operation_id):
-                    report((*path, "changed", item.index, "operation_id"), Code.FOREIGN_OPERATION,
-                           "patch belongs to another operation")
+                    errors.add(SnapshotMetadataRelationIssue(details=D.ForeignOperationDetails(
+                        code=Code.FOREIGN_OPERATION, section_index=i, changed_index=item.index, patch_ref=item.ref,
+                        expected_operation_id=context.validation.operation_id), message="patch belongs to another operation"))
             for issue in collect_receipt_provenance(facts, context, bases):
                 errors.add(issue)
-        field, pack = metadata_field(context.next_publication, lambda p: p.pack_hash)
+        pack = context.next_publication.pack_hash
         if pack is None:
-            report(("context", "next_publication", field), Code.MISSING_PACK, "runtime metadata requires a pack")
+            errors.add(SnapshotMetadataRelationIssue(details=D.MissingPackDetails(code=Code.MISSING_PACK),
+                message="runtime metadata requires a pack"))
         errors.raise_if_any(SnapshotMetadataFailure)
         receipts = tuple(validated)
         assert pack is not None

@@ -436,6 +436,10 @@ class SectionRegistryTests(unittest.TestCase):
         def diagnostics(call):
             with self.assertRaises(SnapshotMetadataFailure) as failure:
                 call()
+            from app.dataModel.worldSnapshot.metadata.metadataIssues import SnapshotMetadataRelationIssue
+            for issue in failure.exception.diagnostics:
+                if isinstance(issue, SnapshotMetadataRelationIssue):
+                    self.assertEqual(set(issue.model_dump()), {"details", "message"})
             return [(issue.code.removeprefix("snapshot.metadata."), issue.diagnostic_path)
                     for issue in failure.exception.diagnostics]
 

@@ -281,3 +281,14 @@ def invalid_assembly(parent: PatchSetData[FakeSection],
     assembler.assemble(parent)  # EXPECT: reportArgumentType
     assembler.assemble(foreign)  # EXPECT: reportArgumentType
     PatchSetAssembler[FakeAssemblyInput, FakePatchSet](FakeAssemblyInput, PatchSet[DomainSection[HeaderOnlyPatch]])  # EXPECT: reportArgumentType
+
+
+from app.dataModel.worldSnapshot.metadata.metadataRelationDetails import ForeignHistoryDetails, NoopStateDetails
+from app.dataModel.worldSnapshot.metadata.metadataIssues import SnapshotMetadataRelationIssue, SnapshotMetadataCode
+
+
+def invalid_metadata_details(history: SectionHistoryRef, state: SectionStateRef) -> None:
+    ForeignHistoryDetails(code=SnapshotMetadataCode.FOREIGN_HISTORY, section_index=0, history_index=0, history_ref=state)  # EXPECT: reportArgumentType
+    NoopStateDetails(code=SnapshotMetadataCode.NOOP_STATE, section_index=0, state_index=0, state_ref=history)  # EXPECT: reportArgumentType
+    ForeignHistoryDetails(code=SnapshotMetadataCode.NOOP_STATE, section_index=0, history_index=0, history_ref=history)  # EXPECT: reportArgumentType
+    SnapshotMetadataRelationIssue(details=history, message="bad")  # EXPECT: reportArgumentType

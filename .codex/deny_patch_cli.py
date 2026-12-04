@@ -62,6 +62,37 @@ def search_refusal(arguments: list[str]) -> str | None:
     return None
 
 
+GIT_DIFF_PREFIX = (
+    "--no-pager", "--no-optional-locks", "--no-lazy-fetch",
+    "-c", "core.fsmonitor=false", "diff", "--no-ext-diff",
+    "--no-textconv", "--ignore-submodules=all",
+)
+
+
+def git_diff_refusal(arguments: list[str]) -> str | None:
+    """Allow blob/index or file comparisons, never worktree clean filters."""
+    if tuple(arguments[:len(GIT_DIFF_PREFIX)]) != GIT_DIFF_PREFIX:
+        return "Use git " + " ".join(GIT_DIFF_PREFIX) + " (--cached [HEAD] | --no-index -- file1 file2)."
+    remaining = arguments[len(GIT_DIFF_PREFIX):]
+    if not remaining or remaining[0] not in ("--cached", "--no-index"):
+        return "Only --cached and --no-index diff modes are allowed."
+    mode, *remaining = remaining
+    flags = {"--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--check", "--exit-code", "--no-color", "--patch", "--no-patch"}
+    while remaining and remaining[0] in flags:
+        remaining.pop(0)
+    if mode == "--cached" and remaining and remaining[0] == "HEAD":
+        remaining.pop(0)
+    if mode == "--cached" and not remaining:
+        return None
+    if not remaining or remaining.pop(0) != "--":
+        return "Diff paths must follow --; other options and revisions are forbidden."
+    if mode == "--no-index" and len(remaining) != 2:
+        return "--no-index requires exactly two paths."
+    if not remaining or any(not path or path.startswith("-") for path in remaining):
+        return "Invalid diff paths."
+    return None
+
+
 def refusal(tool_input: object) -> str | None:
     if not isinstance(tool_input, dict):
         return "Cannot inspect shell input."
@@ -84,6 +115,8 @@ def refusal(tool_input: object) -> str | None:
     arguments = tokens[1:]
     if name == "rg":
         return search_refusal(arguments)
+    if name == "git":
+        return git_diff_refusal(arguments)
     allowed = {
         "get-content": {"-literalpath", "-path", "-totalcount", "-tail", "-raw", "-encoding"},
         "get-item": {"-literalpath", "-path", "-force"},

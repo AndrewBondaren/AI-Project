@@ -1228,6 +1228,187 @@ read/guard — обязанность caller boundary, не обещание т�
 Новые schemas не означают реализацию WorldSnapshotService.
 
 
+## Snapshot metadata diagnostics — SNAPSHOT-ERR-01 (2026-12-03)
+
+### Статус и границы решения
+
+Раздел внесён по прямому поручению пользователя записать полную конкретизацию в ТЗ. Это спецификация целевого изменения, **не отметка реализации или приёмки**. Actual на момент записи: metadata relation address остаётся `tuple[str | int, ...]`; внутренний consumer уже получает `source_index` отдельно и не извлекает его через `address[2]`.
+
+Принято пользователем: защитный MISSING_PACK сохраняется с минимальным payload — только код причины; message находится в issue. Валидный WorldPublicationRef для описания повреждённого publication не требуется. Admission WorldPublicationRef/SnapshotApplyContext не ослабляется; штатная достижимость этой защитной ветви не заявляется.
+
+**Предварительно выбран, остаётся OPEN:** одновременный несовместимый переход всех прямых consumers на details/section_index без dual-format и legacy decoder. Исключение retained из принимаемой формы и сужение relation admission входят в этот переход. Назначенный координатор — Between domain operations, `01a218a4-bfc5-7012-b18b-8ed986cc786d`; проверка общей цепочки и окончательное решение пользователя обязательны. Агент исправления контракта ошибок не заменяет координатора. Запись раздела не закрывает этот gate.
+
+Scope: чистая диагностика metadata builder и receipt admission/provenance, внутренние helpers и exception carriers. Порядок Snapshot apply, transaction ownership, admission context, DAG, domain handlers, storage и правила provenance не меняются. Metadata issues не добавляются в SectionRefused, persisted REJECTED или SnapshotPublicFault.input_issues. Terminal codec, canonical IDs, replay и logging schema остаются прежними. External execution mapper, сохранение cause через внешнюю границу, rollback/unknown-outcome — отдельный OPEN; локальные тесты не принимают production DAG/API.
+
+### Owning модули и общие гарантии
+
+Все пути ниже относительно `backend/`. Владелец новых records — Snapshot.
+
+| Модуль | Ответственность |
+|---|---|
+| `app/dataModel/worldSnapshot/metadata/metadataCode.py` (новый) | Перенос существующего SnapshotMetadataCode без изменения wire values; metadataIssues сохраняет импорт этого имени для callers |
+| `app/dataModel/worldSnapshot/metadata/metadataRelationDetails.py` (новый) | Concrete relation facts, локальные инварианты, discriminated union и exact roster details |
+| `app/dataModel/worldSnapshot/metadata/metadataIssues.py` | Concrete field/relation/structural issues, owning unions, exact rosters и admission; без IO |
+| `app/dataModel/worldSnapshot/diagnostics/receiptContract.py` | ReceiptContractIssue и roster; существующие ReceiptSectionMismatch/ReceiptChangedPatchNotInInput переиспользуются |
+
+Records strict/frozen/extra=forbid/revalidate_instances=always. Все перечисленные поля обязательны, без defaults и без nullable-альтернатив, если явно не сказано иначе. Индексы имеют тип `Annotated[StrictInt, Field(ge=0)]`; bool не принимается. Используются существующие EntityUid, SectionKey, SnapshotRef, PatchRef, SectionHistoryRef и SectionStateRef, без копирования их полей. Полный SnapshotRef сохраняет owner/timeline/kind/identity, одного snapshot_id недостаточно. `message: StrictStr` — открытый текст для человека; алгоритм и классификация его не разбирают.
+
+### Relation details
+
+У каждого класса таблицы обязательное поле `code: Literal[SnapshotMetadataCode.<CODE>]`. В таблице приведены все остальные поля; имена классов scoped модулем metadataRelationDetails, не классами Patch.
+
+| Класс | CODE | Поля и локальный инвариант |
+|---|---|---|
+| DuplicateExpectationDetails | DUPLICATE_EXPECTATION | expected_player_index; player_uid: EntityUid |
+| UnexpectedPlayerDetails | UNEXPECTED_PLAYER | assigned_player_index; player_uid: EntityUid |
+| MissingPlayerDetails | MISSING_PLAYER | expected_player_index; player_uid: EntityUid |
+| SelfParentDetails | SELF_PARENT | snapshot: SnapshotRef |
+| MissingBaseDetails | MISSING_BASE | expected: SnapshotRef |
+| BaseIdentityDetails | BASE_IDENTITY | expected: SnapshotRef (lookup key); actual: SnapshotRef (envelope.ref); expected != actual |
+| UnexpectedBaseDetails | UNEXPECTED_BASE | actual: SnapshotRef, именно ключ переданного bases mapping |
+| DuplicateSectionDetails | DUPLICATE_SECTION | section_index; section_key: SectionKey |
+| ForeignOperationDetails | FOREIGN_OPERATION | section_index; changed_index; patch_ref: PatchRef; expected_operation_id: EntityUid; patch_ref.operation_id != expected_operation_id |
+| ForeignHistoryDetails | FOREIGN_HISTORY | section_index; history_index; history_ref: SectionHistoryRef |
+| NoopStateDetails | NOOP_STATE | section_index; state_index; state_ref: SectionStateRef |
+| SupersededStateDetails | SUPERSEDED_STATE | section_index; state_index; state_ref: SectionStateRef |
+| UnreachableStateDetails | UNREACHABLE_STATE | section_index; state_index; state_ref: SectionStateRef |
+| MissingPackDetails | MISSING_PACK | Нет дополнительных полей |
+
+SnapshotMetadataRelationDetails — закрытый Annotated union ровно этих 14 классов с discriminator="code". SnapshotMetadataRelationIssue содержит `details: SnapshotMetadataRelationDetails`, `message: StrictStr`. Внешний `code` — обычный property, возвращающий details.code; не поле и не computed_field. Старые location/address/snapshot удаляются из принимаемой формы.
+
+Records не повторяют provenance по полному context: SELF_PARENT установлен producer, duplicate/unmatched проверяются producer, reachability проверяется producer. UNEXPECTED_PLAYER сохраняет объединённую причину unmatched/duplicate и прежнее число issues. Не требуется related duplicate index, отсутствовавший в прежнем контракте. Полный retention не требуется: partial admission может предоставить валидный ref при повреждённом retention. Patch MissingPackDetails не переиспользуется: его publication operand и граница admission имеют другие гарантии.
+
+### Field и structural issues
+
+SnapshotMetadataFieldIssue остаётся concrete `FieldPathError[SnapshotMetadataCode]`. Поля: унаследованные `code: SnapshotMetadataCode`, `path: ValidatedFieldPath`, `message: StrictStr`, новое `section_index`. Owning validator разрешает только INVALID_RECEIPT и требует `path.root == ModelIdentity.of(SectionApplyReceipt)`. Code нельзя переаннотировать Literal: базовый FieldPathError требует concrete Enum. Location/destination удаляются. Producer строит путь через CheckedPath.from_pydantic_loc(SectionApplyReceipt, loc); root не заменяется на PatchSet. Проверка root не заявляется повторным доказательством всех переходов произвольно подделанного пути.
+
+SnapshotMetadataArgumentIssue: `code: Literal[INVALID_TURN_ID, INVALID_CREATED_AT, INVALID_RECEIPTS]` (члены SnapshotMetadataCode), `message: StrictStr`. Это неверный аргумент builder; цель однозначно определяется code, фиктивного field path нет.
+
+SnapshotReceiptStructuralIssue: `code: Literal[SnapshotMetadataCode.INVALID_RECEIPT]`, `section_index`, `loc: tuple[StrictStr | StrictInt, ...]`, `message: StrictStr`. Loc хранит исходный внешний Pydantic loc, включая пустой root. Отрицательный int здесь не объявляется доменным индексом; bool отвергается. Loc не используется алгоритмом. Producer создаёт этот вариант только когда CheckedPath.from_pydantic_loc возвращает None.
+
+WireShapeIssue/WireLocation автоматически не переиспользуются: их owning semantics — import document и JsonValidationCode, здесь — receipt/аргумент Snapshot. Новое универсальное error framework не создаётся.
+
+### Unions, exact admission и carriers
+
+| Union / collector | Exact concrete roster |
+|---|---|
+| SnapshotReceiptAdmissionIssue | SnapshotMetadataFieldIssue, SnapshotReceiptStructuralIssue |
+| SnapshotBuilderIssue / builder collector | SnapshotMetadataFieldIssue, SnapshotReceiptStructuralIssue, SnapshotMetadataRelationIssue, SnapshotMetadataArgumentIssue |
+| ReceiptContractIssue / receipt validator collector | SnapshotMetadataFieldIssue, SnapshotReceiptStructuralIssue, SnapshotMetadataRelationIssue, ReceiptSectionMismatch, ReceiptChangedPatchNotInInput |
+| Provenance collectors | SnapshotMetadataRelationIssue |
+
+ReceiptFacts.structural_issues становится `tuple[SnapshotReceiptAdmissionIssue, ...]`. ArgumentIssue не допускается receipt carrier. Rosters объявляются рядом с owning unions и переиспользуются collectors/carriers, не формируются из случайного runtime типа.
+
+До Pydantic union normalization каждый owning issue union получает BeforeValidator: для BaseModel instance проверяется точное `type(value)` в roster, чужой subclass отвергается до downcast. Такой же guard обязателен для вложенного SnapshotMetadataRelationDetails до discriminated dispatch. Для model instances до normalization вызывается существующий validate_immutable: проверка полноты полей должна предшествовать возможному восстановлению defaults при revalidation. Dict/JSON проходят обычную strict schema, после построения проверяются exact class и immutable payload. Revalidation forged model_copy/model_construct не обходит эти проверки. Валидаторы не изменяют diagnostic facts.
+
+**Проверка кода исходного Python record до normalization обязательна отдельно от exact class и immutability.** Для готового concrete details instance, SnapshotMetadataArgumentIssue, SnapshotReceiptStructuralIssue и SnapshotMetadataFieldIssue требуется `type(code) is SnapshotMetadataCode`; затем проверяется принадлежность к разрешённому набору конкретного класса (один код для каждого details/receipt structural/field, три для argument). Строка с тем же wire value, чужой StrEnum с равным значением и иной член SnapshotMetadataCode отвергаются, а не исправляются повторной валидацией. У relation issue проверяется исходный вложенный details и его code, а не только вычисляемый property оболочки.
+
+Эта проверка выполняется owning `@model_validator(mode="wrap")` **до вызова `handler(value)`** и действует при прямом `ConcreteIssue.model_validate(instance, strict=True)`, не только при входе через Annotated union. Wrap guard получает исходный value: для готового BaseModel проверяет exact class, полноту/immutability и исходный code согласно правилам выше, не заменяя объект нормализованной копией до проверки. Relation model таким же wrap guard проверяет исходный вложенный details, включая его exact class и code, до handler. После успешных предварительных проверок handler вызывается один раз; результат проходит предусмотренные post-decoding проверки. Union BeforeValidator дополнительно обеспечивает exact roster, но не заменяет model-level wrap guard.
+
+`model_validator(mode="before")` с проверкой `isinstance(value, ...)` не является заменой: при revalidate_instances="always" он может получить представление полей вместо исходного instance и пропустить ветвь проверки forged record. Регрессионная проверка должна проходить через actual collector → concrete model_validate, а не только через union adapter. Для новых dict/JSON inputs остаётся штатное декодирование code по схеме; уже вложенный в dict готовый BaseModel record сначала проходит описанную проверку исходного экземпляра. После decoding code имеет точный owning enum-тип. JSON-строки с разрешёнными wire values допустимы, неизвестные значения отвергаются.
+
+Причина: существующий ValidatorAggregationHelper вызывает model_validate для проверки, но сохраняет исходный issue. Literal[EnumMember] может нормализовать строку в enum в проверочной копии; validate_immutable допускает строку как immutable scalar. Поэтому успех revalidation или сравнение `code == expected` не доказывают тип кода сохраняемого record. Owning admission обязан отвергнуть повреждённый исходный объект до такого преобразования; общий collector и его семантика сохранения исходных facts не меняются.
+
+**Рекурсивная проверка исходного payload обязательна для всего дерева, не только code и оболочки details.** Она охватывает owning refs, в том числе SnapshotRef внутри SectionHistoryRef/SectionStateRef, PatchRef, а также path/root/segments у field issue. Для исходного WorldSnapshotRef требуется точный SnapshotChainKind.WORLD, для PlayerSnapshotRef — SnapshotChainKind.PLAYER; строка "world"/"player" или чужой enum с равным значением не считаются корректным исходным kind. Нельзя считать достаточными frozen, validate_immutable, успех handler или равенство исходного и повторно валидированного payload.
+
+Механизм остаётся внутри Snapshot admission, без нового wire-варианта, универсального error framework, изменения DTO других доменов, shared collector или ослабления guards. Wrap guard до handler сохраняет связь с исходным деревом готовых records и проверяет их полноту/immutability; проверки exact roster и исходного code/kind выполняются до нормализации. Затем handler выполняет существующую schema validation. До успешного возврата guard рекурсивно сверяет исходное дерево с проверочным результатом: в каждой паре узлов точные runtime types совпадают; у BaseModel совпадают полный набор declared fields и рекурсивно все их значения, у tuple — длина, порядок и каждый элемент, у enum — точный класс и member, у остальных допустимых immutable leaves — точный тип и значение. Не использовать model_dump/JSON или одно `==`: они теряют различия типов. Несовпадение на любой глубине означает отказ исходного payload, а не подмену его нормализованной копией. Идентичность Python-объектов проверочной копии не требуется. Приёмка не допускает неявно поддержанные контейнеры/opaque values; схема и immutable admission остаются обязательными.
+
+Эта сверка применяется к уже готовым BaseModel поддеревьям также при их передаче внутри нового Python dict, включая вложенные refs: новые dict/JSON узлы могут штатно декодироваться, но существующий model instance не получает исключения из проверки исходного состояния. Чистый JSON не содержит готовых Python records; для него проверяются декодированные owning types и schema, а не равенство wire strings enum-объектам. Все Snapshot issue types из обоих carrier rosters, включая существующие ReceiptSectionMismatch/ReceiptChangedPatchNotInInput, должны проходить ту же гарантию при передаче готового payload. Проверки refs реализуются на owning Snapshot admission boundary; дублировать или менять определения refs запрещено.
+
+Реализация должна отдельно доказать эту гарантию через actual ValidatorAggregationHelper, SnapshotMetadataFailure и SnapshotReceiptContractError. Пока этих проверок нет, рекурсивный admission и приёмка раздела остаются OPEN; предыдущий probe только воспроизвёл дефект и не доказывает исправление.
+
+SnapshotMetadataFailure сохраняет ValueError; SnapshotReceiptContractError сохраняет PublicationInfrastructureError. Сигнатуры конструкторов соответственно `diagnostics: tuple[SnapshotBuilderIssue, ...]` и `diagnostics: tuple[ReceiptContractIssue, ...]`. Carrier принимает только непустой tuple готовых concrete issues, не dict/JSON и не list. Затем каждый issue проходит существующий ValidatorAggregationHelper с owning roster, diagnostics сохраняется как collector.snapshot(), вызывается `super().__init__(self.diagnostics)`. Таким образом args остаётся `(diagnostics,)`. Общий collector не меняется. TypeAdapter union сам по себе недостаточен для exact admission. Receipt failure сохраняет `raise ... from ValidationError`.
+
+collect_pinned_base_issues продолжает возвращать tuple relation issues; receipt validator/service переносят его через существующий PublicationInfrastructureError(base_issues), builder — через собственный collector. MissingPersistedSnapshotBase остаётся отдельной диагностикой storage absence: это не отсутствие ключа в уже переданном mapping.
+
+### Producers, helpers и порядок
+
+| Producer | Output → Input / действие |
+|---|---|
+| SnapshotMetadataBuilder.build | Создаёт готовые ArgumentIssue либо RelationIssue с concrete details → builder collector → SnapshotMetadataFailure до envelope construction |
+| ReceiptFactsAdmission.admit | CheckedPath → FieldIssue либо внешний loc → ReceiptStructuralIssue → ReceiptFacts.structural_issues → builder/receipt validator |
+| collect_pinned_base_issues | Полные expected/actual refs → RelationIssue → callers, как указано выше |
+| _owned_receipt_issues / collect_receipt_provenance | Admitted history/state refs + исходные индексы → RelationIssue → provenance collector → builder/receipt validator |
+| SnapshotReceiptValidator.validate | Existing section mismatch/input membership issues + ForeignOperationDetails + admission/provenance issues → ReceiptContractError |
+
+В builder удаляется `report(path, code, ...)`: каждый call site передаёт готовый issue в errors.add. metadata_field больше не используется ради ручного relation path; чтение owning значений не заменяется raw dict. Существующие public build/validate/collect signatures остаются, кроме уточнения owning issue unions.
+
+В receiptProvenance общий `_receipt_issue(facts, code, index)` заменяется типизированными construction helpers:
+
+```python
+def _foreign_history_issue(section_index: int, item: AdmittedHistory) -> SnapshotMetadataRelationIssue: ...
+def _state_issue(section_index: int, item: AdmittedState, code: StateProvenanceCode) -> SnapshotMetadataRelationIssue: ...
+```
+
+StateProvenanceCode — Literal-union NOOP_STATE/SUPERSEDED_STATE/UNREACHABLE_STATE из SnapshotMetadataCode. state_provenance_codes возвращает `tuple[StateProvenanceCode, ...]`; локальные collections сохраняют этот тип. _state_issue исчерпывающе строит один из трёх details, без any-code/any-index словаря. _owned_receipt_issues сохраняет `Iterator[tuple[int, SnapshotMetadataRelationIssue]]`: source_index передаётся отдельно, не восстанавливается из diagnostic_path/details projection.
+
+Сохраняются порядок проверок, исходные индексы при пропусках, cardinality и порядок issues по исходным history/state elements. Parent=None означает отсутствие predecessor; missing/mismatched pinned base означает base_available=False. Последнее подавляет только зависимую reachability; прочие доступные ошибки агрегируются. NOOP не выводится из повреждённого changed. Все доступные независимые ошибки собираются до carrier; последующий envelope construction/handler/metadata append/CAS не запускается при отказе на соответствующей границе. Новых стадий DAG, writers, IO или retries этот срез не добавляет.
+
+### Display projection и JSON (предварительный переход)
+
+diagnostic_path — только обычный property для отображения и существующих assertions, не принимаемое/сериализуемое поле и не алгоритмический вход.
+
+| Variant | Projection |
+|---|---|
+| DuplicateExpectation / MissingPlayer | ("validation", "expected_players", expected_player_index, "player_uid") |
+| UnexpectedPlayer | ("player_snapshots", assigned_player_index, "player_uid") |
+| SelfParent | ("parents", snapshot.snapshot_id) |
+| MissingBase / UnexpectedBase | ("bases", соответствующий ref.snapshot_id) |
+| BaseIdentity | ("bases", expected.snapshot_id, "ref") |
+| DuplicateSection | ("receipts", section_index, "section_key") |
+| ForeignOperation | ("receipts", section_index, "changed", changed_index, "operation_id") |
+| ForeignHistory | ("receipts", section_index, "history", history_index, "history", "snapshot") |
+| NoopState / UnreachableState | ("receipts", section_index, "states", state_index, "state", "snapshot") |
+| SupersededState | ("receipts", section_index, "states", state_index) |
+| MissingPack | ("context", "next_publication", "pack_hash") |
+| FieldIssue | ("receipts", section_index, *path.projection()) |
+| ReceiptStructuralIssue | ("receipts", section_index, *loc) |
+| ArgumentIssue | ("turn_id",), ("created_at",) или ("receipts",) согласно code |
+
+Проекция snapshot_id предназначена для отображения; полная identity остаётся в details. Новая relation JSON-форма:
+
+```json
+{"details":{"code":"snapshot.metadata.missing_player","expected_player_index":2,"player_uid":"player-1"},"message":"missing assigned player"}
+```
+
+MISSING_PACK:
+
+```json
+{"details":{"code":"snapshot.metadata.missing_pack"},"message":"runtime metadata requires a pack"}
+```
+
+Field JSON содержит ровно code/path/message/section_index; path использует существующую сериализацию ValidatedFieldPath. Argument JSON содержит ровно code/message. Receipt structural JSON содержит ровно code/section_index/loc/message, loc сериализуется массивом. Внешние relation code и все diagnostic_path не сериализуются; details.code сериализуется внутри details.
+
+После согласованного cutover старые JSON location/address/snapshot/destination, retained и внешний relation code отвергаются через extra=forbid/required fields. Старый decoder, dual-format и автоматический перевод старых адресов не вводятся. Все прямые consumers и tests переводятся одновременно. FOREIGN_DESTINATION, INVALID_RETENTION, INVALID_ARTIFACT, DUPLICATE_ARTIFACT, UNASSIGNED_ARTIFACT сохраняются в enum без придуманных details; relation union их не принимает. MISSING_PERSISTED_BASE обслуживает отдельный existing record. Это явное сужение admission, а не wire-compatible refactor. Отсутствие terminal persistence не доказывает совместимость diagnostic JSON.
+
+### Реализация, критерии отказа и проверки
+
+Изменяемые application файлы: service/snapshotMetadataBuilder.py; validation/receiptFacts.py, receiptProvenance.py, snapshotReceiptValidator.py; application/worldSnapshot/errors.py. DataModel-файлы указаны выше. PublicFault, SectionRefused, terminal codecs, DAG, publication/context admission и shared FieldPathError вне изменения. Тесты не размещаются непосредственно в корне tests.
+
+Каждый details-класс отвечает только за свой record и локальный инвариант: IO, повторный provenance, необязательные поля чужих вариантов или копирование owning refs означают FAIL. Issue-классы отвечают за admission и presentation: fictitious field path, потеря root или parsing message означают FAIL. Helpers формируют owning facts: стирание типа code/ref/index или извлечение индекса из projection означает FAIL. Collectors/carriers отвечают за exact immutable transfer в стабильном порядке: downcast чужого класса, пустой carrier, потеря cause или изменение числа issues означает FAIL. Builder/receipt validator сохраняют существующий порядок отказа до зависимого эффекта; изменение алгоритма или владения transaction означает FAIL.
+
+| Адресная проверка | Обязательный результат |
+|---|---|
+| Все 14 details variants | Python/dict/JSON round-trip, exact class/code/refs |
+| Missing/null/extra, unknown code, bool/negative domain indices | Отказ, без coercion |
+| Foreign issue/details subclass; forged instances с удалёнными/default/лишними полями | Отказ до downcast/default repair |
+| Forged code через model_copy/model_construct: строка с допустимым wire value, чужой StrEnum с тем же value, неверный член SnapshotMetadataCode | Отказ до normalization для каждого details-варианта, argument/receipt structural/field issue; отдельно проверить прямой concrete model_validate, owning union, вложенный details (включая model instance внутри dict), collector и оба carriers в пределах их rosters |
+| Model-level wrap guard на пути actual collector → concrete model_validate | Forged instance со строковым code отвергается до handler; тест не ограничивается union adapter и должен выявлять замену wrap на before/isinstance. Корректный исходный issue сохраняется collector без подмены; допустимый JSON успешно декодируется |
+| Исходные вложенные refs: SnapshotRef напрямую, history_ref.snapshot, state_ref.snapshot | Для world/player вариантов подменить kind на строку и чужой enum с тем же значением; отдельно проверить чужой ref subclass, missing/extra поля и вложенный повреждённый record. Отказ через actual collector и каждый из двух carriers для relation issue; нормализация проверочной копии не разрешает сохранить исходный payload |
+| Полнота рекурсивной гарантии в обоих rosters | Проверить PatchRef в ForeignOperationDetails и ReceiptChangedPatchNotInInput, field path/root/segments, model instance внутри нового dict; exact type/value drift на любой глубине отвергается. Обычное value equality не может давать ложный PASS |
+| Позитивная рекурсивная передача | Корректные world/player refs напрямую и внутри history/state проходят collector и оба carriers; исходные facts, порядок и args сохраняются, JSON round-trip восстанавливает owning типы; отказ не заменяется исправленной копией |
+| Валидный Python record и допустимый diagnostic JSON | Успешный admission/round-trip; `type(code) is SnapshotMetadataCode` и точный ожидаемый enum member у сохранённого результата, также у вложенного details; JSON wire string не отвергается как forged Python record |
+| Field code/root | Чужой code/root отвергается; SectionApplyReceipt path сохраняется |
+| Оба carriers | Пустой tuple, list, dict вместо issue, чужой класс и mutable payload отвергаются; args и cause сохранены |
+| Старый JSON и retained | Явный отказ; новые формы round-trip без computed-field extras |
+| Несколько независимых ошибок, partial retention, gaps, interleaved owners | Прежние codes/cardinality/order и исходные indices |
+| Missing/mismatched base, damaged changed | Только зависимая reachability подавлена; ложный NOOP не появляется |
+| Invalid receipt | Следующий handler/metadata/CAS не вызван; ValidationError cause сохранён |
+| MISSING_PACK | Code-only details допустим; admission publication/context не ослаблен; штатная достижимость не утверждается |
+| Static typing | Positive assert_type и точные negative diagnostics для чужих details/history/state/code; не просто ненулевой exit |
+
+Новый runtime test: `tests/snapshotCore/contracts/test_metadata_diagnostics.py`. Обновить assertions в `tests/snapshotCore/contracts/test_receipt_facts.py`, `test_registry.py`, `tests/snapshotCore/storage/publication/test_atomicity.py`. Static fixtures — owning подпапка `tests/typing/snapshotCore/`; runner сверяет конкретные ожидаемые diagnostics. Existing public admission suite должен остаться зелёным. Новые проверки ещё не выполнены: все implementation/runtime/static gates OPEN. Исторические 18 PASS до перехода не являются приёмкой нового контракта. Ранее полный async модуль останавливался после 7 тестов без завершения; причина не установлена, async gate OPEN. Backend-сервер для этого среза не запускается.
+
 ### Artifact diagnostics — уточнение контракта 2026-11-06
 
 Целевой контракт cancel/GC уточнён в [Artifacts D1 §14](../.cursor/plans/world-domain-artifacts-cancel-gc-d1.md#14-freeze-и-атомарные-шаги-после-ревью); это синхронизация ТЗ до реализации, не отметка DONE. OperationCancelled.reason — обязательный OperationCancellationReason.REQUESTED. GcReport.failed — tuple[ArtifactGcFailure, ...]; frozen/strict failure содержит failure_id, ArtifactRef, stage, code, exception_type, message, обязательные nullable errno/winerror без defaults. GcFailureCode: IO_ERROR="io_error", VALUE_ERROR="value_error"; stage: validate, guard_enter, catalog_read, holders_read, delete, mark_deleted, guard_exit. Exact types/registrations и сигнатуры — указанная контрактная карта.

@@ -1,15 +1,15 @@
 """Receipt/state provenance for assigned snapshots and a pinned base; no IO."""
 
 from collections.abc import Iterator, Mapping
+from typing import Literal, assert_never
 from pydantic import TypeAdapter
 
 from app.application.worldSnapshot.contracts.context import SnapshotApplyContext, SnapshotValidationContext
-from app.application.worldSnapshot.validation.receiptFacts import AdmittedState, ReceiptFacts, ReceiptFactsAdmission
-from app.dataModel.fields.fieldBinding import bind_field
-from app.dataModel.fields.fieldRef import FieldRef
+from app.application.worldSnapshot.validation.receiptFacts import AdmittedHistory, AdmittedState, ReceiptFacts, ReceiptFactsAdmission
 from app.dataModel.patch.changes.header import PatchRef
 from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
-from app.dataModel.worldSnapshot.metadata.metadataIssues import SnapshotMetadataCode as Code, SnapshotMetadataRelationIssue
+from app.dataModel.worldSnapshot.metadata.metadataIssues import SnapshotMetadataCode as Code, SnapshotMetadataRelationIssue, PROVENANCE_ISSUE_ROSTER
+from app.dataModel.worldSnapshot.metadata import metadataRelationDetails as D
 from app.dataModel.worldSnapshot.sections.refs import SectionHistoryRef
 
 from app.dataModel.identity.uid import EntityUid
@@ -20,6 +20,7 @@ from app.dataModel.worldSnapshot.metadata.envelope import SnapshotEnvelope
 _ENVELOPE = TypeAdapter(SnapshotEnvelope)
 _RECEIPTS = TypeAdapter(tuple[SectionApplyReceipt, ...])
 _UID = TypeAdapter(EntityUid)
+type StateProvenanceCode = Literal[Code.NOOP_STATE, Code.SUPERSEDED_STATE, Code.UNREACHABLE_STATE]
 
 
 def _same_owner(candidate: SnapshotRef, assigned: SnapshotRef) -> bool:
@@ -46,12 +47,12 @@ def history_uses_assigned(ref: SectionHistoryRef, assigned: SnapshotRef) -> bool
 
 def state_provenance_codes(state: AdmittedState, *, assigned: SnapshotRef,
                            base: SnapshotEnvelope | None, changed_empty: bool | None,
-                           replaces_same_owner_section: bool, base_available: bool = True) -> tuple[Code, ...]:
+                           replaces_same_owner_section: bool, base_available: bool = True) -> tuple[StateProvenanceCode, ...]:
     if not base_available and base is not None:
         raise ValueError("unavailable base cannot contain metadata")
     if state.ref.snapshot == assigned:
         return (Code.NOOP_STATE,) if changed_empty is True else ()
-    codes = []
+    codes: list[StateProvenanceCode] = []
     if replaces_same_owner_section:
         codes.append(Code.SUPERSEDED_STATE)
     if base_available and (base is None or not any(entry.state == state.ref for entry in base.states)
@@ -62,46 +63,49 @@ def state_provenance_codes(state: AdmittedState, *, assigned: SnapshotRef,
 
 def collect_pinned_base_issues(validation: SnapshotValidationContext,
                                bases: Mapping[SnapshotRef, SnapshotEnvelope]) -> tuple[SnapshotMetadataRelationIssue, ...]:
-    errors = ValidatorAggregationHelper((SnapshotMetadataRelationIssue,))
+    errors = ValidatorAggregationHelper(PROVENANCE_ISSUE_ROSTER)
     pinned = tuple(ref for ref in (validation.expected_world.snapshot_head,
                                    *(head.expected_head for head in validation.expected_players)) if ref is not None)
     for ref in pinned:
         if ref not in bases:
-            errors.add(SnapshotMetadataRelationIssue(code=Code.MISSING_BASE, location="bases",
-                address=(ref.snapshot_id,), snapshot=ref, message="missing pinned snapshot"))
+            errors.add(SnapshotMetadataRelationIssue(details=D.MissingBaseDetails(code=Code.MISSING_BASE,
+                expected=ref), message="missing pinned snapshot"))
         elif bases[ref].ref != ref:
-            name = bind_field(FieldRef(lambda: type(bases[ref]), lambda m: m.ref)).field
-            errors.add(SnapshotMetadataRelationIssue(code=Code.BASE_IDENTITY, location="bases",
-                address=(ref.snapshot_id, name), message="metadata base identity mismatch"))
+            errors.add(SnapshotMetadataRelationIssue(details=D.BaseIdentityDetails(code=Code.BASE_IDENTITY,
+                expected=ref, actual=bases[ref].ref), message="metadata base identity mismatch"))
     for ref in bases:
         if ref not in pinned:
-            errors.add(SnapshotMetadataRelationIssue(code=Code.UNEXPECTED_BASE, location="bases",
-                address=(ref.snapshot_id,), message="base is not pinned"))
+            errors.add(SnapshotMetadataRelationIssue(details=D.UnexpectedBaseDetails(code=Code.UNEXPECTED_BASE,
+                actual=ref), message="base is not pinned"))
     return errors.snapshot()
 
 
-def _receipt_issue(facts: ReceiptFacts, code: Code, index: int) -> SnapshotMetadataRelationIssue:
-    # These are relation addresses, not field-error paths.
-    addresses = {
-        Code.FOREIGN_HISTORY: ("history", index, "history", "snapshot"),
-        Code.NOOP_STATE: ("states", index, "state", "snapshot"),
-        Code.SUPERSEDED_STATE: ("states", index),
-        Code.UNREACHABLE_STATE: ("states", index, "state", "snapshot"),
-    }
-    messages = {
-        Code.FOREIGN_HISTORY: "history must target an assigned snapshot",
-        Code.NOOP_STATE: "no-op receipt cannot replace state",
-        Code.SUPERSEDED_STATE: "receipt also replaces this inherited state",
-        Code.UNREACHABLE_STATE: "state closure is not reachable from pinned base",
-    }
-    return SnapshotMetadataRelationIssue(code=code, location="receipts",
-        address=(facts.section_index, *addresses[code]), message=messages[code])
+def _foreign_history_issue(section_index: int, item: AdmittedHistory) -> SnapshotMetadataRelationIssue:
+    return SnapshotMetadataRelationIssue(details=D.ForeignHistoryDetails(code=Code.FOREIGN_HISTORY,
+        section_index=section_index, history_index=item.index, history_ref=item.ref),
+        message="history must target an assigned snapshot")
+
+
+def _state_issue(section_index: int, item: AdmittedState, code: StateProvenanceCode) -> SnapshotMetadataRelationIssue:
+    if code is Code.NOOP_STATE:
+        return SnapshotMetadataRelationIssue(details=D.NoopStateDetails(code=code,
+            section_index=section_index, state_index=item.index, state_ref=item.ref),
+            message="no-op receipt cannot replace state")
+    if code is Code.SUPERSEDED_STATE:
+        return SnapshotMetadataRelationIssue(details=D.SupersededStateDetails(code=code,
+            section_index=section_index, state_index=item.index, state_ref=item.ref),
+            message="receipt also replaces this inherited state")
+    if code is Code.UNREACHABLE_STATE:
+        return SnapshotMetadataRelationIssue(details=D.UnreachableStateDetails(code=code,
+            section_index=section_index, state_index=item.index, state_ref=item.ref),
+            message="state closure is not reachable from pinned base")
+    assert_never(code)
 
 
 def collect_owned_receipt_provenance(facts: ReceiptFacts, assigned: SnapshotRef,
                                      base: SnapshotEnvelope | None, *, base_available: bool = True
                                      ) -> tuple[SnapshotMetadataRelationIssue, ...]:
-    errors = ValidatorAggregationHelper((SnapshotMetadataRelationIssue,))
+    errors = ValidatorAggregationHelper(PROVENANCE_ISSUE_ROSTER)
     for _, issue in _owned_receipt_issues(facts, assigned, base, base_available=base_available):
         errors.add(issue)
     return errors.snapshot()
@@ -112,7 +116,7 @@ def _owned_receipt_issues(facts: ReceiptFacts, assigned: SnapshotRef,
                           ) -> Iterator[tuple[int, SnapshotMetadataRelationIssue]]:
     for item in facts.history:
         if _same_owner(item.ref.snapshot, assigned) and not history_uses_assigned(item.ref, assigned):
-            yield item.index, _receipt_issue(facts, Code.FOREIGN_HISTORY, item.index)
+            yield item.index, _foreign_history_issue(facts.section_index, item)
     replacements = {item.ref.section_key for item in facts.states if item.ref.snapshot == assigned}
     for item in facts.states:
         if not _same_owner(item.ref.snapshot, assigned):
@@ -120,7 +124,7 @@ def _owned_receipt_issues(facts: ReceiptFacts, assigned: SnapshotRef,
         for code in state_provenance_codes(item, assigned=assigned, base=base,
                 changed_empty=facts.changed_empty, replaces_same_owner_section=item.ref.section_key in replacements,
                 base_available=base_available):
-            yield item.index, _receipt_issue(facts, code, item.index)
+            yield item.index, _state_issue(facts.section_index, item, code)
 
 
 def collect_receipt_provenance(facts: ReceiptFacts, context: SnapshotApplyContext,
@@ -134,16 +138,16 @@ def collect_receipt_provenance(facts: ReceiptFacts, context: SnapshotApplyContex
         available = parent is None or (parent in bases and bases[parent].ref == parent)
         base = bases[parent] if parent is not None and available else None
         owned.extend(_owned_receipt_issues(facts, target, base, base_available=available))
-    errors = ValidatorAggregationHelper((SnapshotMetadataRelationIssue,))
+    errors = ValidatorAggregationHelper(PROVENANCE_ISSUE_ROSTER)
     for item in facts.history:
         if receipt_owner(item.ref.snapshot, assigned) is None:
-            errors.add(_receipt_issue(facts, Code.FOREIGN_HISTORY, item.index))
+            errors.add(_foreign_history_issue(facts.section_index, item))
         for source_index, issue in owned:
             if issue.code is Code.FOREIGN_HISTORY and source_index == item.index:
                 errors.add(issue)
     for item in facts.states:
         if receipt_owner(item.ref.snapshot, assigned) is None:
-            errors.add(_receipt_issue(facts, Code.UNREACHABLE_STATE, item.index))
+            errors.add(_state_issue(facts.section_index, item, Code.UNREACHABLE_STATE))
         for source_index, issue in owned:
             if issue.code is not Code.FOREIGN_HISTORY and source_index == item.index:
                 errors.add(issue)

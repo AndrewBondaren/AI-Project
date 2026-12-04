@@ -12,7 +12,8 @@ from app.dataModel.patch.registry.sectionMetadata import SectionKey
 from app.dataModel.patch.results.sectionResult import SectionApplyReceipt
 from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 from app.dataModel.worldSnapshot.metadata.metadataIssues import (
-    SnapshotBuilderIssue, SnapshotMetadataCode, SnapshotMetadataFieldIssue, SnapshotMetadataRelationIssue,
+    SnapshotReceiptAdmissionIssue, SnapshotMetadataCode, SnapshotMetadataFieldIssue, SnapshotReceiptStructuralIssue,
+    RECEIPT_ADMISSION_ROSTER,
 )
 from app.dataModel.worldSnapshot.sections.refs import SectionHistoryRef, SectionStateRef
 from app.dataModel.worldSnapshot.sections.retention import SectionHistoryRetention, SectionStateRetention
@@ -63,7 +64,7 @@ class ReceiptFacts:
     states: tuple[AdmittedState, ...]
     history: tuple[AdmittedHistory, ...]
     validated: SectionApplyReceipt | None
-    structural_issues: tuple[SnapshotBuilderIssue, ...]
+    structural_issues: tuple[SnapshotReceiptAdmissionIssue, ...]
 
     def __post_init__(self) -> None:
         check_receipt_index(self.section_index)
@@ -85,8 +86,7 @@ class ReceiptFactsAdmission:
     @staticmethod
     def admit(raw: object, *, section_index: int) -> ReceiptFacts:
         check_receipt_index(section_index)
-        errors: ValidatorAggregationHelper[SnapshotBuilderIssue] = ValidatorAggregationHelper(
-            (SnapshotMetadataFieldIssue, SnapshotMetadataRelationIssue))
+        errors: ValidatorAggregationHelper[SnapshotReceiptAdmissionIssue] = ValidatorAggregationHelper(RECEIPT_ADMISSION_ROSTER)
         validated = None
         try:
             validated = SectionApplyReceipt.model_validate(raw, strict=True)
@@ -95,11 +95,11 @@ class ReceiptFactsAdmission:
                 loc = issue["loc"]
                 path = CheckedPath.from_pydantic_loc(SectionApplyReceipt, loc)
                 if path is None:
-                    errors.add(SnapshotMetadataRelationIssue(code=SnapshotMetadataCode.INVALID_RECEIPT,
-                        location="receipts", address=(section_index, *loc), message=issue["msg"]))
+                    errors.add(SnapshotReceiptStructuralIssue(code=SnapshotMetadataCode.INVALID_RECEIPT,
+                        section_index=section_index, loc=loc, message=issue["msg"]))
                 else:
                     errors.add(SnapshotMetadataFieldIssue(code=SnapshotMetadataCode.INVALID_RECEIPT,
-                        location="receipts", destination=(section_index,), path=path, message=issue["msg"]))
+                        section_index=section_index, path=path, message=issue["msg"]))
             if not isinstance(raw, SectionApplyReceipt):
                 return ReceiptFacts(section_index, None, None, (), (), (), None, errors.snapshot())
         source = validated if validated is not None else raw

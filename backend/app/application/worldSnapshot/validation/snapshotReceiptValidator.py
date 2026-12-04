@@ -12,13 +12,14 @@ from app.dataModel.patch.results.sectionResult import SectionApplyReceipt
 from app.dataModel.patch.sections.section import DomainSection
 from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 from app.dataModel.worldSnapshot.diagnostics.receiptContract import (
-    ReceiptChangedPatchNotInInput, ReceiptContractIssue, ReceiptSectionMismatch,
+    ReceiptChangedPatchNotInInput, ReceiptContractIssue, ReceiptSectionMismatch, RECEIPT_CONTRACT_ROSTER,
 )
 from app.dataModel.worldSnapshot.identity.refs import SnapshotRef
 from app.dataModel.worldSnapshot.metadata.envelope import SnapshotEnvelope
 from app.dataModel.worldSnapshot.metadata.metadataIssues import (
-    SnapshotMetadataCode, SnapshotMetadataFieldIssue, SnapshotMetadataRelationIssue,
+    SnapshotMetadataCode, SnapshotMetadataRelationIssue,
 )
+from app.dataModel.worldSnapshot.metadata.metadataRelationDetails import ForeignOperationDetails
 
 
 class SnapshotReceiptValidator:
@@ -31,7 +32,7 @@ class SnapshotReceiptValidator:
             raise PublicationInfrastructureError(base_issues)
         facts = ReceiptFactsAdmission.admit(receipt, section_index=section_index)
         errors: ValidatorAggregationHelper[ReceiptContractIssue] = ValidatorAggregationHelper(
-            (ReceiptSectionMismatch, ReceiptChangedPatchNotInInput, SnapshotMetadataFieldIssue, SnapshotMetadataRelationIssue))
+            RECEIPT_CONTRACT_ROSTER)
         for issue in facts.structural_issues:
             errors.add(issue)
         if facts.section_key is not None and facts.section_key != section.header.key:
@@ -44,8 +45,9 @@ class SnapshotReceiptValidator:
                                                         changed_index=item.index, patch_ref=item.ref))
         for item in facts.changed:
             if not patch_matches_operation(item.ref, context.validation.operation_id):
-                errors.add(SnapshotMetadataRelationIssue(code=SnapshotMetadataCode.FOREIGN_OPERATION,
-                    location="receipts", address=(section_index, "changed", item.index, "operation_id"),
+                errors.add(SnapshotMetadataRelationIssue(details=ForeignOperationDetails(code=SnapshotMetadataCode.FOREIGN_OPERATION,
+                    section_index=section_index, changed_index=item.index, patch_ref=item.ref,
+                    expected_operation_id=context.validation.operation_id),
                     message="patch belongs to another operation"))
         for issue in collect_receipt_provenance(facts, context, bases):
             errors.add(issue)

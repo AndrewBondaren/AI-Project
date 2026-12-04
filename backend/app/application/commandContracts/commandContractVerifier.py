@@ -13,6 +13,7 @@ from pydantic._internal._core_utils import get_type_ref
 from pydantic._internal._forward_ref import PydanticRecursiveRef
 
 from app.dataModel.commandEnvelope import CommandEnvelope
+from app.dataModel.registryKey import RegistryKey
 from app.dataModel.annotationPolicy import WireFieldPolicy, EnumWire
 from app.dataModel.validation.modelContractChecks import ModelContractChecks
 from app.dataModel.commandContracts.check import CommandContractCheck, CommandContractCheckResult, CommandUnionDeclaration, PythonUnionValue
@@ -127,7 +128,7 @@ class CommandContractVerifier:
                 CommandContractVerifier._inspect_metadata(child, path, issue, active + (id(metadata),))
 
     @staticmethod
-    def _inspect(annotation: object, path: tuple[CommandSchemaSegment, ...], active: set[type[BaseModel]], issue: Callable[[Code, tuple[CommandSchemaSegment, ...], str], None], bindings: tuple[tuple[object, object, tuple[object, ...]], ...] = (), aliases: tuple[object, ...] = ()) -> None:
+    def _inspect(annotation: object, path: tuple[CommandSchemaSegment, ...], active: set[type[BaseModel]], issue: Callable[[Code, tuple[CommandSchemaSegment, ...], str], None], bindings: tuple[tuple[object, object, tuple[object, ...]], ...] = (), aliases: tuple[object, ...] = (), *, registry_owner: bool = False) -> None:
         if isinstance(annotation, PydanticRecursiveRef):
             # Match Pydantic's reference identity, including generic arguments.
             # Only an active model closes a cycle; unknown references remain errors.
@@ -138,7 +139,7 @@ class CommandContractVerifier:
             if annotation is parameter:
                 remaining = tuple(pair for pair in bindings if pair[0] is not parameter)
                 # Resume the argument's caller scope, not the expanded body's scope.
-                CommandContractVerifier._inspect(concrete, path, active, issue, remaining, argument_aliases)
+                CommandContractVerifier._inspect(concrete, path, active, issue, remaining, argument_aliases, registry_owner=registry_owner)
                 return
         origin = get_origin(annotation)
         if isinstance(origin, TypeAliasType):
@@ -154,7 +155,7 @@ class CommandContractVerifier:
                 return
             local_bindings = tuple((parameter, value, scope) for parameter, (value, scope) in zip(origin.__type_params__, supplied))
             outer_bindings = tuple(pair for pair in bindings if all(pair[0] is not parameter for parameter in origin.__type_params__))
-            CommandContractVerifier._inspect(value, path, active, issue, local_bindings + outer_bindings, aliases + (origin,))
+            CommandContractVerifier._inspect(value, path, active, issue, local_bindings + outer_bindings, aliases + (origin,), registry_owner=registry_owner)
             return
         if isinstance(annotation, TypeAliasType):
             if annotation in aliases:
@@ -168,7 +169,28 @@ class CommandContractVerifier:
             except NameError:
                 issue(Code.UNSUPPORTED_SCHEMA, path, "unresolved alias")
                 return
-            CommandContractVerifier._inspect(value, path, active, issue, bindings, aliases + (annotation,))
+            CommandContractVerifier._inspect(value, path, active, issue, bindings, aliases + (annotation,), registry_owner=registry_owner)
+            return
+        if registry_owner:
+            if not isinstance(annotation, type) or not issubclass(annotation, BaseModel) or annotation is BaseModel:
+                issue(Code.OPEN_TYPE, path, "concrete registry POJO required")
+                return
+            generic = annotation.__pydantic_generic_metadata__
+            if generic["parameters"]:
+                issue(Code.OPEN_TYPE, path, "closed registry POJO required")
+            # Owner identity is nominal; its fields are not part of the key payload.
+            def closed(argument: object) -> bool:
+                if argument is typing.Any or argument is object or isinstance(argument, TypeVar):
+                    return False
+                return all(closed(child) for child in get_args(argument))
+            if not all(closed(argument) for argument in generic["args"]):
+                issue(Code.OPEN_TYPE, path, "closed registry POJO arguments required")
+            return
+        if origin is RegistryKey:
+            CommandContractVerifier._inspect(get_args(annotation)[0], path + (CommandSchemaIndexSegment(kind=SegmentKind.TYPE_ARGUMENT, index=0),), active, issue, bindings, aliases, registry_owner=True)
+            return
+        if annotation is RegistryKey:
+            issue(Code.OPEN_TYPE, path, "registry owner required")
             return
         origin = get_origin(annotation)
         if origin is Annotated:

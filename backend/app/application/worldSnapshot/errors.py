@@ -1,9 +1,8 @@
 """A persisted operation cancellation is distinct from cancellation of a call."""
 from app.dataModel.artifacts.lifecycle.operation.record import OperationCancelled
-from typing import Annotated
-from pydantic import Field, TypeAdapter
 from app.application.publication.errors import PublicationInfrastructureError
-from app.dataModel.worldSnapshot.diagnostics.receiptContract import ReceiptContractIssue
+from app.dataModel.worldSnapshot.diagnostics.receiptContract import ReceiptContractIssue, RECEIPT_CONTRACT_ROSTER
+from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 from app.dataModel.worldSnapshot.errors.publicFault import SnapshotPublicFault
 
 
@@ -15,8 +14,12 @@ class SnapshotPublicError(Exception):
 
 class SnapshotReceiptContractError(PublicationInfrastructureError):
     def __init__(self, diagnostics: tuple[ReceiptContractIssue, ...]) -> None:
-        self.diagnostics = TypeAdapter(Annotated[tuple[ReceiptContractIssue, ...], Field(min_length=1)]).validate_python(
-            diagnostics, strict=True)
+        if type(diagnostics) is not tuple or not diagnostics:
+            raise ValueError("diagnostics must be a nonempty tuple of concrete issues")
+        errors: ValidatorAggregationHelper[ReceiptContractIssue] = ValidatorAggregationHelper(RECEIPT_CONTRACT_ROSTER)
+        for issue in diagnostics:
+            errors.add(issue)
+        self.diagnostics = errors.snapshot()
         super().__init__(self.diagnostics)
 
 

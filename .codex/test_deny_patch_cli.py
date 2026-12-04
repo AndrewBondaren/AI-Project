@@ -6,10 +6,33 @@ import subprocess
 import sys
 import unittest
 
-from deny_patch_cli import refusal
+from deny_patch_cli import GIT_DIFF_PREFIX, refusal
 
 
 class ShellPolicyTests(unittest.TestCase):
+    def test_git_diff_readonly_modes(self):
+        prefix = "git " + " ".join(GIT_DIFF_PREFIX)
+        for suffix in ["--cached", "--cached --stat HEAD", "--cached HEAD -- AGENTS.md", "--no-index -- .codex/config.toml AGENTS.md"]:
+            with self.subTest(suffix=suffix):
+                self.assertIsNone(refusal({"cmd": prefix + " " + suffix, "login": False}))
+
+    def test_git_diff_escape_attempts(self):
+        prefix = "git " + " ".join(GIT_DIFF_PREFIX)
+        commands = ["git diff", "git apply x", "git -c alias.diff=x diff", prefix + " HEAD"]
+        for suffix in [
+            "--cached --output=x", "--cached --output x", "--cached --ext-diff",
+            "--cached --textconv", "--cached --submodule=diff", "--cached -c core.fsmonitor=x",
+            "--cached --no-index -- a b", "--no-index -- a", "--no-index -- a b c",
+            '--cached --"output"=x', "--cached > x", "--cached | git apply", "--cached; git reset",
+        ]:
+            commands.append(prefix + " " + suffix)
+        for flag in GIT_DIFF_PREFIX:
+            commands.append(prefix.replace(flag, "", 1) + " --cached")
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertIsNotNone(refusal({"cmd": command, "login": False}))
+        self.assertIsNotNone(refusal({"cmd": prefix + " --cached", "login": False, "sandbox_permissions": "require_escalated"}))
+
     def test_search_and_read(self):
         commands = [
             "Get-Content -literalpath .codex/config.toml",

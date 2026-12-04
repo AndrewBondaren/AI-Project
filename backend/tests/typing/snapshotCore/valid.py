@@ -361,3 +361,22 @@ from app.dataModel.artifacts.lifecycle.gc import ArtifactGcFailure
 
 def valid_gc_failure(failure: ArtifactGcFailure) -> GcReport:
     return GcReport(deleted=(), retained=(), failed=(failure,))
+
+
+from app.dataModel.worldSnapshot.metadata.metadataRelationDetails import ForeignHistoryDetails, NoopStateDetails
+from typing import assert_type
+from app.dataModel.worldSnapshot.metadata.metadataIssues import SnapshotMetadataRelationIssue, SnapshotMetadataCode
+from app.application.worldSnapshot.validation.receiptProvenance import StateProvenanceCode, state_provenance_codes
+from app.application.worldSnapshot.validation.receiptFacts import AdmittedState
+
+
+def metadata_diagnostic_types(history: SectionHistoryRef, state: SectionStateRef,
+                              admitted: AdmittedState, world: WorldSnapshotRef) -> None:
+    details = ForeignHistoryDetails(code=SnapshotMetadataCode.FOREIGN_HISTORY,
+        section_index=0, history_index=1, history_ref=history)
+    assert_type(details.history_ref, SectionHistoryRef)
+    assert_type(NoopStateDetails(code=SnapshotMetadataCode.NOOP_STATE,
+        section_index=0, state_index=1, state_ref=state).state_ref, SectionStateRef)
+    assert_type(SnapshotMetadataRelationIssue(details=details, message="bad").code, SnapshotMetadataCode)
+    assert_type(state_provenance_codes(admitted, assigned=world, base=None,
+        changed_empty=False, replaces_same_owner_section=False), tuple[StateProvenanceCode, ...])
