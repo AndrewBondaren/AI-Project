@@ -199,6 +199,100 @@ Canonical manifest traversal не копируется ради внешнего
 JSON kind=create с общими полями корректно выбирает create: исходный объект
 по таким данным установить невозможно.
 
+## Поддерживаемая owning-аннотация: граница и ответственность
+
+Решение пользователя от 2026-12-04: единица предлагаемого допуска — полная
+owning-аннотация, а не отдельно разрешённый callback. Разделение ответственности
+ниже согласовано. Затем пользователь выбрал вариант 1 — явный перечень полных
+закрытых аннотаций — и разрешил продолжить порученную реализацию по API ниже.
+Это не приёмка реализации или полного Engine-маршрута.
+
+Для Time предмет допуска — `Key[R] = Annotated[RegistryKey[R], AfterValidator(_valid_key)]`.
+Это не общий допуск произвольного `Annotated` или всех `AfterValidator`.
+Контракт поддержки связывает базовую схему `RegistryKey[R]`, точную identity
+callable и точный режим `AfterValidator`. Тот же callback на другой базовой
+схеме не получает допуск. `R` — закрытый конкретный registry POJO (BaseModel);
+проверяются его identity и закрытость, поля реестра не обходятся как payload команды.
+
+| Ответственный | Граница ответственности |
+|---|---|
+| Владелец общего `RegistryKey` | Базовая схема и гарантии общего номинального типа; без зависимости от Time |
+| Time | Полная owning-аннотация `Key[R]`, `_valid_key`, применимость ограничения snake_case и runtime-доказательства |
+| Общая архитектура | Форма декларации поддержки и механизм проверки соответствия полной аннотации |
+| Доверенная composition | Явное формирование и передача согласованного набора поддержки verifier; входная команда не расширяет набор |
+
+Verifier не импортирует Time и не исполняет callback при статическом обходе.
+Identity функции и сигнатура сами по себе не доказывают её runtime-поведение.
+Owning проверки должны подтвердить Python- и JSON-admission фактической `Key[R]`:
+точный тип успешного результата `RegistryKey` и прежнюю семантику ошибки на
+невалидном значении. JSON проверяется из-за существующего Engine transport;
+новый JSON API verifier не требуется. Замена `_valid_key` на `StringConstraints`,
+ослабление guards и общий whitelist `AfterValidator` в это решение не входят.
+
+Обязательные отрицательные примеры: неизвестный callback, одноимённая другая
+функция, другой режим, неверная базовая схема, открытый `R`, подстановка
+разрешённого callback в постороннюю аннотацию. При конкретизации механизма нужно
+учесть metadata внутри `Annotated` и вынесенную Pydantic в `model_fields`,
+сохраняя состав и порядок metadata и подстановку generic-параметров.
+
+Time по-прежнему предъявляет свой command union; отказ сохраняет полную schema
+диагностику и останавливает подключение до registry mutations. Single DTO,
+diagnostic JSON, Engine transport и Snapshot-контракты этим решением не меняются.
+
+### Принятый API: явные закрытые формы (вариант 1, 2026-12-04)
+
+Модуль `backend/app/dataModel/commandContracts/annotationSupport.py`:
+
+```python
+@dataclass(frozen=True)
+class RegistryKeyAnnotationSupport:
+    annotation: TypeForm[object]
+
+@dataclass(frozen=True)
+class CommandAnnotationSupport:
+    registry_keys: tuple[RegistryKeyAnnotationSupport, ...] = ()
+```
+
+Constructor injection:
+
+```python
+CommandContractVerifier(
+    *, annotation_support: CommandAnnotationSupport = CommandAnnotationSupport(),
+)
+```
+
+При создании проверяются точные классы деклараций, настоящий immutable tuple
+и полная форма каждой аннотации: точный `RegistryKey`, закрытый concrete registry
+POJO owner, точный `AfterValidator` и поддерживаемые metadata. Неподдерживаемые
+формы и незакрытые параметры отклоняются. Конфигурация фиксируется для экземпляра
+verifier; входные команды и `CommandContractCheck` её не расширяют.
+
+Дубликаты полной формы, включая запись через разные aliases, дают `ValueError`,
+без молчаливого удаления повторов. Разные полные формы одного owner допустимы:
+`Key[ConcreteRegistry]` и форма с внешним `StrictOnWire` перечисляются отдельно.
+Открытый generic-шаблон и автоматический поиск разрешений в проверяемом union
+не используются.
+
+Декларация поддержки и проверяемое поле сопоставляются одним внутренним механизмом
+раскрытия aliases/generic-подстановок с учётом metadata в `Annotated` и
+`model_fields`. Сравниваются identity базы и owner, точные классы metadata и их
+значимые параметры, identity callback, состав и порядок metadata. Сортировка,
+удаление повторов и игнорирование дополнительных обёрток недопустимы.
+Эквивалентные представления после обработки Pydantic должны совпадать;
+неоднозначные и неподдерживаемые формы отклоняются. Это доказывается адресными
+тестами, а не только сравнением строковых представлений аннотаций.
+
+Ошибка конфигурации — `TypeError`/`ValueError` при создании, несовпадение
+проверяемой схемы — существующие `UNSUPPORTED_SCHEMA`/`OPEN_TYPE` в полном result.
+Пустой набор сохраняет отказ для неподдерживаемых owning validators.
+Сигнатуры `staticUnionVerify`/`runtimeUnionVerify`, request/result и diagnostic JSON
+сохраняются. Доверенный набор явно создаёт Time в `admit_time_contracts()`.
+
+Текущий найденный production caller —
+`application/worldData/timeSettings/contractAdmission.py::admit_time_contracts`;
+оба входа регистрации Time используют его. Time admission и полный Engine-маршрут
+остаются OPEN; принятие этой границы не означает приёмку production DAG.
+
 ## runtimeUnionVerify: отдельная runtime операция
 
 Согласованы имя и назначение: `runtimeUnionVerify(...)` проверяет конкретное

@@ -3,6 +3,7 @@ from app.core.logging.contracts import LogConsumer, UnknownLogConsumerError
 from app.core.logging.consumers import get_consumer_logger
 
 from app.core.logLevel import LogLevel, to_logging_level
+from app.dataModel.commandContracts.check import CommandContractCheckResult
 from app.dataModel.time.diagnostics.events import (
     TimeLogRecord, TimeLogContext, TimeObservation, TimeLogActivity, TimeLogOperation,
     TimeRefusalCode, TimeCandidateLog, TimeRefusalLog, TimeCancelledLog, TimeFaultLog,
@@ -76,6 +77,20 @@ def _observation(context: TimeLogContext) -> TimeObservation:
 class TimeOperationLog:
     def __init__(self) -> None:
         self._logger = get_consumer_logger(LogConsumer.TIME_OPERATIONS)
+
+    def emit_contract_admission(self, result: CommandContractCheckResult) -> None:
+        result = CommandContractCheckResult.model_validate(result, strict=True)
+        level = LogLevel.DEBUG if result.ok else LogLevel.WARNING
+        try:
+            self._logger.log(
+                to_logging_level(level), "time_contract_admission",
+                extra={"activity": "time_contract_admission",
+                       "result": result.model_dump(mode="json", serialize_as_any=False)},
+            )
+        except UnknownLogConsumerError:
+            raise
+        except Exception:
+            pass
 
     def emit(self, record: TimeLogRecord) -> None:
         if type(record) not in (TimeCandidateLog, TimeRefusalLog, TimeCancelledLog, TimeFaultLog):
