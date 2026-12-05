@@ -1,0 +1,4 @@
+{
+  "extends": "./pyrightconfig.time-positive.json",
+  "include": ["typing_negative_time_commands.py"]
+}
