@@ -1,5 +1,12 @@
 # Реализация нод записи: Time, настройки Time, Lifecycle
 
+## Незакрытые стыки Snapshot — 2026-12-06
+
+Отдельный архитектурный техдолг DAG: [DAG-SNAPSHOT-01A–D](../../docs/tz_dag_contract_technical_debt.md).
+Чтение holds, section source binding, expected-context/ref assignment и artifact
+verification остаются OPEN. Ближайший отдельный пакет ограничен current-result
+generic bounds; он не разрешает новые ports и реализацию полного apply.
+
 ## Принятие P1 Snapshot generic-bound — 2026-12-01
 
 Пользователь принял ограниченный двухфайловый контрактный пакет. Статус на 2026-12-01: **реализован; локальная техническая и контрактная приёмка P1–P3 PASS** в пределах 13 mock-нод и двухфайловой дельты. Это не приёмка production/current-result chain.
