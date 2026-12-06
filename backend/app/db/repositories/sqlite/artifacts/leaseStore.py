@@ -36,7 +36,7 @@ class SqliteArtifactLeases[R: SnapshotApplyResult[BaseModel]]:
                  artifacts: SqliteOperationArtifacts, *, stage_drain: IStageExecutionDrain) -> None:
         if type(stage_drain) is not SqliteStageExecutionDrain or stage_drain.access is not scopes.access:
             raise ValueError("lease full-stage drain must share access")
-        self._stage_drain = stage_drain
+        self._stage_drain: IStageExecutionDrain = stage_drain
         self._catalog = SqliteArtifactCatalog(scopes, operations, artifacts,
                                               writer_claims=operations.writer_claims)
         self._scopes, self._operations, self._access = scopes, operations, scopes.access

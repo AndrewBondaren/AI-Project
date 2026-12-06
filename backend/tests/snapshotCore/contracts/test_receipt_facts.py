@@ -2,7 +2,7 @@
 from tests.snapshotCore.support.mockRequestCodec import mock_request_codec
 import unittest
 from dataclasses import replace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 
 from app.application.worldSnapshot.contracts.context import SnapshotApplyContext, SnapshotValidationContext
@@ -211,6 +211,48 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
         await self.service._append_metadata(f.context, 2, STAMP, (), bases=bases)
         self.history.read.assert_not_awaited()
         self.history.append.assert_awaited_once()
+
+    async def test_scoped_handoff_uses_same_envelopes_and_calls_even_for_empty_intersection(self):
+        from app.application.artifacts.contracts.holderPort import IArtifactHolders
+        from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef
+        from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
+        from tests.snapshotCore.support.artifactFixtures import descriptor
+        f = self.fixture
+        a, b, leftover = (descriptor(name) for name in ("a", "b", "leftover"))
+        receipt = SectionApplyReceipt(section_key=KEY, changed=(), states=(), history=(
+            SectionHistoryRetention(history=SectionHistoryRef(snapshot=f.new, section_key=KEY,
+                format_version=1), artifacts=(a, b)),))
+        lease = OperationLeaseRef(operation_id="op", world_uid="w", kind=OperationKind.SNAPSHOT_APPLY,
+                                  preparation_fingerprint="a" * 64, fence=1)
+        build = SnapshotMetadataBuilder.build
+        for held, transferred in (((b, leftover, a), (b, a)), ((), ()), ((leftover,), ())):
+            with self.subTest(held=held):
+                self.history.append.reset_mock()
+                holders = AsyncMock(spec=IArtifactHolders)
+                holders.read_operation_held.return_value = held
+                built = []
+
+                def capture(*args):
+                    envelopes = build(*args)
+                    built.extend(envelopes)
+                    return envelopes
+
+                async def read(scope, actual_lease):
+                    self.assertIs(scope, f.context.scope)
+                    self.assertIs(actual_lease, lease)
+                    self.assertEqual(len(self.history.append.await_args_list), len(built))
+                    for call, item in zip(self.history.append.await_args_list, built):
+                        self.assertIs(call.args[1], item)
+                    return held
+
+                holders.read_operation_held.side_effect = read
+                with patch.object(SnapshotMetadataBuilder, "build", side_effect=capture) as builder:
+                    await self.service._append_metadata_and_handoff(f.context, 2, STAMP, (receipt,),
+                        bases=f.bases, holders=holders, lease=lease)
+                    builder.assert_called_once()
+                holders.handoff.assert_awaited_once_with(f.context.scope, lease,
+                    tuple(item.ref for item in built), transferred)
+                self.history.read.assert_not_awaited()
 
     async def test_missing_base_stops_before_apply(self):
         self.history.read.return_value = None

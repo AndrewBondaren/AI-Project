@@ -15,6 +15,14 @@ class IArtifactHolders(Protocol):
         ...
     async def holders(self, ref: ArtifactRef) -> tuple[ArtifactHolderRef, ...]: ...
     async def is_held(self, ref: ArtifactRef, holder: ArtifactHolderRef) -> bool: ...
+    async def read_operation_held(self, scope: CommitScope, lease: OperationLeaseRef) -> tuple[ArtifactRef, ...]:
+        """Read exact-fence holds of a staged CLOSED/APPLYING attempt in its write scope.
+
+        Invalid attempt/storage raises PublicationInfrastructureError; malformed
+        lease raises ValidationError. Unknown/cancellation propagate unchanged.
+        This observation neither drains writers nor authorizes transfer.
+        """
+        ...
     async def handoff(self, scope: CommitScope, lease: OperationLeaseRef,
                       snapshots: tuple[SnapshotRef, ...], retained_refs: tuple[ArtifactRef, ...]) -> None:
         """Acquire published holds and release only transferred operation refs atomically."""

@@ -1,9 +1,11 @@
 """Typed live-set and atomic holder handoff; never owns a publication commit."""
 
 from dataclasses import replace
+from sqlite3 import Error as SqliteError
 from pydantic import TypeAdapter
 
 from app.application.publication.errors import PublicationInfrastructureError
+from app.application.artifacts.lifecycle.leaseErrors import ArtifactLeaseRefused
 from app.application.artifacts.storage.stageAttemptStore import IStageExecutionDrain
 from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from app.application.worldSnapshot.validation.retentionClosure import retention_closure
@@ -42,7 +44,7 @@ class SqliteArtifactHolders:
                  *, stage_drain: IStageExecutionDrain) -> None:
         if type(stage_drain) is not SqliteStageExecutionDrain or stage_drain.access is not scopes.access:
             raise ValueError("holder full-stage drain must share access")
-        self._stage_drain = stage_drain
+        self._stage_drain: IStageExecutionDrain = stage_drain
         self._catalog = SqliteArtifactCatalog(scopes, operations, artifacts,
                                               writer_claims=operations.writer_claims)
         if history._commits is not scopes.commits or history._access is not scopes.access:
@@ -180,6 +182,29 @@ class SqliteArtifactHolders:
             if row.event_kind == "acquire":
                 result.append(holder)
         return tuple(result)
+
+    async def read_operation_held(self, scope: CommitScope, lease: OperationLeaseRef) -> tuple[ArtifactRef, ...]:
+        lease = OperationLeaseRef.model_validate(lease, strict=True)
+        async with self._scopes.bind(scope):
+            if self._scopes.commits.registry.operation_id(scope) != lease.operation_id:
+                raise PublicationInfrastructureError("held lookup scope operation mismatch")
+            try:
+                await self._catalog._lease(scope, lease, writable=False)
+                record = await self._operations._load(lease.operation_id, scope)
+                if record is None or record.phase is not OperationPhase.APPLYING:
+                    raise PublicationInfrastructureError("held lookup requires a claimed publication operation")
+                events = await self._access.all_rows(scope, ArtifactHolderEventRow,
+                    "SELECT * FROM artifact_holder_events WHERE operation_id=?", (lease.operation_id,))
+                held: set[ArtifactRef] = set()
+                owner = OperationHolder(lease=lease)
+                for artifact_id in dict.fromkeys(event.artifact_id for event in events):
+                    ref = await self._catalog._by_id(scope, artifact_id)
+                    if owner in await self._holders(scope, ref):
+                        held.add(ref)
+                return tuple(sorted(held, key=lambda ref: (
+                    ref.kind.value, ref.format_key, ref.format_version, ref.content_hash)))
+            except (ArtifactLeaseRefused, SqliteError, ValueError, TypeError) as error:
+                raise PublicationInfrastructureError("could not read exact operation holds") from error
 
     async def holders(self, ref: ArtifactRef) -> tuple[ArtifactHolderRef, ...]:
         ref = ArtifactRef.model_validate(ref, strict=True)

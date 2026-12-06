@@ -1,14 +1,77 @@
 # Artifacts: scoped operation-held lookup для Snapshot — 2026-11-24
 
-Статус: **PROPOSED**, ответ на consumer заявку `snapshot-public-apply-atomic-trace.md`. Не часть standalone stage; его require_standalone сюда не переносится. Код не изменён, новый engine/holder/DTO не вводится.
+Статус: **контракт принят пользователем 2026-12-07; локальная реализация и адресные проверки выполнены** по отдельному поручению. Ответ на consumer заявку `snapshot-public-apply-atomic-trace.md`, срез DAG-SNAPSHOT-01A. Независимое ревью/пользовательская приёмка реализации и полная production-chain остаются OPEN. Не часть standalone stage; его require_standalone сюда не переносится. Новый engine/holder/DTO не вводится.
+
+## Архитектура реализации и ответственность
+
+| Класс / метод | Ответственность | Критерий проверки |
+| --- | --- | --- |
+| `IArtifactHolders.read_operation_held` | Scoped storage port с существующими CommitScope, OperationLeaseRef и ArtifactRef | Одна typed сигнатура, без нового DAG CALL, carrier или независимого UOW |
+| `SqliteArtifactHolders.read_operation_held` | Проверить scope/attempt, перечислить и проверить holder chains/catalog, вернуть exact-fence membership | Отказ до результата при invalid scope/attempt/corruption; отсутствие writes; валидный empty только после проверок |
+| Existing `SqliteScopeRegistry`, catalog `_lease`, holder `_chain`/`_hydrate`, catalog `_by_id` | Существующие владельцы capability, admission, chain и descriptor validation | Переиспользование без параллельного валидатора; infrastructure normalization только на новой read boundary |
+| `WorldSnapshotService._append_metadata` | Один build и append тех же envelopes; вернуть их вызывающему helper | Нет второго build/latest read; существующие callers могут игнорировать результат |
+| `WorldSnapshotService._append_metadata_and_handoff` | Получить held по lease PublicationOwner и пересечь с closure возвращённых envelopes | Producer order сохранён; handoff вызывается и при empty; внешний transferred больше не источник полного intersection |
+| Existing `SqliteArtifactHolders.handoff` | Authoritative local/full drain, sealed/target checks и exact-holder transfer | Guards не ослабляются, inherited/shared holds сохраняются |
+| Existing `SqlitePublicationCommitStore` | Outer commit/rollback/unknown | Fault выходит исключением; нет CAS/terminal успеха после fault, нет компенсационного release/retry |
+
+Граница — только staged operation с существующей CLOSED admission и APPLYING. Direct publication без staging admission вне 01A: existing handoff уже отказывает LEASE_ABSENT; синтетический admission и empty fallback запрещены. Полный публичный apply, 01B/01C/01D, Stage 2, Engine, operation-wide observer и cancellation не меняются. Scope не сериализуется; новая публичная DAG-нода не требуется.
+
+Порядок реализации: (1) port и adapter; (2) существующий Snapshot helper и его callers; (3) scoped storage/consumer regression и typing. Порядок effects неизменен: claim/replay → existing validation/apply → build один раз → append → read → intersection → handoff даже при empty → existing CAS → terminal → outer commit. Этот helper не реализует отсутствующий полный apply.
 
 ## Existing и минимальная дельта
+
+### Разрешённая декомпозиция двух классов — 2026-12-07
+
+Статус: карта до кода; реализация и независимая приёмка OPEN. Пользователь поручил
+«Правь оба кейса». Это внутренний extraction без изменения публичных контрактов,
+errors или порядка effects. Реализованный 01A и current-result bounds сохраняются.
+
+| Existing метод / ответственность | Целевой владелец, зависимости и typed граница | Критерий проверки |
+| --- | --- | --- |
+| Holders `_key/_chain/_append/_operation_hold`: identity и event sequence | Новый `db/repositories/sqlite/artifacts/holderEvents.py`, `SqliteArtifactHolderEvents(access: ScopedSqliteAccess)`. `chain(scope: CommitReadScope \| CommitScope, artifact_id: EntityUid) -> tuple[ArtifactHolderEventRow, ...]`; `append(scope: CommitScope, template: ArtifactHolderEventRow, acquire: bool) -> None`; `operation_hold(scope: CommitScope, artifact_id: EntityUid, lease: OperationLeaseRef) -> None`; private key. Existing validation/infrastructure/SQL errors без нового mapping | Один владелец механизма для holders, catalog reserve/seal/mark_deleted, lease writer/cancel; borrowed scope, без UOW/commit, без delegates старых private primitives |
+| Holders `_hydrate/_template/_current/_holders`, public methods, `_release_pin` | Остаются `SqliteArtifactHolders`: typed holder interpretation/admission и прежние зависимости scopes/operations/artifacts/history/stage_drain плюс internal events с тем же access | Exact-fence read после полной validation; all-fence observation/cancel, future/broken/orphan faults, preflight всех targets, drain и executionPins→release_pin неизменны |
+| `WorldSnapshotService.__init__`: binding/registry checks | Internal `service/snapshotComposition.py`: `validate_snapshot_composition(registry: SectionRegistry[D], request_codec: PatchSetCodec[S], publication_binding: PublicationResultBinding[T], operations: IOperationStore[T]) -> None`; прежние TypeError/ValueError | Exact shared registry/binding/record, closed diagnostic roster; service constructor signature сохранена |
+| `_admit_and_claim`: request validation/fingerprint/error mapping | Reuse `SnapshotRequestValidator[S]` с `admit(request: PatchSet[S]) -> tuple[PatchSet[S], RevisionHex]`; прежние SnapshotPublicError/cause. Service вызывает admission, затем claim | Validation до fingerprint/claim; malformed/classification/infrastructure cases и broad fingerprint catch сохраняются |
+| `_claim_publication`: input validation, mismatch и terminal interpretation | Новый `service/snapshotPublicationAdmission.py`, `SnapshotPublicationAdmission[T](binding: PublicationResultBinding[T], operations: IOperationStore[T])`; `claim(operation_id: EntityUid, world_uid: EntityUid, preparation_fingerprint: RevisionHex, request_fingerprint: RevisionHex) -> PublicationOwner \| T` async | Точный T; mismatch identity, busy, cancelled, foreign terminal; replay до target reads; прежние errors и cause |
+| `_validate_sections`: dependency checks, handler validation и diagnostic aggregation | Новый `validation/snapshotSectionValidation.py`, `SnapshotSectionValidation[D](registry: SectionRegistry[D], contexts: SnapshotAttemptContextBuilder, dependencies: SnapshotPreparedDependencyValidator)`; `validate(request: PatchSet[S], *, scope: CommitReadScope, resolved_dependencies: tuple[SectionDependency, ...]) -> SnapshotValidationContext` async | Reuse builders/validators/collector; прежние category precedence, diagnostic order, refusal carrier; assert_bound до каждого handler |
+| `_load_pinned_bases`: exact read, dedup и missing aggregation | Новый `service/snapshotPinnedBaseReader.py`, `SnapshotPinnedBaseReader(history: ISnapshotHistoryStore)`; `load(validation: SnapshotValidationContext, *, scope: CommitReadScope, source_bases: Mapping[SnapshotRef, SnapshotEnvelope]) -> Mapping[SnapshotRef, SnapshotEnvelope]` async | Immutable mapping, exact identity, missing indices/order, прежний infrastructure normalization |
+| `_apply_to_target`: target/participant/provenance construction | Reuse `SnapshotAttemptContextBuilder.build_apply(scope: CommitScope, validation: SnapshotValidationContext, sections: tuple[DomainSection, ...], snapshot: WorldSnapshotRef, players: tuple[PlayerSnapshotRef, ...], *, bases: Mapping[SnapshotRef, SnapshotEnvelope], request: PatchSet[S]) -> SnapshotApplyContext` | Existing validation/source identity и participant checks, publication UID creation; прежние ValueError/infrastructure errors |
+| `_apply_to_target`: один handler apply и immediate receipt validation | Новый `service/snapshotSectionApplication.py`, `SnapshotSectionApplication(registry: SectionRegistry, contexts: SnapshotAttemptContextBuilder, receipts: SnapshotReceiptValidator)`; `apply(section: DomainSection, section_index: int, context: SnapshotApplyContext, bases: Mapping[SnapshotRef, SnapshotEnvelope], request: PatchSet[S]) -> SectionApplyReceipt` async | Existing handler dispatch и SectionHandlerContractError normalization; refusal carrier; C2 до следующего handler. Service сохраняет порядок секций и yield |
+| `_apply_to_target`: world/player CAS и trace | Новый `service/snapshotPublicationCas.py`, `SnapshotPublicationCas(world: IWorldPublicationStore, players: IPlayerPublicationStore)`; `publish(context: SnapshotApplyContext) -> None` async | World→players по expected order, прежний CasConflictTrace/PENDING и SnapshotCasConflict; outer transaction owner неизменен |
+| `_append_metadata/_append_metadata_and_handoff`: build/append/read/intersection/handoff | Reuse `SnapshotMetadataBuilder.build`; pure `retentionClosure.operation_handoff_refs(envelopes: tuple[SnapshotEnvelope, ...], held: tuple[ArtifactRef, ...]) -> tuple[ArtifactRef, ...]`. Service оставляет вызовы и передачу тех же envelopes; snapshot refs берутся из них | Один build; producer order; inherited/shared/leftover/empty; handoff всегда после read; no CAS после fault |
+
+Existing `_ApplyRefused`, `_SnapshotValidationRefused[D]`, `SnapshotCasConflict`
+переносятся в `service/snapshotAttemptErrors.py` без новых payload/классов ошибок;
+импорты consumers, включая SQLite commitScope, мигрируют на owning модуль.
+Старые private delegates исключительно ради тестов не оставляются: tests вызывают
+соответствующих внутренних владельцев, а ordering проверяют на service seams.
+Внутренние классы не создают нового public apply или DAG API.
+
+Файлы изменения: этот план; artifacts `holderStore.py`, `catalogStore.py`,
+`leaseStore.py`, новый `holderEvents.py`; Snapshot `worldSnapshotService.py`,
+`attemptContextBuilder.py`, `snapshotRequestValidator.py`, `retentionClosure.py`,
+перечисленные новые модули; SQLite `snapshotCore/commitScope.py`; actual tests,
+использующие перенесённые private methods/carriers/patch targets. `executionPins.py`
+не требует переноса `_release_pin`: его typed pin boundary сохраняется.
+
+Порядок разработки: holder event owner и все callers → Snapshot owners с reuse →
+перевод service/test consumers → scoped typing и runtime regression. После каждого
+патча запрашивай открытие diff по AGENTS.md. При `queued` продолжай работу.
+Новые public semantics или перестановка effects требуют отдельного exact trace
+и решения пользователя. CRUD, DAG/Engine, полный apply, 01B/C/D и Stage2 OUT.
+
+Приёмка: fresh scoped-held/receipt/atomicity/attempt/drain/lease checks, дополнительно
+catalog/transition/pin consumers и admission/claim/typing tests. Проверить ошибки
+и cause, unknown/cancellation, rollback, generic T, unchanged schema/IDs. Никаких
+Any/cast/ignore/model_construct для обхода типов. Архитектурный критерий отдельно
+от PASS тестов: изменение validation, target construction, intersection, receipt
+или CAS алгоритма не требует изменения service при прежнем порядке этапов.
 
 Existing `app.application.artifacts.contracts.holderPort.IArtifactHolders.handoff(scope:CommitScope, lease:OperationLeaseRef, snapshots:tuple[SnapshotRef,...], retained_refs:tuple[ArtifactRef,...])->None` — async. Concrete `app.db.repositories.sqlite.artifacts.holderStore.SqliteArtifactHolders` заимствует scope, приобретает каждому snapshot holds его metadata closure и снимает только перечисленные operation holds. Собственного commit нет.
 
 Existing holders/is_held не перечисляют полный operation set и не принимают scope. `SqliteOperationArtifacts.read(scope:CommitReadScope, operation_id:EntityUid)->tuple[ArtifactRef,...]` — внутреннее чтение, не authority port. Его JOIN/DISTINCT не доказывает отсутствие orphan/повреждённых holder chains и не проверяет fence. `IOperationStore.read` не принимает scope. Достаточного existing public application метода для заявки не обнаружено.
 
-Минимальная предложенная дельта **existing IArtifactHolders**, реализация в existing SqliteArtifactHolders:
+Принятая дельта **existing IArtifactHolders**, реализация в existing SqliteArtifactHolders:
 
 ```python
 async def read_operation_held(
@@ -21,15 +84,17 @@ Imports уже имеются в holderPort.py: CommitScope из `app.applicatio
 ## Проверки и lifetime
 
 1. Strict lease validation; registry проверяет issued writable scope, текущие task/connection/lifetime и operation_id(scope)==lease.operation_id. Через existing bind(scope), без вложенной transaction и без reentrant bind. Composition holders/operations/history/access/coordinator — existing общий graph.
-2. В том же scope загрузить и проверить persisted operation/event/terminal/evidence и admission chain до сравнения входного binding/fence. Проверить exact lease binding, closed admission, phase APPLYING, отсутствие writers. Не использовать writable stage admission. Отсутствующая операция, stale/foreign attempt, открытая admission или writers запрещают выдачу результата. Publication request-fingerprint admission остаётся у owning claim/attempt builder; lease lookup не заменяет её.
-3. Полноту читать из existing holder event таблицы: получить все distinct artifact_id, на которые ссылаются operation holder events этого operation_id, **без inner JOIN, способного скрыть orphan**. Для каждого ID existing catalog._by_id проверяет наличие/descriptor, holder._chain проверяет полный chain. Из validated latest событий выбрать active operation holds; каждый активный hold этого operation_id обязан иметь текущий lease.fence. Исторические released holds другого fence не включаются; active другого fence — infrastructure invariant failure.
-4. Для каждого активного ref проверить sealed storage chain. Вернуть unique tuple в порядке kind/format_key/format_version/content_hash. Empty tuple законен после полной проверки attempt и всех найденных chains. До возврата проверить весь набор; частичный результат не выдавать. Это дополнительные scoped проверки поверх existing SQL/chain primitives, не использование SqliteOperationArtifacts.read как готового доказательства. Новая таблица/index/holder policy не требуется.
+2. В том же scope existing helpers проверяют persisted operation/event/terminal/evidence и admission chain до сравнения binding/fence. Требуются exact lease, CLOSED admission и APPLYING. Read не проверяет drain и не ждёт writers: это ответственность existing handoff. Publication request-fingerprint admission остаётся у claim/attempt builder.
+3. Получить artifact_id из operation holder events всех fences, **без inner JOIN, скрывающего orphan**. Existing catalog/holder primitives проверяют descriptor и полные chains до dedup/empty. Валидные historical holds другого fence исключаются из результата; broken/future-fence/orphan остаются infrastructure fault. Выбрать active holds exact operation+current fence. Fixture старых active fences не доказывает наличие production resume producer и не разрешает новый resume. Cancel и all-fence observer сохраняют свои инварианты.
+4. Вернуть unique tuple в порядке kind.value/format_key/format_version/content_hash. Sealed/body verification не обещается этим read; handoff сохраняет проверки своих targets. Empty законен после проверки attempt и всех найденных chains. Частичного результата нет. Новая таблица/index/holder policy не требуется.
 
 Метод не приобретает/снимает holds, не меняет admission и не коммитит. Tuple — проверенное наблюдение внутри текущего outer write UOW, не token для другой task/transaction. Нельзя вынести read до claim либо заменить его independent latest read. После возврата consumer в том же scope вычисляет intersection с union retention_closure новых metadata и вызывает existing handoff. Handoff повторно проверяет свои preconditions перед append; наличие tuple не отключает эти проверки.
 
 ## Errors и atomicity
 
-Malformed lease — existing ValidationError; invalid scope/corrupt persisted state/orphan/active wrong-fence/unsealed held content — PublicationInfrastructureError с cause, где ошибка поймана. Stale/binding/phase/admission/writer guard failure в этой proposed минимальной дельте также PublicationInfrastructureError: это отказ внутреннего claimed attempt contract, **не** новый business refusal, не расширение ArtifactLeaseFailure WRITABLE/CLOSED semantics. Не добавляется error carrier или код. Existing UnknownCommitOutcome и CancelledError сохраняются; произвольный ValueError/SQLite fault не превращается Snapshot в business result. При реализации normalization ограничивается owning hydration/DB boundaries с сохранением cause.
+Malformed lease — existing ValidationError. Invalid scope, scope-operation mismatch, stale/binding/phase/admission failures и persisted/SQL faults — PublicationInfrastructureError с cause для перехваченной ошибки. Exact ArtifactLeaseRefused из existing _lease нормализуется только в новой read boundary; собственные phase/scope-operation checks сразу infrastructure. UnknownCommitOutcome и CancelledError сохраняются без переклассификации. Нет нового carrier/code и blanket catch вокруг Snapshot consumer. Wrong phase означает потерю предусловия claimed attempt, не обязательно programmer error: cancellation может победить между claim и outer UOW; внутри BEGIN IMMEDIATE concurrent writer не меняет phase. Поздний terminal не превращается lookup в replay.
+
+Причина выбора: сохранена прежняя internal infrastructure taxonomy; mapping по случайным exceptions helpers отклонён. Из старого proposal удалены read-owned drain и sealed guarantees: отдельного consumer этих гарантий нет, authoritative checks остаются в handoff. Old-fence filtering — явно принятое изменение read, не изменение cancellation или доказательство штатного resume.
 
 Lookup не изменяет effects; последующий handoff provisional. Любой fault прерывает apply до следующих CAS; rollback внешнего owner отменяет domain writes/metadata/holds/CAS вместе. Unknown rollback/commit остаётся unknown, без record_refusal/компенсационного release/автоматического retry. После окончания scope tuple не является доказательством актуального удержания.
 
@@ -44,4 +109,15 @@ Lookup не изменяет effects; последующий handoff provisional
 
 ## Приёмка дельты
 
-Нужна координаторская/owning сверка signature и taxonomy до реализации. Проверки: correct same-scope attempt; foreign task/connection/operation/fence; closed vs open; active writers; corrupt chain при stale lease; orphan без catalog; active old-fence; partial/shared/inherited/empty; отсутствие mutations на любом lookup failure; rollback после handoff и после CAS; unknown acknowledgement без compensation; independent connection не меняет protected facts внутри outer writer UOW. Standalone ARCH-STAGE не ждёт этой отдельной дельты.
+### Evidence реализации — 2026-12-07
+
+- `backend/app/application/artifacts/contracts/holderPort.py`: typed read port; `backend/app/db/repositories/sqlite/artifacts/holderStore.py`: scoped implementation через existing catalog/holder validation. Поле `_stage_drain` явно аннотировано `IStageExecutionDrain`: устраняет Pyright Never при сохранении exact-type/access guard, runtime semantics не меняются.
+- `backend/app/application/worldSnapshot/service/worldSnapshotService.py`: `_append_metadata` возвращает построенные envelopes; `_append_metadata_and_handoff` сам получает exact holds и вычисляет intersection, внешний `transferred` удалён. Единственный найденный test caller обновлён. Публичный apply не добавлен.
+- `backend/tests/snapshotCore/storage/artifacts/test_scoped_held.py`: real SQLite scope/admission/binding/fence checks; invalid/expired/read-only/foreign task/database scope; corruption/orphan; historical/future-fence; ordering/empty/no writes; SQL fault cause, Unknown/cancellation preservation. Historical fence — defensive fixture, не production resume proof.
+- `backend/tests/snapshotCore/contracts/test_receipt_facts.py`: same-envelope identity/build-once, producer order и empty intersection/handoff. Это mock consumer evidence, не физический commit.
+- `backend/tests/snapshotCore/storage/publication/test_atomicity.py`: lookup fault после append не вызывает CAS и откатывает metadata; cancellation после handoff откатывает holds/heads; успешный intersection оставляет leftover operation hold. Peer connection проверяет durable состояние.
+- Из backend: `.venv/Scripts/python.exe -B -m unittest tests.snapshotCore.storage.artifacts.test_scoped_held tests.snapshotCore.contracts.test_receipt_facts tests.snapshotCore.storage.publication.test_atomicity tests.snapshotCore.storage.publication.test_attempt_transaction tests.snapshotCore.storage.artifacts.test_publication_drain_boundary tests.snapshotCore.storage.artifacts.test_leases -q` — **62 PASS, 113.171 s**. Выполнено с доступом к temporary test DB после WinError 5 обычного запуска.
+- Из backend: `.venv/Scripts/python.exe -B -m unittest tests.snapshotCore.contracts.test_typing -q` — **1 PASS**, positive config и точные expected negative diagnostics. Из repo: `node node_modules/pyright/index.js -p backend/tests/typing/snapshotCore/pyrightconfig.valid.json backend/app/db/repositories/sqlite/artifacts/holderStore.py backend/app/application/worldSnapshot/service/worldSnapshotService.py` — **0 errors**; полный valid config также **0 errors**.
+- Это проверка исполнителем локальной дельты, не независимая приёмка. Отдельные scope subcases не суммируются как отдельные unittest tests. Direct apply, 01B–D, Stage 2 и full production wiring не закрыты. Review UI возвращал queued; видимость diff не подтверждена, пользователь разрешил продолжение после чтения файлов.
+
+Контракт согласован владельцами и принят пользователем; повторное проектирование не требуется. Проверить реализацию: same-scope staged attempt; invalid/expired/read-only/foreign task/database/operation scope; stale binding/fence, missing/open admission, wrong phase; corrupt chain/orphan/future fence до результата; historical old-fence filtering; unique deterministic order; valid empty; отсутствие writes/drain/seal calls в read. Consumer checks: build один раз, те же envelopes, exact intersection и producer order, partial/shared/inherited/empty, handoff даже при empty, lookup failure после append без CAS/terminal, подтверждённый rollback и приоритет unknown acknowledgement. Existing handoff guards и all-fence observer/cancel regressions сохраняются. Scoped typing проверяется отдельно; runtime PASS не выводится из static. Новые тесты — в owning подпапках snapshotCore/storage/artifacts и snapshotCore/storage/publication, не корне tests. Standalone ARCH-STAGE не ждёт этой дельты.

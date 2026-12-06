@@ -15,6 +15,7 @@ from app.application.artifacts.contracts.holderPort import IArtifactHolders
 from app.application.patch.registry.sectionRegistry import SectionRegistry
 from app.application.worldSnapshot.contracts.commitScope import CommitScope, CommitReadScope
 from app.application.worldSnapshot.validation.snapshotReceiptValidator import SnapshotReceiptValidator
+from app.application.worldSnapshot.validation.retentionClosure import retention_closure
 from app.application.worldSnapshot.validation.receiptProvenance import collect_pinned_base_issues
 from app.application.worldSnapshot.service.attemptContextBuilder import SnapshotAttemptContextBuilder
 from app.application.worldSnapshot.validation.preparedDependencyValidator import SnapshotPreparedDependencyValidator
@@ -233,18 +234,22 @@ class WorldSnapshotService[S: DomainSection, D: BaseModel, T: SnapshotApplyResul
         self, context: SnapshotApplyContext, turn_id: int, created_at: CreatedAtUtc,
         receipts: tuple[SectionApplyReceipt, ...],
         *, bases: Mapping[SnapshotRef, SnapshotEnvelope],
-        holders: IArtifactHolders, lease: OperationLeaseRef, transferred: tuple[ArtifactRef, ...],
+        holders: IArtifactHolders, lease: OperationLeaseRef,
     ) -> None:
         """Publish derived closures and transfer selected holds in the caller's writer scope."""
-        await self._append_metadata(context, turn_id, created_at, receipts, bases=bases)
-        await holders.handoff(context.scope, lease, (context.world_snapshot, *context.player_snapshots), transferred)
+        envelopes = await self._append_metadata(context, turn_id, created_at, receipts, bases=bases)
+        held = await holders.read_operation_held(context.scope, lease)
+        closure = tuple(ref for envelope in envelopes for ref in retention_closure(envelope))
+        transferred = tuple(ref for ref in held if ref in closure)
+        await holders.handoff(context.scope, lease, tuple(envelope.ref for envelope in envelopes), transferred)
 
     async def _append_metadata(self, context: SnapshotApplyContext, turn_id: int, created_at: CreatedAtUtc,
                                receipts: tuple[SectionApplyReceipt, ...], *,
-                               bases: Mapping[SnapshotRef, SnapshotEnvelope]) -> None:
+                               bases: Mapping[SnapshotRef, SnapshotEnvelope]) -> tuple[SnapshotEnvelope, ...]:
         envelopes = SnapshotMetadataBuilder.build(context, turn_id, created_at, receipts, bases)
         for envelope in envelopes:
             await self._history.append(context.scope, envelope, receipts)
+        return envelopes
 
     @asynccontextmanager
     async def _apply_to_target(self, scope: CommitScope, validation: SnapshotValidationContext,

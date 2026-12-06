@@ -706,7 +706,7 @@ class AssignedPublicationTests(unittest.TestCase):
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
                 request = attempt_request(lease.operation_id, expected, (head,))
 
-                async def publish(transferred):
+                async def publish():
                     async with commits.transaction(lease.operation_id) as scope:
                         validation = await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=())
                         bases = await service._load_pinned_bases(validation, scope=scope.read_scope, source_bases={})
@@ -717,7 +717,7 @@ class AssignedPublicationTests(unittest.TestCase):
                                     section_key="test.holds", format_version=1), artifacts=(artifact,))
                                     for dest, artifact in ((snapshot, a), (player, b)))),)
                             await service._append_metadata_and_handoff(ctx, 1, STAMP, receipts, bases=bases,
-                                holders=holders, lease=owner.lease, transferred=transferred)
+                                holders=holders, lease=owner.lease)
                     return ctx.next_publication
 
                 async def assert_rolled_back():
@@ -728,8 +728,12 @@ class AssignedPublicationTests(unittest.TestCase):
                     for ref in (a, b, leftover):
                         self.assertEqual(await peer_holders.holders(ref), (OperationHolder(lease=lease),))
 
-                with self.assertRaisesRegex(ValueError, "no published/retention owner"):
-                    await publish((a, b, leftover))
+                from app.application.publication.errors import PublicationInfrastructureError
+                with patch.object(holders, "read_operation_held", side_effect=PublicationInfrastructureError("lookup fault")), \
+                        patch.object(world, "compare_append", wraps=world.compare_append) as cas:
+                    with self.assertRaisesRegex(PublicationInfrastructureError, "lookup fault"):
+                        await publish()
+                    cas.assert_not_called()
                 await assert_rolled_back()
                 cancelled = asyncio.CancelledError()
 
@@ -743,17 +747,16 @@ class AssignedPublicationTests(unittest.TestCase):
 
                 with patch.object(players, "compare_append", side_effect=cancel_player_cas):
                     with self.assertRaises(asyncio.CancelledError) as caught:
-                        await publish((a, b))
+                        await publish()
                     self.assertIs(caught.exception, cancelled)
                 await assert_rolled_back()
-                target = await publish((a,))
+                target = await publish()
                 self.assertEqual(await peer[2].read("w1"), target)
                 self.assertEqual(await peer[3].read("p1"), player)
                 for ref, destination in ((a, snapshot), (b, player)):
                     self.assertEqual(retention_closure(await peer[4].read(destination)), (ref,))
                 self.assertEqual(await peer_holders.holders(a), (SnapshotHolder(snapshot=snapshot),))
-                self.assertCountEqual(await peer_holders.holders(b),
-                                      (SnapshotHolder(snapshot=player), OperationHolder(lease=lease)))
+                self.assertEqual(await peer_holders.holders(b), (SnapshotHolder(snapshot=player),))
                 self.assertEqual(await peer_holders.holders(leftover), (OperationHolder(lease=lease),))
         run_async(check())
 
