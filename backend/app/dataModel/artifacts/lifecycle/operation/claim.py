@@ -16,7 +16,7 @@ class PublicationOwner(BaseModel):
     lease: OperationLeaseRef
 
 
-class PublicationTerminal[R: SnapshotApplyResult](BaseModel):
+class PublicationTerminal[R: SnapshotApplyResult[BaseModel]](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, revalidate_instances="always")
 
     kind: Literal[OperationClaimKind.TERMINAL] = OperationClaimKind.TERMINAL
@@ -29,7 +29,7 @@ class PublicationTerminal[R: SnapshotApplyResult](BaseModel):
         return self
 
 
-class PublicationBusy[R: SnapshotApplyResult](BaseModel):
+class PublicationBusy[R: SnapshotApplyResult[BaseModel]](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, revalidate_instances="always")
 
     kind: Literal[OperationClaimKind.BUSY] = OperationClaimKind.BUSY
@@ -42,6 +42,6 @@ class PublicationBusy[R: SnapshotApplyResult](BaseModel):
         return self
 
 
-type OperationClaim[R: SnapshotApplyResult] = Annotated[
+type OperationClaim[R: SnapshotApplyResult[BaseModel]] = Annotated[
     PublicationOwner | PublicationTerminal[R] | PublicationBusy[R], Field(discriminator="kind"),
 ]

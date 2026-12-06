@@ -24,7 +24,7 @@ class OperationCancelled(BaseModel):
     reason: OperationCancellationReason
 
 
-class OperationRecord[R: SnapshotApplyResult](BaseModel):
+class OperationRecord[R: SnapshotApplyResult[BaseModel]](BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, revalidate_instances="always")
 
     operation_id: EntityUid

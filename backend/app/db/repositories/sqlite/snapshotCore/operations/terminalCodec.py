@@ -1,6 +1,6 @@
 """Pure terminal wire/row projection; no storage access."""
 
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 from typing import cast
 from app.encoding.canonicalCodec import content_digest, encode, CanonicalEncodingError
 from app.application.encoding.boundedCanonicalDecode import decode_bounded
@@ -17,7 +17,7 @@ from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
 from app.db.models.snapshotCore.operationRows import PublicationOutcomeRow
 
 
-class StoredTerminalCodec[R: SnapshotApplyResult]:
+class StoredTerminalCodec[R: SnapshotApplyResult[BaseModel]]:
     def __init__(self, *, binding: PublicationResultBinding[R]) -> None:
         self._binding = binding
         self._manifest = binding.manifest

@@ -1,6 +1,6 @@
 """Common immutable operation bindings, claims and terminal outcomes; no domain compute."""
 
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
 
 from app.application.publication.errors import PublicationInfrastructureError, OperationBindingMismatchError, OperationBusyError
@@ -32,7 +32,7 @@ from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperat
 from app.db.repositories.sqlite.artifacts.writerClaims import SqliteArtifactWriterClaims
 
 
-class SqliteOperationStore[R: SnapshotApplyResult]:
+class SqliteOperationStore[R: SnapshotApplyResult[BaseModel]]:
     def __init__(self, commits: SqlitePublicationCommitStore, access: ScopedSqliteAccess,
                  codec: StoredTerminalCodec[R], evidence: SqlitePublicationEvidence[R],
                  artifacts: SqliteOperationArtifacts, *, record_model: type[OperationRecord[R]],

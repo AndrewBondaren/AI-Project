@@ -1,5 +1,32 @@
 """Each marked line must be rejected without unrelated diagnostics."""
 
+from pydantic import BaseModel
+from app.application.publication.contracts.resultBinding import PublicationResultBinding
+from tests.lifecycle.support.snapshotContracts import MockSnapshotApplyResult
+from tests.snapshotCore.support.publicationBinding import SnapshotTestResult
+
+
+def incompatible_current_binding(value: PublicationResultBinding[SnapshotTestResult]) -> PublicationResultBinding[MockSnapshotApplyResult]:
+    return value  # EXPECT: reportReturnType
+
+
+def foreign_current_result(value: PublicationResultBinding[BaseModel]) -> None:  # EXPECT: reportInvalidTypeArguments
+    pass
+
+
+from app.application.worldSnapshot.contracts.applyPort import IWorldSnapshotApply
+from tests.lifecycle.support.snapshotContracts import MockSectionUnion, MockSubjectIssue
+from tests.snapshotCore.support.fakeSection import FakeTargetIssue, FakeSection, FakePatchSet
+
+
+def foreign_current_diagnostics(fake: FakeTargetIssue, mock: MockSubjectIssue) -> None:
+    MockSnapshotApplyResult(category=SnapshotApplyOutcomeKind.REJECTED, operation_id="op", request_fingerprint="a" * 64, committed=None, diagnostics=(fake,))  # EXPECT: reportArgumentType
+    SnapshotTestResult(category=SnapshotApplyOutcomeKind.REJECTED, operation_id="op", request_fingerprint="a" * 64, committed=None, diagnostics=(mock,))  # EXPECT: reportArgumentType
+
+
+async def wrong_snapshot_input(port: IWorldSnapshotApply[MockSectionUnion, MockSnapshotApplyResult], request: FakePatchSet) -> None:
+    await port.apply(request)  # EXPECT: reportArgumentType
+
 from app.dataModel.artifacts.references import ArtifactFormatKey
 from app.dataModel.patch.registry.sectionMetadata import SectionKey
 from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation, WorldPublicationRef

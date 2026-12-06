@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from pydantic import BaseModel
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from collections.abc import AsyncIterator
@@ -44,7 +45,7 @@ class _Claim:
     closing: bool = False
 
 
-class SqliteStageAttemptStore[R: SnapshotApplyResult]:
+class SqliteStageAttemptStore[R: SnapshotApplyResult[BaseModel]]:
     def __init__(self, scopes: SqliteArtifactScope, operations: SqliteOperationStore[R],
                  catalog: SqliteArtifactCatalog, *, stage_drain: IStageExecutionDrain) -> None:
         if (type(stage_drain) is not SqliteStageExecutionDrain

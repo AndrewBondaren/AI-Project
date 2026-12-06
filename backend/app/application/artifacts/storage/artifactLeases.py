@@ -2,6 +2,7 @@
 
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
+from pydantic import BaseModel
 from app.dataModel.artifacts.references import ArtifactRef
 from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef, StagingReservation
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
@@ -11,7 +12,7 @@ from app.dataModel.validation.diagnostics.runtimeIssueContext import RevisionHex
 from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult
 
 
-class IArtifactLeases[R: SnapshotApplyResult](Protocol):
+class IArtifactLeases[R: SnapshotApplyResult[BaseModel]](Protocol):
     @property
     def record_model(self) -> type[OperationRecord[R]]: ...
 

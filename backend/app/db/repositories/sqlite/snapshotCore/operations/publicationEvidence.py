@@ -1,5 +1,7 @@
 """Historical publication evidence for terminal outcomes in the caller scope."""
 
+from pydantic import BaseModel
+
 from app.application.publication.errors import PublicationInfrastructureError
 from app.application.worldSnapshot.contracts.commitScope import CommitReadScope, CommitScope
 from app.dataModel.artifacts.lifecycle.operation.record import OperationCancelled
@@ -13,7 +15,7 @@ from app.db.repositories.sqlite.snapshotCore.publications.worldPublicationStore 
 from app.db.repositories.sqlite.snapshotCore.publications.playerPublicationStore import SqlitePlayerPublicationStore
 
 
-class SqlitePublicationEvidence[R: SnapshotApplyResult]:
+class SqlitePublicationEvidence[R: SnapshotApplyResult[BaseModel]]:
     def __init__(self, commits: SqlitePublicationCommitStore, world: SqliteWorldPublicationStore,
                  players: SqlitePlayerPublicationStore, access: ScopedSqliteAccess) -> None:
         if (access.registry is not commits.registry or world._commits is not commits

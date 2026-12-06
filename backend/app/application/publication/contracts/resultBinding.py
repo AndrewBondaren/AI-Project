@@ -18,7 +18,7 @@ from app.encoding.canonicalCodec import CanonicalCodec
 
 
 @dataclass(frozen=True)
-class PublicationResultBinding[R: SnapshotApplyResult]:
+class PublicationResultBinding[R: SnapshotApplyResult[BaseModel]]:
     result_model: type[R]
     snapshot_format_version: FormatVersion
     manifest: CanonicalSchemaManifest

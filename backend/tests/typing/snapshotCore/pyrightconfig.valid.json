@@ -5,6 +5,7 @@
   "pythonVersion": "3.14",
   "include": [
     "valid.py",
+    "currentResultBounds.py",
     "../../../app/dataModel/patch",
     "../../../app/dataModel/artifacts",
     "../../../app/dataModel/worldSnapshot",

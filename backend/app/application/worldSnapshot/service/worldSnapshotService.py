@@ -82,7 +82,7 @@ class _SnapshotValidationRefused[D: BaseModel](Exception):
         super().__init__(diagnostics)
 
 
-class WorldSnapshotService[S: DomainSection, D: BaseModel, T: SnapshotApplyResult]:
+class WorldSnapshotService[S: DomainSection, D: BaseModel, T: SnapshotApplyResult[BaseModel]]:
     def __init__(self, registry: SectionRegistry[D], world: IWorldPublicationStore, players: IPlayerPublicationStore,
                  history: ISnapshotHistoryStore, *, publication_binding: PublicationResultBinding[T],
                  operations: IOperationStore[T], request_codec: PatchSetCodec[S]) -> None:

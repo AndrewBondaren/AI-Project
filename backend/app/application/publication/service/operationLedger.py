@@ -1,7 +1,7 @@
 """Explicit operation bookkeeping; storage owns transitions and transactions."""
 from __future__ import annotations
 
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
 from app.application.artifacts.storage.artifactLeases import IArtifactLeases
 from app.application.publication.contracts.operationStore import IOperationStore
@@ -15,7 +15,7 @@ from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult
 from app.dataModel.worldSnapshot.results.publication import PackActivationResult, GameplayStarted
 
 
-class OperationLedger[R: SnapshotApplyResult]:
+class OperationLedger[R: SnapshotApplyResult[BaseModel]]:
     def __init__(self, operations: IOperationStore[R], leases: IArtifactLeases[R]) -> None:
         if leases.record_model is not operations.record_model:
             raise ValueError("lease and operation record models differ")

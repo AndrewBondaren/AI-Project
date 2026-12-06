@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 
-from pydantic import TypeAdapter, PositiveInt
+from pydantic import BaseModel, TypeAdapter, PositiveInt
 
 from app.application.publication.errors import OperationBusyError, PublicationInfrastructureError
 from app.application.publication.errors import UnknownCommitOutcome
@@ -31,7 +31,7 @@ from app.db.repositories.sqlite.shared.validation.rowValues import _UID
 from app.ids.deterministicIds import runtime_uid
 
 
-class SqliteArtifactLeases[R: SnapshotApplyResult]:
+class SqliteArtifactLeases[R: SnapshotApplyResult[BaseModel]]:
     def __init__(self, scopes: SqliteArtifactScope, operations: SqliteOperationStore[R],
                  artifacts: SqliteOperationArtifacts, *, stage_drain: IStageExecutionDrain) -> None:
         if type(stage_drain) is not SqliteStageExecutionDrain or stage_drain.access is not scopes.access:

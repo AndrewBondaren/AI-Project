@@ -1,6 +1,7 @@
 """Common claims/outcomes port, separate from domain storage and transaction ownership."""
 
 from typing import Protocol
+from pydantic import BaseModel
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
 from app.application.worldSnapshot.contracts.commitScope import CommitScope
 from app.dataModel.artifacts.lifecycle.operation.claim import OperationClaim, PublicationOwner
@@ -12,7 +13,7 @@ from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult
 from app.dataModel.worldSnapshot.results.publication import GameplayStarted, PackActivationResult
 
 
-class IOperationStore[R: SnapshotApplyResult](Protocol):
+class IOperationStore[R: SnapshotApplyResult[BaseModel]](Protocol):
     @property
     def result_binding(self) -> PublicationResultBinding[R]: ...
 
