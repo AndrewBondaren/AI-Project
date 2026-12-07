@@ -1,6 +1,8 @@
 """Publication handoff regressions for local cleanup error priority."""
 import asyncio
 import unittest
+from app.dataModel.artifacts.lifecycle.holderEventKind import ArtifactHolderEventKind
+from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHolderEvents
 from contextlib import AsyncExitStack, asynccontextmanager
 from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
 from unittest.mock import AsyncMock, patch
@@ -61,7 +63,7 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                                 yield scope
 
                         with patch.object(leases, "_transaction", inject_before_final), \
-                             patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                             patch.object(SqliteArtifactHolderEvents, "append", wraps=SqliteArtifactHolderEvents.append) as append:
                             with self.assertRaises(OperationBusyError):
                                 await leases.cancel(lease.operation_id, lease.fence)
                             self.assertEqual(entered, 2)
@@ -89,11 +91,11 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                     rows = []
                     for ref in record.leased_artifacts:
                         artifact = await catalog._find(read, ref)
-                        rows.append((await holders._chain(catalog._access, read, artifact.artifact_id))[0])
+                        rows.append((await SqliteArtifactHolderEvents.chain(catalog._access, read, artifact.artifact_id))[0])
                 await unsafe_update(bundle[0], "artifact_holder_events", "event_id", rows[1].event_id, "fence", 2)
                 try:
-                    with patch.object(SqliteArtifactHolders, "_chain", wraps=SqliteArtifactHolders._chain) as chain, \
-                         patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                    with patch.object(SqliteArtifactHolderEvents, "chain", wraps=SqliteArtifactHolderEvents.chain) as chain, \
+                         patch.object(SqliteArtifactHolderEvents, "append", wraps=SqliteArtifactHolderEvents.append) as append:
                         with self.assertRaisesRegex(ValueError, "operation holds have another fence"):
                             await leases.cancel(lease.operation_id, lease.fence)
                         self.assertEqual([call.args[2] for call in chain.await_args_list], [row.artifact_id for row in rows])
@@ -132,7 +134,7 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                                     return await read(scope, row_model, *args, **kwargs)
 
                                 with patch.object(catalog._access, "all_rows", side_effect=fail_read), \
-                                     patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                                     patch.object(SqliteArtifactHolderEvents, "append", wraps=SqliteArtifactHolderEvents.append) as append:
                                     with self.assertRaises(error_type) as caught:
                                         await leases.cancel(lease.operation_id, lease.fence)
                                     self.assertIs(caught.exception, failure)
@@ -160,15 +162,15 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                 for ref in refs:
                     await catalog.reserve(lease, ref)
                 before = tuple([await peer_holders.holders(ref) for ref in refs])
-                append = SqliteArtifactHolders._append
+                append = SqliteArtifactHolderEvents.append
                 failure = PublicationInfrastructureError("failed after first hold release")
 
-                async def fail_after_release(access, scope, hold, acquire):
-                    self.assertFalse(acquire)
-                    await append(access, scope, hold, acquire)
+                async def fail_after_release(access, scope, hold, event_kind):
+                    self.assertIs(event_kind, ArtifactHolderEventKind.RELEASE)
+                    await append(access, scope, hold, event_kind)
                     raise failure
 
-                with patch.object(SqliteArtifactHolders, "_append", side_effect=fail_after_release) as writes:
+                with patch.object(SqliteArtifactHolderEvents, "append", side_effect=fail_after_release) as writes:
                     with self.assertRaises(PublicationInfrastructureError) as caught:
                         await leases.cancel(lease.operation_id, lease.fence)
                     self.assertIs(caught.exception, failure)
@@ -195,7 +197,7 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                 for ref in refs:
                     await catalog.reserve(lease, ref)
                 before = tuple([await holders.holders(ref) for ref in refs])
-                chain = SqliteArtifactHolders._chain
+                chain = SqliteArtifactHolderEvents.chain
                 failure = PublicationInfrastructureError("second hold chain unavailable")
                 checked = []
 
@@ -205,8 +207,8 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                         raise failure
                     return await chain(access, scope, artifact_id)
 
-                with patch.object(SqliteArtifactHolders, "_chain", side_effect=fail_second), \
-                     patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                with patch.object(SqliteArtifactHolderEvents, "chain", side_effect=fail_second), \
+                     patch.object(SqliteArtifactHolderEvents, "append", wraps=SqliteArtifactHolderEvents.append) as append:
                     with self.assertRaises(PublicationInfrastructureError) as caught:
                         await leases.cancel(lease.operation_id, lease.fence)
                     self.assertIs(caught.exception, failure)

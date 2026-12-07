@@ -7,9 +7,8 @@ from contextlib import nullcontext
 from app.application.patch.registry.sectionRegistry import SectionRegistry, BoundSectionHandler
 from app.application.publication.errors import PublicationInfrastructureError, UnknownCommitOutcome
 from app.application.worldSnapshot.errors import SnapshotReceiptContractError
-from app.application.worldSnapshot.service.worldSnapshotService import (
-    WorldSnapshotService, _SnapshotValidationRefused, _ApplyRefused,
-)
+from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+from app.application.worldSnapshot.service.snapshotAttemptErrors import _SnapshotValidationRefused, _ApplyRefused
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
 from app.dataModel.patch.changes.header import PatchHeader, PatchRef
 from app.dataModel.patch.request.patchSet import PatchSet
@@ -87,14 +86,14 @@ class AttemptTransactionTests(unittest.TestCase):
                     return await read(ref, scope=scope)
 
                 async def attempt():
-                    claim = await service._claim_publication("attempt", "w1", "a" * 64, "b" * 64)
+                    claim = await service._admission.claim("attempt", "w1", "a" * 64, "b" * 64)
                     if isinstance(claim, SnapshotTestResult):
                         return claim
                     async with commits.transaction("attempt") as scope:
                         scopes.append(scope)
                         self.assertIs(scope.read_scope, scope.read_scope)
-                        validation = await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await service._load_pinned_bases(validation, scope=scope.read_scope, source_bases={})
+                        validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
+                        bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
                         async with service._apply_to_target(scope, validation, request.sections, assigned, (),
                                 bases=bases, request=request) as (context, receipts):
                             trace.append("metadata")

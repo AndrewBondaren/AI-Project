@@ -1,13 +1,19 @@
-"""Bind already admitted immutable input to the current borrowed read scope."""
+"""Bind validation and apply contexts to the same admitted attempt producer."""
+from collections.abc import Mapping
 from pydantic import BaseModel, TypeAdapter
 from app.application.patch.registry.sectionRegistry import SectionRegistry
-from app.application.publication.errors import PublicationInfrastructureError
-from app.application.worldSnapshot.contracts.admittedSectionView import AdmittedSectionView
-from app.application.worldSnapshot.contracts.commitScope import CommitReadScope
-from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
+from app.application.worldSnapshot.contracts.commitScope import CommitScope, CommitReadScope
+from app.application.worldSnapshot.validation.receiptProvenance import collect_pinned_base_issues
 from app.dataModel.patch.request.patchSet import PatchSet
 from app.dataModel.patch.sections.dependency import SectionDependency
+from app.application.worldSnapshot.contracts.context import SnapshotApplyContext, SnapshotValidationContext
+from app.application.publication.errors import PublicationInfrastructureError
+from app.dataModel.worldSnapshot.metadata.envelope import SnapshotEnvelope
 from app.dataModel.patch.sections.section import DomainSection
+from app.dataModel.worldSnapshot.identity.publication import WorldPublicationRef
+from app.dataModel.worldSnapshot.identity.refs import PlayerSnapshotRef, SnapshotRef, WorldSnapshotRef
+from app.ids.deterministicIds import runtime_uid
+from app.application.worldSnapshot.contracts.admittedSectionView import AdmittedSectionView
 
 
 def _immutable(value: object) -> bool:
@@ -19,8 +25,8 @@ def _immutable(value: object) -> bool:
     return value is None or isinstance(value, (str, bytes, int, float, bool))
 
 
-class SnapshotAttemptContextBuilder:
-    def __init__(self, *, registry: SectionRegistry) -> None:
+class SnapshotAttemptContextBuilder[D: BaseModel]:
+    def __init__(self, *, registry: SectionRegistry[D]) -> None:
         self._registry = registry
         self._producer = object()
 
@@ -50,3 +56,27 @@ class SnapshotAttemptContextBuilder:
             raise PublicationInfrastructureError("validation context differs from admitted attempt")
         for section in request.sections:
             self._registry.resolve(section)
+
+    def build_apply[S: DomainSection](
+        self, scope: CommitScope, validation: SnapshotValidationContext,
+        sections: tuple[DomainSection, ...], snapshot: WorldSnapshotRef,
+        players: tuple[PlayerSnapshotRef, ...], *, bases: Mapping[SnapshotRef, SnapshotEnvelope],
+        request: PatchSet[S],
+    ) -> SnapshotApplyContext:
+        expected = validation.expected_world
+        if sections is not request.sections:
+            raise PublicationInfrastructureError("apply sections differ from admitted request")
+        self.assert_bound(validation, request=request, scope=scope.read_scope)
+        base_issues = collect_pinned_base_issues(validation, bases)
+        if base_issues:
+            raise PublicationInfrastructureError(base_issues)
+        assigned_players = {ref.player_uid: ref for ref in players}
+        expected_uids = {head.player_uid for head in validation.expected_players}
+        if (len(assigned_players) != len(players) or len(expected_uids) != len(validation.expected_players)
+                or assigned_players.keys() != expected_uids):
+            raise ValueError("assigned player snapshots must match the expected participants")
+        target = WorldPublicationRef(world_uid=expected.world_uid, publication_id=runtime_uid(),
+            snapshot_head=snapshot, pack_hash=expected.pack_hash, gameplay_started=expected.gameplay_started,
+            active_timeline_id=expected.active_timeline_id)
+        return SnapshotApplyContext(validation=validation, world_snapshot=snapshot,
+            player_snapshots=players, scope=scope, next_publication=target)

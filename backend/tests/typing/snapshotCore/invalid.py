@@ -319,3 +319,18 @@ def invalid_metadata_details(history: SectionHistoryRef, state: SectionStateRef)
     NoopStateDetails(code=SnapshotMetadataCode.NOOP_STATE, section_index=0, state_index=0, state_ref=history)  # EXPECT: reportArgumentType
     ForeignHistoryDetails(code=SnapshotMetadataCode.NOOP_STATE, section_index=0, history_index=0, history_ref=history)  # EXPECT: reportArgumentType
     SnapshotMetadataRelationIssue(details=history, message="bad")  # EXPECT: reportArgumentType
+
+from app.dataModel.artifacts.lifecycle.holderEventKind import ArtifactHolderEventKind
+from app.dataModel.artifacts.lifecycle.gc import ArtifactStorageEventKind
+from app.db.models.artifacts.holderRows import ArtifactHolderEventRow
+from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHolderEvents
+from app.db.repositories.sqlite.shared.access.scopedAccess import ScopedSqliteAccess
+from app.application.worldSnapshot.contracts.commitScope import CommitScope
+
+
+async def wrong_holder_event(access: ScopedSqliteAccess, scope: CommitScope, row: ArtifactHolderEventRow,
+                             foreign: ArtifactStorageEventKind) -> None:
+    await SqliteArtifactHolderEvents.append(access, scope, row, "acquire")  # EXPECT: reportArgumentType
+    await SqliteArtifactHolderEvents.append(access, scope, row, foreign)  # EXPECT: reportArgumentType
+    ArtifactHolderEventRow("e", "a", "operation", "op", 1, None, None, None, None, 1, "acquire")  # EXPECT: reportArgumentType
+    ArtifactHolderEventRow("e", "a", "operation", "op", 1, None, None, None, None, 1, foreign)  # EXPECT: reportArgumentType

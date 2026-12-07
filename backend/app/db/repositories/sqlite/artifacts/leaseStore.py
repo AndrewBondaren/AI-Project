@@ -24,11 +24,12 @@ from app.db.models.artifacts.holderRows import ArtifactHolderEventRow
 from app.db.models.snapshotCore.operationRows import PublicationOperationEventRow, PublicationOperationRow
 from app.db.repositories.sqlite.artifacts.access.artifactScope import SqliteArtifactScope
 from app.db.repositories.sqlite.artifacts.catalogStore import SqliteArtifactCatalog
-from app.db.repositories.sqlite.artifacts.holderStore import SqliteArtifactHolders
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
 from app.db.repositories.sqlite.snapshotCore.operations.operationStore import SqliteOperationStore
 from app.db.repositories.sqlite.shared.validation.rowValues import _UID
 from app.ids.deterministicIds import runtime_uid
+from app.dataModel.artifacts.lifecycle.holderEventKind import ArtifactHolderEventKind
+from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHolderEvents
 
 
 class SqliteArtifactLeases[R: SnapshotApplyResult[BaseModel]]:
@@ -145,8 +146,8 @@ class SqliteArtifactLeases[R: SnapshotApplyResult[BaseModel]]:
                 await self._catalog._lease(scope, lease, writable=True)
                 if await self._catalog._by_id(scope, reservation.artifact_id) != reservation.ref:
                     raise ValueError("reservation identity mismatch")
-                holds = await SqliteArtifactHolders._chain(self._access, scope, reservation.artifact_id)
-                if not any(h.operation_id == lease.operation_id and h.fence == lease.fence and h.event_kind == "acquire" for h in holds):
+                holds = await SqliteArtifactHolderEvents.chain(self._access, scope, reservation.artifact_id)
+                if not any(h.operation_id == lease.operation_id and h.fence == lease.fence and h.event_kind is ArtifactHolderEventKind.ACQUIRE for h in holds):
                     raise ValueError("reservation is not held")
                 if await self._catalog._writers(scope, lease.operation_id, reservation.artifact_id):
                     raise OperationBusyError("reservation already has a writer")
@@ -261,13 +262,13 @@ class SqliteArtifactLeases[R: SnapshotApplyResult[BaseModel]]:
                 row = await self._catalog._find(scope, ref)
                 if row is None:
                     raise PublicationInfrastructureError("missing held artifact")
-                holds = await SqliteArtifactHolders._chain(self._access, scope, row.artifact_id)
+                holds = await SqliteArtifactHolderEvents.chain(self._access, scope, row.artifact_id)
                 for hold in holds:
-                    if hold.operation_id == operation_id and hold.event_kind == "acquire":
+                    if hold.operation_id == operation_id and hold.event_kind is ArtifactHolderEventKind.ACQUIRE:
                         if hold.fence != fence:
                             raise ValueError("operation holds have another fence")
                         releases.append(hold)
             for hold in releases:
-                await SqliteArtifactHolders._append(self._access, scope, hold, False)
+                await SqliteArtifactHolderEvents.append(self._access, scope, hold, ArtifactHolderEventKind.RELEASE)
             await self._operations.record_terminal(scope, outcome)
             return await self._record(scope, operation_id)

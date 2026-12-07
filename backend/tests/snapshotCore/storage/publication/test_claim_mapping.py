@@ -29,10 +29,10 @@ class SnapshotClaimMappingTests(unittest.TestCase):
                 _, _, world, players, history, operations = bundle
                 service = WorldSnapshotService(registry := SectionRegistry(FakeSectionRefused), world, players, history,
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
-                owner = await service._claim_publication("claim", "w1", "a"*64, "b"*64)
+                owner = await service._admission.claim("claim", "w1", "a"*64, "b"*64)
                 before = await peer[-1].read("claim")
                 with self.assertRaises(OperationBusyError):
-                    await service._claim_publication("claim", "w1", "a"*64, "b"*64)
+                    await service._admission.claim("claim", "w1", "a"*64, "b"*64)
                 for uid, prep, request in (("w2", "a"*64, "b"*64), ("w1", "c"*64, "b"*64),
                                            ("w1", "a"*64, "c"*64)):
                     with self.assertRaises(OperationBindingMismatchError) as caught:
@@ -40,7 +40,7 @@ class SnapshotClaimMappingTests(unittest.TestCase):
                     facts = caught.exception.mismatch
                     self.assertEqual(facts.stored_request_fingerprint, "b"*64)
                     self.assertEqual(facts.requested_request_fingerprint, request)
-                    result = await service._claim_publication("claim", uid, prep, request)
+                    result = await service._admission.claim("claim", uid, prep, request)
                     self.assertEqual(result.category, SnapshotApplyOutcomeKind.REJECTED)
                     self.assertEqual(result.request_fingerprint, request)
                     self.assertEqual(result.diagnostics[0].code, SnapshotApplyCode.OPERATION_BINDING_MISMATCH)
@@ -48,7 +48,7 @@ class SnapshotClaimMappingTests(unittest.TestCase):
                 failure = ValueError("an unrelated invariant")
                 with patch.object(operations, "claim_publication", side_effect=failure):
                     with self.assertRaises(ValueError) as caught:
-                        await service._claim_publication("claim", "w1", "a"*64, "b"*64)
+                        await service._admission.claim("claim", "w1", "a"*64, "b"*64)
                     self.assertIs(caught.exception, failure)
                 refusal = SnapshotTestResult(category=SnapshotApplyOutcomeKind.REJECTED, operation_id="claim",
                     request_fingerprint="b"*64, committed=None, diagnostics=(target_issue("domain refused"),
@@ -57,9 +57,9 @@ class SnapshotClaimMappingTests(unittest.TestCase):
                 await operations.record_refusal(owner, refusal)
                 self.assertEqual((await peer[-1].read("claim")).terminal, refusal)
                 with patch.object(history, "read", new_callable=AsyncMock) as read:
-                    self.assertEqual(await service._claim_publication("claim", "w1", "a"*64, "b"*64), refusal)
+                    self.assertEqual(await service._admission.claim("claim", "w1", "a"*64, "b"*64), refusal)
                     read.assert_not_awaited()
-                result = await service._claim_publication("claim", "w1", "a"*64, "c"*64)
+                result = await service._admission.claim("claim", "w1", "a"*64, "c"*64)
                 self.assertEqual(result.diagnostics[0].code, SnapshotApplyCode.OPERATION_BINDING_MISMATCH)
                 self.assertEqual((await peer[-1].read("claim")).terminal, refusal)
         run_async(check())
@@ -77,25 +77,25 @@ class SnapshotClaimMappingTests(unittest.TestCase):
                     lease = await leases.open_operation(op, "w1", OperationKind.SNAPSHOT_APPLY, "a"*64)
                     if bound:
                         await leases.finish_preparation(lease, ())
-                        await service._claim_publication(op, "w1", "a"*64, "b"*64)
+                        await service._admission.claim(op, "w1", "a"*64, "b"*64)
                     cancelled = await leases.cancel(op, lease.fence)
                     for request in ("b"*64, "c"*64):
                         if bound and request != "b"*64:
-                            result = await service._claim_publication(op, "w1", "a"*64, request)
+                            result = await service._admission.claim(op, "w1", "a"*64, request)
                             self.assertEqual(result.category, SnapshotApplyOutcomeKind.REJECTED)
                         else:
                             with self.assertRaises(SnapshotOperationCancelledError) as caught:
-                                await service._claim_publication(op, "w1", "a"*64, request)
+                                await service._admission.claim(op, "w1", "a"*64, request)
                             self.assertEqual(caught.exception.outcome, cancelled.terminal)
                         observed = await peer[-1].read(op)
                         self.assertEqual(observed, cancelled)
                         self.assertEqual(observed.publication_fingerprint, "b"*64 if bound else None)
-                    result = await service._claim_publication(op, "w1", "d"*64, "b"*64)
+                    result = await service._admission.claim(op, "w1", "d"*64, "b"*64)
                     self.assertEqual(result.category, SnapshotApplyOutcomeKind.REJECTED)
                 invocation = asyncio.CancelledError()
                 with patch.object(operations, "claim_publication", side_effect=invocation):
                     with self.assertRaises(asyncio.CancelledError) as caught:
-                        await service._claim_publication("early", "w1", "a"*64, "b"*64)
+                        await service._admission.claim("early", "w1", "a"*64, "b"*64)
                     self.assertIs(caught.exception, invocation)
                 with self.assertRaises(ValidationError):
                     SnapshotOperationCancelledError(cancelled.terminal.model_copy(update={"operation_id": ""}))

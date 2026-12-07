@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, AbstractAsyncContextManager
 
-from app.application.worldSnapshot.service.worldSnapshotService import SnapshotCasConflict
+from app.application.worldSnapshot.service.snapshotAttemptErrors import SnapshotCasConflict
 from app.dataModel.worldSnapshot.results.publication import CasTransactionOutcome
 from app.application.publication.errors import PublicationInfrastructureError, UnknownCommitOutcome
 from app.application.worldSnapshot.contracts.commitScope import CommitReadScope, CommitScope

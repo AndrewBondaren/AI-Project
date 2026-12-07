@@ -1,6 +1,7 @@
 """New operation transitions against persisted current/historical stage claims."""
 from contextlib import AsyncExitStack, asynccontextmanager
 import unittest
+from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHolderEvents
 from unittest.mock import patch
 
 from app.application.publication.errors import OperationBusyError, PublicationInfrastructureError, UnknownCommitOutcome
@@ -113,7 +114,7 @@ class TransitionDrainTests(unittest.TestCase):
                             snapshots = await snapshot_metadata(bundle, scope, lease, (descriptor(),))
                             changes = bundle[0].conn.total_changes
                             with patch.object(access, "all_rows", read), \
-                                 patch.object(SqliteArtifactHolders, "_append", wraps=SqliteArtifactHolders._append) as append:
+                                 patch.object(SqliteArtifactHolderEvents, "append", wraps=SqliteArtifactHolderEvents.append) as append:
                                 with self.assertRaises(OperationBusyError if fault is None else fault) as caught:
                                     await holders.handoff(scope, lease, snapshots, (descriptor(),))
                                 if failure is not None:

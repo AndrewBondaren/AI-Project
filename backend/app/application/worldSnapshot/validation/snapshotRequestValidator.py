@@ -1,6 +1,7 @@
 """Adapt owning PatchSet admission and prepared order to one public fault."""
 from app.application.patch.encoding.patchSetCodec import PatchSetCodec
-from app.application.patch.errors import PatchSetAdmissionError
+from app.application.patch.errors import PatchSetAdmissionError, PatchSetValidationClassificationError
+from app.dataModel.validation.diagnostics.runtimeIssueContext import RevisionHex
 from app.application.publication.errors import PublicationInfrastructureError
 from app.application.worldSnapshot.errors import SnapshotPublicError
 from app.application.worldSnapshot.validation.publicInputValidation import SnapshotPublicInputValidation
@@ -51,3 +52,18 @@ class SnapshotRequestValidator[S: DomainSection]:
         return SnapshotPublicError(SnapshotPublicFault(operation=SnapshotPublicOperation.APPLY,
             kind=SnapshotPublicFailureKind.ADMISSION_REFUSED if relation else SnapshotPublicFailureKind.INVALID_INPUT,
             operation_id=None, request_fingerprint=None, input_issues=issues))
+
+    def admit(self, request: PatchSet[S]) -> tuple[PatchSet[S], RevisionHex]:
+        try:
+            checked = self.validate(request)
+        except (PatchSetValidationClassificationError, PublicationInfrastructureError) as error:
+            raise SnapshotPublicError(SnapshotPublicFault(operation=SnapshotPublicOperation.APPLY,
+                kind=SnapshotPublicFailureKind.INFRASTRUCTURE_FAILURE, operation_id=None,
+                request_fingerprint=None, input_issues=())) from error
+        try:
+            request_fingerprint = self._codec.fingerprint(checked)
+        except Exception as error:
+            raise SnapshotPublicError(SnapshotPublicFault(operation=SnapshotPublicOperation.APPLY,
+                kind=SnapshotPublicFailureKind.INFRASTRUCTURE_FAILURE, operation_id=None,
+                request_fingerprint=None, input_issues=())) from error
+        return checked, request_fingerprint

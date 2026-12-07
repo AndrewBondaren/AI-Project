@@ -1,6 +1,5 @@
 """Typed live-set and atomic holder handoff; never owns a publication commit."""
 
-from dataclasses import replace
 from sqlite3 import Error as SqliteError
 from pydantic import TypeAdapter
 
@@ -21,12 +20,12 @@ from app.dataModel.worldSnapshot.identity.refs import SnapshotRef, SnapshotChain
 from app.db.models.artifacts.holderRows import ArtifactHolderEventRow
 from app.db.repositories.sqlite.artifacts.access.artifactScope import SqliteArtifactScope
 from app.db.repositories.sqlite.artifacts.catalogStore import SqliteArtifactCatalog
+from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHolderEvents
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
 from app.db.repositories.sqlite.snapshotCore.operations.operationStore import SqliteOperationStore
 from app.db.repositories.sqlite.snapshotCore.history.snapshotHistoryStore import SqliteSnapshotHistoryStore
-from app.db.repositories.sqlite.shared.access.scopedAccess import ScopedSqliteAccess
-from app.db.repositories.sqlite.shared.validation.rowValues import _values, _wire
 from app.ids.deterministicIds import runtime_uid
+from app.dataModel.artifacts.lifecycle.holderEventKind import ArtifactHolderEventKind
 
 
 class SqliteArtifactHolders:
@@ -51,68 +50,6 @@ class SqliteArtifactHolders:
             raise ValueError("holder/history must share coordinator and access")
         self._scopes, self._operations, self._artifacts, self._history = scopes, operations, artifacts, history
         self._access = scopes.access
-
-    @staticmethod
-    def _key(row: ArtifactHolderEventRow) -> tuple[object, ...]:
-        return (row.holder_kind, row.operation_id, row.fence, row.retained_artifact_id,
-                row.world_snapshot_id, row.player_snapshot_id, row.pin_id)
-
-    @staticmethod
-    async def _chain(access: ScopedSqliteAccess, scope: CommitReadScope | CommitScope,
-                     artifact_id: EntityUid) -> tuple[ArtifactHolderEventRow, ...]:
-        rows = await access.all_rows(scope, ArtifactHolderEventRow,
-            "SELECT * FROM artifact_holder_events WHERE artifact_id=? ORDER BY event_seq,event_id", (artifact_id,))
-        latest: dict[tuple[object, ...], ArtifactHolderEventRow] = {}
-        for row in rows:
-            _values(uids=(row.event_id, row.artifact_id), optional_uids=(row.operation_id, row.retained_artifact_id,
-                row.world_snapshot_id, row.player_snapshot_id, row.pin_id, row.predecessor_id),
-                positives=(row.event_seq,) if row.fence is None else (row.event_seq, row.fence))
-            kind = _wire(ArtifactHolderKind, row.holder_kind)
-            if kind is ArtifactHolderKind.OPERATION:
-                valid = (row.operation_id is not None and row.fence is not None and row.retained_artifact_id is None
-                    and row.world_snapshot_id is None and row.player_snapshot_id is None)
-            elif kind is ArtifactHolderKind.ARTIFACT:
-                valid = (row.retained_artifact_id is not None and row.operation_id is None and row.fence is None
-                    and row.world_snapshot_id is None and row.player_snapshot_id is None)
-            elif kind is ArtifactHolderKind.SNAPSHOT:
-                valid = (row.operation_id is None and row.fence is None and row.retained_artifact_id is None
-                    and ((row.world_snapshot_id is None) != (row.player_snapshot_id is None)))
-            else:
-                valid = row.pin_id is not None and all(value is None for value in (row.operation_id, row.fence,
-                    row.retained_artifact_id, row.world_snapshot_id, row.player_snapshot_id))
-            valid = valid and ((row.pin_id is not None) == (kind is ArtifactHolderKind.PIN))
-            key = SqliteArtifactHolders._key(row)
-            previous = latest.get(key)
-            if (not valid or row.artifact_id != artifact_id or row.event_kind not in ("acquire", "release")
-                    or row.event_seq != (1 if previous is None else previous.event_seq + 1)
-                    or row.predecessor_id != (None if previous is None else previous.event_id)
-                    or (previous is None and row.event_kind != "acquire")
-                    or (previous is not None and row.event_kind == previous.event_kind)
-                    or (kind is ArtifactHolderKind.SNAPSHOT and row.event_kind == "release")):
-                raise PublicationInfrastructureError("invalid artifact holder chain")
-            latest[key] = row
-        return tuple(latest.values())
-
-    @staticmethod
-    async def _append(access: ScopedSqliteAccess, scope: CommitScope,
-                      template: ArtifactHolderEventRow, acquire: bool) -> None:
-        latest = await SqliteArtifactHolders._chain(access, scope, template.artifact_id)
-        previous = next((row for row in latest if SqliteArtifactHolders._key(row) == SqliteArtifactHolders._key(template)), None)
-        event_kind = "acquire" if acquire else "release"
-        if previous is None and not acquire:
-            return
-        if previous is not None and previous.event_kind == event_kind:
-            return
-        await access.insert(scope, replace(template, event_id=runtime_uid(),
-            predecessor_id=None if previous is None else previous.event_id,
-            event_seq=1 if previous is None else previous.event_seq + 1, event_kind=event_kind))
-
-    @staticmethod
-    async def _operation_hold(access: ScopedSqliteAccess, scope: CommitScope,
-                              artifact_id: EntityUid, lease: OperationLeaseRef) -> None:
-        """Atomic reserve delegates its holder append here, without a second UOW."""
-        await SqliteArtifactHolders._append(access, scope, ArtifactHolderEventRow(runtime_uid(), artifact_id,
-            ArtifactHolderKind.OPERATION.value, lease.operation_id, lease.fence, None, None, None, None, 1, "acquire"), True)
 
     async def _hydrate(self, scope: CommitReadScope | CommitScope, row: ArtifactHolderEventRow) -> ArtifactHolderRef:
         if row.holder_kind == ArtifactHolderKind.OPERATION.value:
@@ -154,13 +91,13 @@ class SqliteArtifactHolders:
             retained = owner.artifact_id
         elif isinstance(holder, PinHolder):
             return ArtifactHolderEventRow(runtime_uid(), artifact_id, holder.kind.value, None, None, None,
-                None, None, None, 1, "acquire", holder.pin_id)
+                None, None, None, 1, ArtifactHolderEventKind.ACQUIRE, holder.pin_id)
         elif isinstance(holder.snapshot, WorldSnapshotRef):
             world = holder.snapshot.snapshot_id
         else:
             player = holder.snapshot.snapshot_id
         return ArtifactHolderEventRow(runtime_uid(), artifact_id, holder.kind.value, op, fence,
-            retained, world, player, None, 1, "acquire")
+            retained, world, player, None, 1, ArtifactHolderEventKind.ACQUIRE)
 
     async def _current(self, scope: CommitReadScope | CommitScope, lease: OperationLeaseRef) -> None:
         try:
@@ -175,11 +112,11 @@ class SqliteArtifactHolders:
         artifact = await self._catalog._find(scope, ref)
         if artifact is None:
             return ()
-        rows = await self._chain(self._access, scope, artifact.artifact_id)
+        rows = await SqliteArtifactHolderEvents.chain(self._access, scope, artifact.artifact_id)
         result = []
         for row in rows:
             holder = await self._hydrate(scope, row)
-            if row.event_kind == "acquire":
+            if row.event_kind is ArtifactHolderEventKind.ACQUIRE:
                 result.append(holder)
         return tuple(result)
 
@@ -237,11 +174,11 @@ class SqliteArtifactHolders:
                     actual = await self._history.resolve_ref(holder.snapshot.snapshot_id, holder.snapshot.kind, scope=scope.read_scope)
                     if actual != holder.snapshot:
                         raise ValueError("snapshot holder identity mismatch")
-            await self._append(self._access, scope, await self._template(scope, artifact.artifact_id, holder), True)
+            await SqliteArtifactHolderEvents.append(self._access, scope, await self._template(scope, artifact.artifact_id, holder), ArtifactHolderEventKind.ACQUIRE)
 
     async def _release_pin(self, scope: CommitScope, artifact_id: EntityUid, holder: PinHolder) -> None:
         template = await self._template(scope, artifact_id, holder)
-        await self._append(self._access, scope, template, False)
+        await SqliteArtifactHolderEvents.append(self._access, scope, template, ArtifactHolderEventKind.RELEASE)
 
     async def release(self, ref: ArtifactRef, holder: ArtifactHolderRef) -> None:
         ref = ArtifactRef.model_validate(ref, strict=True)
@@ -257,7 +194,7 @@ class SqliteArtifactHolders:
                 if await self._catalog._writers(scope, operation_id=holder.lease.operation_id):
                     raise ValueError("operation writers must drain before release")
                 await self._stage_drain.assert_drained(scope, holder.lease.operation_id)
-            await self._append(self._access, scope, await self._template(scope, artifact.artifact_id, holder), False)
+            await SqliteArtifactHolderEvents.append(self._access, scope, await self._template(scope, artifact.artifact_id, holder), ArtifactHolderEventKind.RELEASE)
 
     async def handoff(self, scope: CommitScope, lease: OperationLeaseRef,
                       snapshots: tuple[SnapshotRef, ...], retained_refs: tuple[ArtifactRef, ...]) -> None:
@@ -304,9 +241,9 @@ class SqliteArtifactHolders:
                     raise ValueError("transferred ref has no published/retention owner")
                 if operation_holder not in held:
                     artifact = await self._catalog._find(scope, ref)
-                    rows = () if artifact is None else await self._chain(self._access, scope, artifact.artifact_id)
+                    rows = () if artifact is None else await SqliteArtifactHolderEvents.chain(self._access, scope, artifact.artifact_id)
                     released = any(h.operation_id == lease.operation_id and h.fence == lease.fence
-                        and h.event_kind == "release" for h in rows)
+                        and h.event_kind is ArtifactHolderEventKind.RELEASE for h in rows)
                     if not released or not (retention or any(h in held for h in planned.get(ref, []))):
                         raise ValueError("missing operation hold or previous handoff")
             for ref, snapshot_holders in planned.items():

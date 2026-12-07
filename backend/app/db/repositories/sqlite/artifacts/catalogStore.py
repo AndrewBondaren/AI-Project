@@ -21,6 +21,8 @@ from app.db.repositories.sqlite.artifacts.writerClaims import SqliteArtifactWrit
 from app.db.repositories.sqlite.snapshotCore.operations.operationStore import SqliteOperationStore
 from app.db.repositories.sqlite.shared.validation.rowValues import _values, _wire
 from app.ids.deterministicIds import runtime_uid
+from app.dataModel.artifacts.lifecycle.holderEventKind import ArtifactHolderEventKind
+from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHolderEvents
 
 
 class SqliteArtifactCatalog:
@@ -167,7 +169,6 @@ class SqliteArtifactCatalog:
             return None if row is None else self._descriptor(row)
 
     async def reserve(self, lease: OperationLeaseRef, descriptor: ArtifactRef) -> StagingReservation:
-        from app.db.repositories.sqlite.artifacts.holderStore import SqliteArtifactHolders
         lease = OperationLeaseRef.model_validate(lease, strict=True)
         descriptor = ArtifactRef.model_validate(descriptor, strict=True)
         async with self._scopes.transaction(lease.operation_id) as scope:
@@ -178,8 +179,8 @@ class SqliteArtifactCatalog:
                     descriptor.format_version, descriptor.content_hash, descriptor.nbytes, descriptor.row_count)
                 self._descriptor(row)
                 await self._access.insert(scope, row)
-            # Holder SQL remains owned by the holder adapter, also for atomic reserve.
-            await SqliteArtifactHolders._operation_hold(self._access, scope, row.artifact_id, lease)
+            # Holder SQL remains owned by the event mechanism, also for atomic reserve.
+            await SqliteArtifactHolderEvents.operation_hold(self._access, scope, row.artifact_id, lease)
             return StagingReservation(artifact_id=row.artifact_id, lease=lease, ref=descriptor)
 
     async def seal(self, reservation: StagingReservation) -> ArtifactRef:
@@ -189,7 +190,6 @@ class SqliteArtifactCatalog:
 
     async def seal_in_scope(self, scope: CommitScope, reservation: StagingReservation) -> ArtifactRef:
         """Append seal provisionally; the caller owns commit acknowledgement."""
-        from app.db.repositories.sqlite.artifacts.holderStore import SqliteArtifactHolders
         reservation = StagingReservation.model_validate(reservation, strict=True)
         self._access.registry.check(scope, True)
         row = await self._find(scope, reservation.ref)
@@ -199,8 +199,8 @@ class SqliteArtifactCatalog:
         claims = await self._writers(scope, artifact_id=row.artifact_id)
         if not any(c.operation_id == reservation.lease.operation_id and c.fence == reservation.lease.fence for c in claims):
             raise ValueError("seal requires the reservation's live writer")
-        holds = await SqliteArtifactHolders._chain(self._access, scope, row.artifact_id)
-        if not any(h.event_kind == "acquire" and h.operation_id == reservation.lease.operation_id
+        holds = await SqliteArtifactHolderEvents.chain(self._access, scope, row.artifact_id)
+        if not any(h.event_kind is ArtifactHolderEventKind.ACQUIRE and h.operation_id == reservation.lease.operation_id
                 and h.fence == reservation.lease.fence for h in holds):
             raise ValueError("seal requires the reservation's hold")
         previous = await self._storage(scope, row.artifact_id)
@@ -218,14 +218,13 @@ class SqliteArtifactCatalog:
             return previous is not None and previous.kind == ArtifactStorageEventKind.SEALED.value
 
     async def mark_deleted(self, ref: ArtifactRef) -> None:
-        from app.db.repositories.sqlite.artifacts.holderStore import SqliteArtifactHolders
         ref = ArtifactRef.model_validate(ref, strict=True)
         async with self._scopes.transaction(runtime_uid()) as scope:
             row = await self._find(scope, ref)
             if row is None:
                 raise ValueError("unknown artifact")
-            holds = await SqliteArtifactHolders._chain(self._access, scope, row.artifact_id)
-            if any(h.event_kind == "acquire" for h in holds) or await self._writers(scope, artifact_id=row.artifact_id):
+            holds = await SqliteArtifactHolderEvents.chain(self._access, scope, row.artifact_id)
+            if any(h.event_kind is ArtifactHolderEventKind.ACQUIRE for h in holds) or await self._writers(scope, artifact_id=row.artifact_id):
                 raise ValueError("GC cannot delete held content or live writers")
             previous = await self._storage(scope, row.artifact_id)
             if previous is not None and previous.kind != ArtifactStorageEventKind.GC_DELETED.value:

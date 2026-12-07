@@ -163,20 +163,20 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
             kind=OperationKind.SNAPSHOT_APPLY, preparation_fingerprint="b" * 64,
             publication_fingerprint="a" * 64, phase=OperationPhase.TERMINAL, fence=1,
             leased_artifacts=(), terminal=result)
-        self.service._operations.claim_publication = AsyncMock(return_value=PublicationTerminal[type(result)](record=record))
-        self.service._contexts = SimpleNamespace(build=AsyncMock())
-        self.service._dependencies = SimpleNamespace(validate=AsyncMock())
-        replay = await self.service._claim_publication("op", "w", "b" * 64, "a" * 64)
+        self.service._admission._operations.claim_publication = AsyncMock(return_value=PublicationTerminal[type(result)](record=record))
+        self.service._contexts.build = AsyncMock()
+        self.service._validation._dependencies.validate = AsyncMock()
+        replay = await self.service._admission.claim("op", "w", "b" * 64, "a" * 64)
         self.assertIs(type(replay), type(result))
         self.assertEqual(replay, result)
         self.service._contexts.build.assert_not_called()
-        self.service._dependencies.validate.assert_not_called()
+        self.service._validation._dependencies.validate.assert_not_called()
         self.history.read.assert_not_awaited()
 
     async def test_later_validation_refusal_prevents_any_apply(self):
         from app.dataModel.patch.results.sectionResult import SectionAccepted, SectionRefused
         from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind
-        from app.application.worldSnapshot.service.worldSnapshotService import _SnapshotValidationRefused
+        from app.application.worldSnapshot.service.snapshotAttemptErrors import _SnapshotValidationRefused
         f = self.fixture
         second = f.section.model_copy(update={"header": f.section.header.model_copy(update={"key": "second"}),
             "patches": (HeaderOnlyPatch(header=PatchHeader(ref=PatchRef(operation_id="op", section_key="second", ordinal=0),
@@ -194,7 +194,7 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
         second_handler = SimpleNamespace(validate=AsyncMock(side_effect=refused), apply=AsyncMock())
         self.registry.resolve = lambda section: first if section.header.key == KEY else second_handler
         with self.assertRaises(_SnapshotValidationRefused) as caught:
-            await self.service._validate_sections(request, scope=self.scope, resolved_dependencies=())
+            await self.service._validation.validate(request, scope=self.scope, resolved_dependencies=())
         self.assertEqual(caught.exception.diagnostics, self.configuration.result.diagnostics)
         self.assertEqual(len(seen), 2)
         self.assertIs(seen[0], seen[1])
@@ -204,13 +204,64 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_base_reuse_is_immutable_and_metadata_does_not_reread(self):
         f = self.fixture
-        bases = await self.service._load_pinned_bases(f.context.validation, scope=self.scope, source_bases=f.bases)
+        bases = await self.service._bases.load(f.context.validation, scope=self.scope, source_bases=f.bases)
         self.history.read.assert_not_awaited()
         with self.assertRaises(TypeError):
             bases[f.old] = f.bases[f.old]
         await self.service._append_metadata(f.context, 2, STAMP, (), bases=bases)
         self.history.read.assert_not_awaited()
         self.history.append.assert_awaited_once()
+
+    async def test_service_sequences_jobs_and_skips_cas_when_caller_fails(self):
+        f = self.fixture
+        self.assertIs(self.service._validation._contexts, self.service._contexts)
+        self.assertIs(self.service._sections._contexts, self.service._contexts)
+        receipt = SectionApplyReceipt(section_key=KEY, states=(), history=(), changed=())
+        for fail in (False, True):
+            trace = []
+
+            def build(*args, **kwargs):
+                trace.append("target")
+                return f.context
+
+            async def apply(section, index, context, bases, request):
+                self.assertIs(section, f.request.sections[index])
+                self.assertIs(context, f.context)
+                self.assertIs(bases, f.bases)
+                self.assertIs(request, f.request)
+                trace.append("section")
+                return receipt
+
+            async def publish(context):
+                self.assertIs(context, f.context)
+                trace.append("cas")
+
+            failure = RuntimeError("caller failed before CAS")
+            with patch.object(self.service._contexts, "build_apply", side_effect=build), \
+                 patch.object(self.service._sections, "apply", side_effect=apply), \
+                 patch.object(self.service._cas, "publish", side_effect=publish):
+                try:
+                    async with self.service._apply_to_target(f.context.scope, f.context.validation,
+                            f.request.sections, f.new, (), bases=f.bases, request=f.request) as result:
+                        self.assertIs(result[0], f.context)
+                        self.assertEqual(result[1], (receipt,))
+                        self.assertEqual(trace, ["target", "section"])
+                        trace.append("caller")
+                        if fail:
+                            raise failure
+                except RuntimeError as error:
+                    self.assertTrue(fail)
+                    self.assertIs(error, failure)
+            self.assertEqual(trace, ["target", "section", "caller"] + ([] if fail else ["cas"]))
+
+    async def test_apply_context_rejects_another_builder_producer(self):
+        from app.application.worldSnapshot.service.attemptContextBuilder import SnapshotAttemptContextBuilder
+        f = self.fixture
+        validation = self.service._contexts.build(f.request, scope=self.scope, resolved_dependencies=())
+        other = SnapshotAttemptContextBuilder(registry=self.registry)
+        with self.assertRaises(PublicationInfrastructureError):
+            other.build_apply(SimpleNamespace(read_scope=self.scope), validation,
+                f.request.sections, f.new, (), bases=f.bases, request=f.request)
 
     async def test_scoped_handoff_uses_same_envelopes_and_calls_even_for_empty_intersection(self):
         from app.application.artifacts.contracts.holderPort import IArtifactHolders
@@ -257,7 +308,7 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_base_stops_before_apply(self):
         self.history.read.return_value = None
         with self.assertRaises(PublicationInfrastructureError) as caught:
-            await self.service._load_pinned_bases(self.fixture.context.validation, scope=self.scope, source_bases={})
+            await self.service._bases.load(self.fixture.context.validation, scope=self.scope, source_bases={})
         self.assertEqual(caught.exception.args[0][0].snapshot, self.fixture.old)
         self.history.append.assert_not_awaited()
 
@@ -275,7 +326,7 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
         next_handler = SimpleNamespace(apply=AsyncMock())
         self.registry.resolve = lambda section: handler if section.header.key == KEY else next_handler
         validation = self.service._contexts.build(request, scope=self.scope, resolved_dependencies=())
-        self.service._world = SimpleNamespace(compare_append=AsyncMock())
+        self.service._cas._world = SimpleNamespace(compare_append=AsyncMock())
         scope = SimpleNamespace(read_scope=self.scope)
         with self.assertRaises(SnapshotReceiptContractError):
             async with self.service._apply_to_target(scope, validation,
@@ -283,4 +334,4 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
                 self.fail("invalid receipt escaped apply boundary")
         handler.apply.assert_awaited_once()
         next_handler.apply.assert_not_awaited()
-        self.service._world.compare_append.assert_not_awaited()
+        self.service._cas._world.compare_append.assert_not_awaited()

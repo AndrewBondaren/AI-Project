@@ -3,6 +3,8 @@
 import sqlite3
 import asyncio
 import unittest
+from app.dataModel.artifacts.lifecycle.holderEventKind import ArtifactHolderEventKind
+from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHolderEvents
 from app.application.artifacts.lifecycle.leaseErrors import ArtifactLeaseRefused
 from app.application.artifacts.errors import ArtifactDescriptorConflictError
 from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
@@ -157,7 +159,7 @@ class SqliteArtifactBoundaryTests(unittest.TestCase):
                 lease = await preparing(bundle)
                 reservation = await catalog.reserve(lease, descriptor())
                 async with bundle[1].read_scope() as scope:
-                    row = (await holders._chain(holders._access, scope, reservation.artifact_id))[0]
+                    row = (await SqliteArtifactHolderEvents.chain(holders._access, scope, reservation.artifact_id))[0]
                 cases = {"event_id": " bad ", "artifact_id": " bad ", "holder_kind": "unknown",
                     "operation_id": "missing", "fence": 0, "retained_artifact_id": "missing",
                     "world_snapshot_id": "missing", "player_snapshot_id": "missing",
@@ -168,7 +170,7 @@ class SqliteArtifactBoundaryTests(unittest.TestCase):
                         try:
                             async with bundle[1].read_scope() as scope:
                                 with self.assertRaises(PublicationInfrastructureError):
-                                    latest = await holders._chain(holders._access, scope,
+                                    latest = await SqliteArtifactHolderEvents.chain(holders._access, scope,
                                         bad if column == "artifact_id" else reservation.artifact_id)
                                     for event in latest:
                                         await holders._hydrate(scope, event)
@@ -323,7 +325,7 @@ class SqliteArtifactBehaviorTests(unittest.TestCase):
                 await bundle[-1].claim_publication(OperationKind.SNAPSHOT_APPLY, lease.operation_id, "w1", "a" * 64, "b" * 64)
                 access = bundle[2]._access
                 async with bundle[1].read_scope() as scope:
-                    corrupt = (await holders._chain(access, scope, reservations[1].artifact_id))[0]
+                    corrupt = (await SqliteArtifactHolderEvents.chain(access, scope, reservations[1].artifact_id))[0]
                 await unsafe_update(bundle[0], "artifact_holder_events", "event_id", corrupt.event_id, "event_seq", 2)
                 # Read facts directly: the intentional corruption makes B's normal
                 # holder projection fail, but its operation acquire must survive.
@@ -345,7 +347,7 @@ class SqliteArtifactBehaviorTests(unittest.TestCase):
                 for observed in (inside, committed):
                     self.assertEqual(observed, before)
                     self.assertFalse(any(row.holder_kind == "snapshot" for row in observed))
-                    self.assertTrue(all(row.holder_kind == "operation" and row.event_kind == "acquire"
+                    self.assertTrue(all(row.holder_kind == "operation" and row.event_kind is ArtifactHolderEventKind.ACQUIRE
                         and row.operation_id == lease.operation_id and row.fence == lease.fence for row in observed))
         run_async(check())
 

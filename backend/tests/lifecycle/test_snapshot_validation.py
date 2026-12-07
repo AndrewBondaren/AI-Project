@@ -12,7 +12,8 @@ from app.application.lifecycle.publication.sectionHandler import LifecycleSectio
 from app.application.lifecycle.publication.sectionCodec import LifecycleSectionCodec
 from app.application.lifecycle.publication.sectionPipelineOpenPipeline import LifecycleSectionPipelineOpenPipeline
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
-from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService, _SnapshotValidationRefused
+from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+from app.application.worldSnapshot.service.snapshotAttemptErrors import _SnapshotValidationRefused
 from app.application.worldSnapshot.contracts.context import SnapshotApplyContext
 from app.dataModel.worldSnapshot.identity.refs import WorldSnapshotRef
 from app.dataModel.artifacts.lifecycle.operation.record import OperationRecord
@@ -112,7 +113,7 @@ class SnapshotValidationTests(IsolatedAsyncioTestCase):
 
     async def test_handler_apply_maps_assigned_refs_and_noop_receipt(self):
         service, request, scope, native, subject, lifecycle = scenario(guard_apply=False)
-        validation = await service._validate_sections(request, scope=scope.read_scope,
+        validation = await service._validation.validate(request, scope=scope.read_scope,
                                                       resolved_dependencies=native.header.depends_on)
         target = WorldSnapshotRef(world_uid=request.world_uid, timeline_id=request.timeline_id, snapshot_id="assigned")
         next_publication = request.expected_world.model_copy(update={"publication_id": "assigned-publication", "snapshot_head": target})
@@ -129,7 +130,7 @@ class SnapshotValidationTests(IsolatedAsyncioTestCase):
 
     async def test_valid_shared_validation_and_exact_admitted_view(self):
         service, request, scope, native, subject, lifecycle = scenario()
-        context = await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=native.header.depends_on)
+        context = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=native.header.depends_on)
         admitted_native = next(section for section in request.sections if type(section) is m.LifecycleSectionAB)
         self.assertIs(context.admitted_sections.require("mock.lifecycle", model=m.LifecycleSectionAB), admitted_native)
         subject.apply.assert_not_awaited()
@@ -142,7 +143,7 @@ class SnapshotValidationTests(IsolatedAsyncioTestCase):
         for first in (False, True):
             service, request, scope, native, subject, lifecycle = scenario(retry=True, lifecycle_first=first)
             with self.assertRaises(_SnapshotValidationRefused) as raised:
-                await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=native.header.depends_on)
+                await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=native.header.depends_on)
             self.assertEqual(raised.exception.category, SnapshotApplyOutcomeKind.CONFLICT)
             self.assertTrue(all(issue.code is d.MockSubjectCode.SUBJECT_BEFORE_MISMATCH for issue in raised.exception.diagnostics))
             subject.apply.assert_not_awaited()
@@ -151,7 +152,7 @@ class SnapshotValidationTests(IsolatedAsyncioTestCase):
     async def test_valid_fingerprint_does_not_prove_subject_payload_effect(self):
         service, request, scope, native, subject, lifecycle = scenario(false_effect=True)
         with self.assertRaises(_SnapshotValidationRefused) as raised:
-            await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=native.header.depends_on)
+            await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=native.header.depends_on)
         self.assertEqual(raised.exception.category, SnapshotApplyOutcomeKind.REJECTED)
         self.assertTrue(all(issue.code is d.MockSubjectCode.EFFECT_PAYLOAD_MISMATCH for issue in raised.exception.diagnostics))
         subject.apply.assert_not_awaited()
@@ -167,6 +168,6 @@ class SnapshotValidationTests(IsolatedAsyncioTestCase):
         subject.validate = AsyncMock(side_effect=AssertionError("handler ran before dependency binding"))
         lifecycle.validate = AsyncMock(side_effect=AssertionError("handler ran before dependency binding"))
         with self.assertRaises(_SnapshotValidationRefused):
-            await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=(dependency,))
+            await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=(dependency,))
         subject.validate.assert_not_awaited()
         lifecycle.validate.assert_not_awaited()

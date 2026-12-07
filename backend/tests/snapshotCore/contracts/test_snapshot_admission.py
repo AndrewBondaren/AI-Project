@@ -52,13 +52,13 @@ class SnapshotAdmissionTests(unittest.TestCase):
             record_model=TEST_PUBLICATION_BINDING.record_model, record_refusal=AsyncMock())
         self.service = WorldSnapshotService(self.registry, None, None, None,
             publication_binding=TEST_PUBLICATION_BINDING, operations=self.operations, request_codec=self.codec)
-        self.service._claim_publication = AsyncMock(return_value="claim sentinel")
+        self.service._admission.claim = AsyncMock(return_value="claim sentinel")
         self.request = FakePatchSet(**values())
 
     def fault(self, request):
         with self.assertRaises(SnapshotPublicError) as caught:
             run_async(self.service._admit_and_claim(request))
-        self.service._claim_publication.assert_not_awaited()
+        self.service._admission.claim.assert_not_awaited()
         self.operations.record_refusal.assert_not_awaited()
         self.assertIsNone(caught.exception.fault.operation_id)
         self.assertIsNone(caught.exception.fault.request_fingerprint)
@@ -150,7 +150,7 @@ class SnapshotAdmissionTests(unittest.TestCase):
     def test_success_passes_exact_hash_and_identity_without_new_attempt(self):
         result = run_async(self.service._admit_and_claim(self.request))
         self.assertEqual(result, "claim sentinel")
-        self.service._claim_publication.assert_awaited_once_with(self.request.operation_id, self.request.world_uid,
+        self.service._admission.claim.assert_awaited_once_with(self.request.operation_id, self.request.world_uid,
             self.request.preparation_fingerprint, self.codec.fingerprint(self.request))
         self.operations.record_refusal.assert_not_awaited()
 

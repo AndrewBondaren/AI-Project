@@ -349,7 +349,7 @@ class AtomicSnapshotCommitTests(unittest.TestCase):
 class AssignedPublicationTests(unittest.TestCase):
     def test_conflict_rollback_requires_acknowledgement(self):
         from app.application.publication.errors import UnknownCommitOutcome
-        from app.application.worldSnapshot.service.worldSnapshotService import SnapshotCasConflict
+        from app.application.worldSnapshot.service.snapshotAttemptErrors import SnapshotCasConflict
         from app.dataModel.worldSnapshot.results.publication import (
             CasConflictTrace, CasDecision, CasStep, CasTransactionOutcome,
             ObservedPublication, WorldCasMismatch,
@@ -390,7 +390,8 @@ class AssignedPublicationTests(unittest.TestCase):
         from app.db.models.snapshotCore.operationRows import PublicationOperationRow
         from app.application.patch.registry.sectionRegistry import SectionRegistry, BoundSectionHandler
         from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
-        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService, SnapshotCasConflict, _ApplyRefused
+        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+        from app.application.worldSnapshot.service.snapshotAttemptErrors import SnapshotCasConflict, _ApplyRefused
         from app.dataModel.patch.results.sectionResult import SectionApplyReceipt, SectionRefused
         from app.dataModel.patch.sections.section import SectionHeader
         from app.dataModel.registryKey import RegistryKey
@@ -464,8 +465,8 @@ class AssignedPublicationTests(unittest.TestCase):
                     nonlocal outer_scope
                     async with commits.transaction(op) as scope:
                         outer_scope = scope
-                        validation = await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await service._load_pinned_bases(validation, scope=scope.read_scope, source_bases={})
+                        validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
+                        bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
                         async with service._apply_to_target(scope, validation, request.sections, assigned, player_refs,
                                 bases=bases, request=request) as (ctx, receipts):
                             await history.append(scope, WorldSnapshotMetadata(ref=assigned, parent=base.snapshot_head,
@@ -555,7 +556,8 @@ class AssignedPublicationTests(unittest.TestCase):
     def test_existing_player_conflict_keeps_competing_publication_after_head_moves(self):
         from app.application.patch.registry.sectionRegistry import SectionRegistry
         from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
-        from app.application.worldSnapshot.service.worldSnapshotService import SnapshotCasConflict, WorldSnapshotService
+        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+        from app.application.worldSnapshot.service.snapshotAttemptErrors import SnapshotCasConflict
         from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation
 
         async def check():
@@ -580,8 +582,8 @@ class AssignedPublicationTests(unittest.TestCase):
                 request = attempt_request(op, base, (head,))
                 with self.assertRaises(SnapshotCasConflict) as error:
                     async with commits.transaction(op) as scope:
-                        validation = await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await service._load_pinned_bases(validation, scope=scope.read_scope, source_bases={})
+                        validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
+                        bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
                         async with service._apply_to_target(scope, validation, request.sections, snapshot, (target,),
                                 bases=bases, request=request) as (ctx, receipts):
                             # Only the tentative world CAS needs a persisted target.
@@ -664,8 +666,8 @@ class AssignedPublicationTests(unittest.TestCase):
                     (PlayerHeadExpectation(player_uid=parent.player_uid, expected_head=parent),))
                 await operations.claim_publication(OperationKind.SNAPSHOT_APPLY, "next", "w1", "a"*64, "b"*64)
                 async with commits.transaction("next") as scope:
-                    validation = await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=())
-                    bases = await service._load_pinned_bases(validation, scope=scope.read_scope, source_bases={})
+                    validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
+                    bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
                     async with service._apply_to_target(scope, validation, request.sections, snapshot, (player,),
                             bases=bases, request=request) as (ctx, receipts):
                         await service._append_metadata(ctx, 2, STAMP, receipts, bases=bases)
@@ -708,8 +710,8 @@ class AssignedPublicationTests(unittest.TestCase):
 
                 async def publish():
                     async with commits.transaction(lease.operation_id) as scope:
-                        validation = await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await service._load_pinned_bases(validation, scope=scope.read_scope, source_bases={})
+                        validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
+                        bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
                         async with service._apply_to_target(scope, validation, request.sections, snapshot, (player,),
                                 bases=bases, request=request) as (ctx, receipts):
                             receipts = (SectionApplyReceipt(section_key="test.holds", changed=(), states=(),
@@ -791,9 +793,9 @@ class AssignedPublicationTests(unittest.TestCase):
                     heads = (PlayerHeadExpectation(player_uid="p1", expected_head=player_parent),)
                     request = attempt_request("candidate", expected, heads)
                     async with commits.transaction("candidate") as scope:
-                        validation = await service._validate_sections(request, scope=scope.read_scope, resolved_dependencies=())
+                        validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
                         with self.assertRaises(PublicationInfrastructureError) as caught:
-                            await service._load_pinned_bases(validation, scope=scope.read_scope, source_bases={})
+                            await service._bases.load(validation, scope=scope.read_scope, source_bases={})
                         self.assertEqual([(i.snapshot, i.player_index) for i in caught.exception.args[0]],
                             [(old, None)] + ([(player_parent, 0)] if player_parent else []))
                         context = SnapshotApplyContext(validation, new, (player,), scope, target)

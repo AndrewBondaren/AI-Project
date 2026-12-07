@@ -22,21 +22,89 @@
 
 ### Разрешённая декомпозиция двух классов — 2026-12-07
 
-Статус: карта до кода; реализация и независимая приёмка OPEN. Пользователь поручил
+#### Исправление непринятой типизации holder events
+
+Разрешено пользователем «Правим». Owning enum:
+`dataModel/artifacts/lifecycle/holderEventKind.py::ArtifactHolderEventKind`
+с ACQUIRE="acquire", RELEASE="release". Existing ArtifactHolderKind задаёт
+владельца hold, ArtifactStorageEventKind — storage lifecycle; они не заменяют
+этот enum. `ArtifactHolderEventRow.event_kind: ArtifactHolderEventKind`.
+Internal `SqliteArtifactHolderEvents.append(access, scope, template,
+event_kind: ArtifactHolderEventKind) -> None` заменяет bool без второго API.
+
+SQL boundary: existing mapper `_deserialize` вызывает field metadata `from_db`,
+`_serialize` вызывает `to_db`; hooks конкретного поля находятся в holderRows.
+Decode принимает только SQL str и конструирует enum; encode принимает только
+точный enum и возвращает value. Mapper и ScopedSqliteAccess не меняются.
+Ошибки decode/row construction перехватывает existing all_rows/one_row как
+PublicationInfrastructureError с cause. Row post_init проверяет прямое создание;
+chain и append проверяют подменённый event_kind и нормализуют его в existing
+infrastructure error с cause. Нет empty/default при неизвестном статусе.
+
+Consumers: holderEvents chain/append/operation_hold; holderStore template,
+active filtering/release/handoff; catalog seal/delete; lease writer/cancel только
+для ArtifactHolderEventRow. Writer claim events и их строковый SQL не меняются.
+Typed tests/helpers используют enum, raw SQL corruption fixtures сохраняют TEXT.
+SQL schema/history/wire values, guard order, 9 catalog baseline diagnostics OUT.
+Acceptance: exact positive/negative typing; SQLite enum roundtrip обоих значений;
+unknown persisted/forged statuses и cause; sequence/idempotence, reserve/seal,
+cancel/handoff/scoped read/pins. Независимая приёмка holder-раздела остаётся OPEN.
+
+Реализация enum-среза завершена 2026-12-07, передана для независимой сверки.
+В `holderRows.py` применены existing field hooks, `__post_init__` и exact-type
+проверка; общий mapper/ScopedSqliteAccess/SQL schema не изменены. Existing mapper
+обходит hooks при None: row constructor/read post_init и event owner отвергают
+None, SQL поле уже NOT NULL. Прямой to_row на искусственно подменённом None
+сохраняет прежний NULL passthrough; ему не приписывается новая проверка.
+
+Fresh evidence enum-среза:
+- `test_typing`: PASS, positive exact enum и четыре expected negative diagnostics
+  (row/append со строкой либо чужим enum). Explicit holderRows/holderEvents/
+  holderStore/leaseStore Pyright — 0; explicit catalogStore — те же 9 baseline
+  optional-member diagnostics, не исправлялись.
+- Общий прогон `test_holder_event_kind` плюс прежние семь holder/catalog/lease/
+  GC/transition/pin suites: 68 tests, 200.017 s, одна ошибка нового fixture,
+  остальные 67 прошли. Ошибка — release при ещё OPEN admission; существующий
+  SQL guard корректно отказал. Исправлен только fixture через close_preparation.
+- После исправления: `test_holder_event_kind` + `contracts.test_typing` —
+  5 tests PASS, 4.643 s. Новые четыре runtime tests проверяют enum roundtrip
+  обоих статусов в SQLite, TEXT storage, sequence/idempotence, unknown persisted
+  status с ValueError cause, direct/forged values и infrastructure TypeError cause.
+  Полный 68-test прогон после fixture-only изменения не повторялся; overlapping
+  результаты не суммируются и прежний неуспешный прогон не объявляется PASS.
+- SQL тесты потребовали разрешённого расширенного доступа после actual WinError5
+  temporary directory. Review запрашивался после каждого patch, ответы queued;
+  по AGENTS это не блокировало работу и не доказывает видимость карточки.
+- Inventory: новый owning enum; holderRows; holderEvents/holderStore/catalogStore/
+  leaseStore (только holder rows); gc/drain test consumers; два typing fixtures;
+  новый storage/artifacts/test_holder_event_kind.py. Writer claim event_kind и
+  его encode/decode/SQL/guards не изменены. Независимая приёмка по-прежнему OPEN.
+
+Implementation clarifications: HolderEvents is stateless; its static methods take
+the same borrowed ScopedSqliteAccess as their first argument, rather than storing
+it in a constructor. It has no imports from catalog, leases or holders and no UOW.
+Composition validation preserves generic S/D/T bounds; admission/build_apply keep
+S, claim keeps T, and SnapshotSectionApplication[D: BaseModel] keeps
+SectionRegistry[D] and SectionRefused[D] diagnostics. The same context builder
+instance creates validation and apply contexts: its producer identity is retained.
+The CAS exception has one definition shared by producers and commitScope.
+Tests retain service ordering assertions, alongside tests of the extracted jobs.
+
+Статус: оба внутренних переноса реализованы; независимая приёмка OPEN. Пользователь поручил
 «Правь оба кейса». Это внутренний extraction без изменения публичных контрактов,
 errors или порядка effects. Реализованный 01A и current-result bounds сохраняются.
 
 | Existing метод / ответственность | Целевой владелец, зависимости и typed граница | Критерий проверки |
 | --- | --- | --- |
-| Holders `_key/_chain/_append/_operation_hold`: identity и event sequence | Новый `db/repositories/sqlite/artifacts/holderEvents.py`, `SqliteArtifactHolderEvents(access: ScopedSqliteAccess)`. `chain(scope: CommitReadScope \| CommitScope, artifact_id: EntityUid) -> tuple[ArtifactHolderEventRow, ...]`; `append(scope: CommitScope, template: ArtifactHolderEventRow, acquire: bool) -> None`; `operation_hold(scope: CommitScope, artifact_id: EntityUid, lease: OperationLeaseRef) -> None`; private key. Existing validation/infrastructure/SQL errors без нового mapping | Один владелец механизма для holders, catalog reserve/seal/mark_deleted, lease writer/cancel; borrowed scope, без UOW/commit, без delegates старых private primitives |
+| Holders `_key/_chain/_append/_operation_hold`: identity и event sequence | Новый `db/repositories/sqlite/artifacts/holderEvents.py`, stateless `SqliteArtifactHolderEvents`. Static `chain(access: ScopedSqliteAccess, scope: CommitReadScope \| CommitScope, artifact_id: EntityUid) -> tuple[ArtifactHolderEventRow, ...]`; `append(access: ScopedSqliteAccess, scope: CommitScope, template: ArtifactHolderEventRow, event_kind: ArtifactHolderEventKind) -> None`; `operation_hold(access: ScopedSqliteAccess, scope: CommitScope, artifact_id: EntityUid, lease: OperationLeaseRef) -> None`; private key. Existing validation/infrastructure/SQL errors без нового mapping | Один владелец механизма для holders, catalog reserve/seal/mark_deleted, lease writer/cancel; borrowed scope, без UOW/commit, без delegates старых private primitives |
 | Holders `_hydrate/_template/_current/_holders`, public methods, `_release_pin` | Остаются `SqliteArtifactHolders`: typed holder interpretation/admission и прежние зависимости scopes/operations/artifacts/history/stage_drain плюс internal events с тем же access | Exact-fence read после полной validation; all-fence observation/cancel, future/broken/orphan faults, preflight всех targets, drain и executionPins→release_pin неизменны |
 | `WorldSnapshotService.__init__`: binding/registry checks | Internal `service/snapshotComposition.py`: `validate_snapshot_composition(registry: SectionRegistry[D], request_codec: PatchSetCodec[S], publication_binding: PublicationResultBinding[T], operations: IOperationStore[T]) -> None`; прежние TypeError/ValueError | Exact shared registry/binding/record, closed diagnostic roster; service constructor signature сохранена |
 | `_admit_and_claim`: request validation/fingerprint/error mapping | Reuse `SnapshotRequestValidator[S]` с `admit(request: PatchSet[S]) -> tuple[PatchSet[S], RevisionHex]`; прежние SnapshotPublicError/cause. Service вызывает admission, затем claim | Validation до fingerprint/claim; malformed/classification/infrastructure cases и broad fingerprint catch сохраняются |
 | `_claim_publication`: input validation, mismatch и terminal interpretation | Новый `service/snapshotPublicationAdmission.py`, `SnapshotPublicationAdmission[T](binding: PublicationResultBinding[T], operations: IOperationStore[T])`; `claim(operation_id: EntityUid, world_uid: EntityUid, preparation_fingerprint: RevisionHex, request_fingerprint: RevisionHex) -> PublicationOwner \| T` async | Точный T; mismatch identity, busy, cancelled, foreign terminal; replay до target reads; прежние errors и cause |
-| `_validate_sections`: dependency checks, handler validation и diagnostic aggregation | Новый `validation/snapshotSectionValidation.py`, `SnapshotSectionValidation[D](registry: SectionRegistry[D], contexts: SnapshotAttemptContextBuilder, dependencies: SnapshotPreparedDependencyValidator)`; `validate(request: PatchSet[S], *, scope: CommitReadScope, resolved_dependencies: tuple[SectionDependency, ...]) -> SnapshotValidationContext` async | Reuse builders/validators/collector; прежние category precedence, diagnostic order, refusal carrier; assert_bound до каждого handler |
+| `_validate_sections`: dependency checks, handler validation и diagnostic aggregation | Новый `validation/snapshotSectionValidation.py`, `SnapshotSectionValidation[D](registry: SectionRegistry[D], contexts: SnapshotAttemptContextBuilder[D], dependencies: SnapshotPreparedDependencyValidator)`; `validate[S: DomainSection](request: PatchSet[S], *, scope: CommitReadScope, resolved_dependencies: tuple[SectionDependency, ...]) -> SnapshotValidationContext` async | Reuse builders/validators/collector; прежние category precedence, diagnostic order, refusal carrier; assert_bound до каждого handler |
 | `_load_pinned_bases`: exact read, dedup и missing aggregation | Новый `service/snapshotPinnedBaseReader.py`, `SnapshotPinnedBaseReader(history: ISnapshotHistoryStore)`; `load(validation: SnapshotValidationContext, *, scope: CommitReadScope, source_bases: Mapping[SnapshotRef, SnapshotEnvelope]) -> Mapping[SnapshotRef, SnapshotEnvelope]` async | Immutable mapping, exact identity, missing indices/order, прежний infrastructure normalization |
 | `_apply_to_target`: target/participant/provenance construction | Reuse `SnapshotAttemptContextBuilder.build_apply(scope: CommitScope, validation: SnapshotValidationContext, sections: tuple[DomainSection, ...], snapshot: WorldSnapshotRef, players: tuple[PlayerSnapshotRef, ...], *, bases: Mapping[SnapshotRef, SnapshotEnvelope], request: PatchSet[S]) -> SnapshotApplyContext` | Existing validation/source identity и participant checks, publication UID creation; прежние ValueError/infrastructure errors |
-| `_apply_to_target`: один handler apply и immediate receipt validation | Новый `service/snapshotSectionApplication.py`, `SnapshotSectionApplication(registry: SectionRegistry, contexts: SnapshotAttemptContextBuilder, receipts: SnapshotReceiptValidator)`; `apply(section: DomainSection, section_index: int, context: SnapshotApplyContext, bases: Mapping[SnapshotRef, SnapshotEnvelope], request: PatchSet[S]) -> SectionApplyReceipt` async | Existing handler dispatch и SectionHandlerContractError normalization; refusal carrier; C2 до следующего handler. Service сохраняет порядок секций и yield |
+| `_apply_to_target`: один handler apply и immediate receipt validation | Новый `service/snapshotSectionApplication.py`, `SnapshotSectionApplication[D](registry: SectionRegistry[D], contexts: SnapshotAttemptContextBuilder[D], receipts: SnapshotReceiptValidator)`; `apply[S: DomainSection](section: DomainSection, section_index: int, context: SnapshotApplyContext, bases: Mapping[SnapshotRef, SnapshotEnvelope], request: PatchSet[S]) -> SectionApplyReceipt` async | Existing handler dispatch и SectionHandlerContractError normalization; `_ApplyRefused[D]`; C2 до следующего handler. Service сохраняет порядок секций и yield |
 | `_apply_to_target`: world/player CAS и trace | Новый `service/snapshotPublicationCas.py`, `SnapshotPublicationCas(world: IWorldPublicationStore, players: IPlayerPublicationStore)`; `publish(context: SnapshotApplyContext) -> None` async | World→players по expected order, прежний CasConflictTrace/PENDING и SnapshotCasConflict; outer transaction owner неизменен |
 | `_append_metadata/_append_metadata_and_handoff`: build/append/read/intersection/handoff | Reuse `SnapshotMetadataBuilder.build`; pure `retentionClosure.operation_handoff_refs(envelopes: tuple[SnapshotEnvelope, ...], held: tuple[ArtifactRef, ...]) -> tuple[ArtifactRef, ...]`. Service оставляет вызовы и передачу тех же envelopes; snapshot refs берутся из них | Один build; producer order; inherited/shared/leftover/empty; handoff всегда после read; no CAS после fault |
 
@@ -66,6 +134,49 @@ catalog/transition/pin consumers и admission/claim/typing tests. Провери
 Any/cast/ignore/model_construct для обхода типов. Архитектурный критерий отдельно
 от PASS тестов: изменение validation, target construction, intersection, receipt
 или CAS алгоритма не требует изменения service при прежнем порядке этапов.
+
+#### Фактический итог extraction и проверки — 2026-12-07
+
+- `SqliteArtifactHolderEvents` — 62 строки тела; `SqliteArtifactHolders` — 223.
+  Старые private event primitives удалены, catalog/leases больше не импортируют
+  holderStore ради механизма. GC/drain тестовые перехваты перенесены на events.
+  Pin boundary `_release_pin` сохранена.
+- `WorldSnapshotService` — 54 строки тела: composition wiring, admission→claim,
+  build→append→read→intersection→handoff, section loop, yield→CAS. Semantic jobs
+  указаны в карте; нет compatibility delegates перенесённых методов. Один builder
+  разделяется validation/application jobs; отдельный builder отвергается по producer.
+  CAS exception определён только в snapshotAttemptErrors; commitScope использует его.
+- Generic `S/D/T` проверяются в `tests/typing/snapshotCore/currentResultBounds.py`.
+  Runtime roster registry имеет `type[BaseModel]`, поэтому collector проверяет
+  допустимость issue, а `list[D]` сохраняет тип проверенных handler diagnostics для
+  `_SnapshotValidationRefused[D]`. Проверки выполняются в прежнем порядке, без casts.
+- Holder/catalog/lease/GC/transition/pin: 64 tests PASS, 194.182 s — suites
+  `test_scoped_held`, `test_publication_drain_boundary`, `test_leases`, `test_gc`,
+  `test_transition_drain`, `spatial_pack.test_execution_pins`,
+  `spatial_pack.test_manifest_pin_retention`.
+- Snapshot scoped-held/receipt/atomicity/attempt/drain/lease/claim/current-binding:
+  72 tests PASS, 114.476 s. Это восемь suites из snapshotCore: storage.artifacts
+  test_scoped_held/test_publication_drain_boundary/test_leases; contracts
+  test_receipt_facts/test_publication_current_binding; storage.publication
+  test_atomicity/test_attempt_transaction/test_claim_mapping.
+- Admission/typing/receipt/Lifecycle snapshot validation: 32 tests PASS, 3.226 s.
+  После добавления двух новых tests на service sequencing/caller failure и foreign
+  producer: receipt_facts + typing повторно 17 tests PASS, 3.219 s. Проверяют сам
+  service, а не только jobs. Счётчики пересекающихся прогонов не суммируются.
+- Project valid Pyright и explicit holderEvents/holderStore/leaseStore/service —
+  0 errors; Lifecycle nodes positive config — 0 errors. `test_typing` сверяет
+  также точные expected negative diagnostics. Backend/commit не запускались.
+- Explicit catalogStore показывает 9 прежних reportOptionalMemberAccess в `_lease`:
+  восстановленная допатчевая версия в памяти даёт те же 9. Локальная `refuse()`
+  всегда raises, но аннотирована `None`; экспериментальная аннотация `Never`
+  только в памяти даёт 0. Этот отдельный долг НЕ исправлен в текущем пакете.
+- Runtime SQLite тесты выполнены с разрешённым расширенным доступом после WinError5
+  на temporary directory. Первый объединённый ограниченный прогон без результата
+  прерван и не учитывается как PASS.
+- После каждого patch запрошен Codex review; ответы queued относятся к открытию
+  панели и не устанавливают видимость карточки. По актуальному AGENTS.md работа
+  продолжена без ожидания. Независимая архитектурная приёмка остаётся OPEN;
+  public apply, 01B/C/D, Stage2 и production DAG wiring не реализованы этим пакетом.
 
 Existing `app.application.artifacts.contracts.holderPort.IArtifactHolders.handoff(scope:CommitScope, lease:OperationLeaseRef, snapshots:tuple[SnapshotRef,...], retained_refs:tuple[ArtifactRef,...])->None` — async. Concrete `app.db.repositories.sqlite.artifacts.holderStore.SqliteArtifactHolders` заимствует scope, приобретает каждому snapshot holds его metadata closure и снимает только перечисленные operation holds. Собственного commit нет.
 
