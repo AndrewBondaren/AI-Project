@@ -18,6 +18,8 @@ from app.application.publication.errors import PublicationInfrastructureError, U
 from app.dataModel.artifacts.lifecycle.lease import StagingReservation
 from app.dataModel.artifacts.references import ArtifactKind, ArtifactRef
 from app.storage.artifacts.blobRead import read_verified_file
+from app.application.artifacts.verificationErrors import ArtifactContentUnavailable
+from app.dataModel.artifacts.verification import ArtifactVerificationCode
 
 
 class ContentAddressedBlobBackend(ReadableBlobBackend):
@@ -90,15 +92,23 @@ class ContentAddressedBlobBackend(ReadableBlobBackend):
             finally:
                 os.close(fd)
 
-    def _verify(self, path: Path, ref: ArtifactRef) -> None:
+    def _verify(self, path: Path, ref: ArtifactRef, *, publication: bool = False) -> None:
         self._contained(path)
         digest, size = hashlib.sha256(), 0
         # Windows _commit/fsync requires a writable descriptor, without truncation.
-        with path.open("r+b" if os.name == "nt" else "rb") as stream:
+        try:
+            stream = path.open("r+b" if os.name == "nt" else "rb")
+        except FileNotFoundError as error:
+            if publication:
+                raise ArtifactContentUnavailable(ref, ArtifactVerificationCode.MISSING_CONTENT) from error
+            raise
+        with stream:
             while chunk := stream.read(1024 * 1024):
                 digest.update(chunk)
                 size += len(chunk)
             if size != ref.nbytes or digest.hexdigest() != ref.content_hash:
+                if publication:
+                    raise ArtifactContentUnavailable(ref, ArtifactVerificationCode.CORRUPT_CONTENT)
                 raise PublicationInfrastructureError("missing or corrupt artifact content")
             os.fsync(stream.fileno())
         self._sync_directory(path.parent)
@@ -181,8 +191,11 @@ class ContentAddressedBlobBackend(ReadableBlobBackend):
                         raise ArtifactLiveDrainError("artifact temp cleanup failed") from error
 
     async def verify(self, ref: ArtifactRef) -> None:
-        ref = self._ref(ref)
-        await self._io(lambda: self._verify(self._path(ref), ref))
+        ref = ArtifactRef.model_validate(ref, strict=True)
+        if (ref.kind is not ArtifactKind.BLOB or ref.format_key != self.contract.key
+                or ref.format_version not in self.contract.supported_versions):
+            raise ArtifactContentUnavailable(ref, ArtifactVerificationCode.UNSUPPORTED_FORMAT)
+        await self._io(lambda: self._verify(self._path(ref), ref, publication=True))
 
     async def read_verified(self, ref: ArtifactRef, *, max_bytes: int) -> bytes:
         if type(ref) is not ArtifactRef:

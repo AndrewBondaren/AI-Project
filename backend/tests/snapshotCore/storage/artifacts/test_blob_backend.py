@@ -7,6 +7,8 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from app.application.artifacts.verificationErrors import ArtifactContentUnavailable
+from app.application.artifacts.errors import ArtifactCodecError
 from unittest.mock import patch
 
 from app.application.artifacts.contracts.formatBackend import ArtifactFormatContract
@@ -74,15 +76,15 @@ class BlobBackendTests(unittest.TestCase):
             self.assertEqual(list(path.parent.glob(".tmp-*")), [])
             await restart.delete(self.ref)
             await restart.delete(self.ref)
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaises(ArtifactContentUnavailable):
                 await restart.verify(self.ref)
         run_async(check())
 
     def test_missing_corrupt_existing_hash_and_wrong_descriptor(self):
         async def check():
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaises(ArtifactContentUnavailable):
                 await self.backend.verify(self.ref)
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ArtifactCodecError):
                 await self.backend.write(self.reservation, b"wrong")
             await self.backend.write(self.reservation, self.data)
             path = self.backend._path(self.ref)
@@ -93,9 +95,11 @@ class BlobBackendTests(unittest.TestCase):
                 await self.backend.write(self.reservation, self.data)
             self.assertEqual(path.read_bytes(), b"x" * len(self.data))
             self.assertEqual(list(path.parent.glob(".tmp-*")), [])
-            for changes in ({"format_version": 2}, {"format_key": "other.blob"}, {"nbytes": True}):
-                with self.subTest(changes=changes), self.assertRaises(ValueError):
+            for changes in ({"format_version": 2}, {"format_key": "other.blob"}):
+                with self.subTest(changes=changes), self.assertRaises(ArtifactContentUnavailable):
                     await self.backend.verify(self.ref.model_copy(update=changes))
+            with self.assertRaises(ValueError):
+                await self.backend.verify(self.ref.model_copy(update={"nbytes": True}))
         run_async(check())
 
     def test_stale_fence_and_failure_before_and_after_placement(self):

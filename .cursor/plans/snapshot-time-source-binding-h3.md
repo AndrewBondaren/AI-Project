@@ -1,5 +1,14 @@
 # Snapshot → Time: exact source binding H3
 
+**Actual 2026-12-07:** пользователь принял typed binding/context с условием полного
+trace до реализации; trace предъявлен, координатор подтвердил продолжение.
+Snapshot records/resolver/attempt metadata reuse/context coverage реализованы и
+проверены на SQLite fixtures и typed test participant. Это supersedes прежний
+статус PROPOSED/нет code-go именно Snapshot-среза ниже. Owning Time implementation
+делегирована отдельному исполнителю; совместная Time integration, initial producer
+и generator→Engine не объявлены готовыми. Evidence и ограничение artifact-free
+public composition: `dag-write-nodes-implementation.md`, раздел Actual 2026-12-07.
+
 **H3 — локальный дизайн на готовых SQL-данных ACCEPTED пользователем 2026-11-20.** Приняты row-only SQL защита (§6 Snapshot H3: append-only ограничения, одна BEGIN IMMEDIATE transaction, owning completion/cancellation/unknown lifetime) и fixed-schema v1 initial row (Time H3-D: JSON PublicationTimeState, strict decode, без silent upgrades/нового поля binding). Обязательное условие: exact Q имеет корректное фактическое Time-состояние активного timeline; Time проверяет запись, missing → REQUIRED_STATE_MISSING, без fallback/zero/rebind. Создание initial/branch-point binding и atomic visibility Q вместе с ним вынесены в [TODO верхнего процесса](multidomain-write-input-preparation-todo.md); отсутствие producer не блокирует локальный H3, но блокирует готовность соответствующего сценария. Совместимость producer с initial artifact/start protocol отдельно OPEN; SQL защита не распространяется на artifact bytes. Эта запись приоритетнее исторических PROPOSED/OPEN по данным пунктам ниже. Закрытие локального дизайна H3 не означает runtime readiness, code-go, приёмку H2 или всего IC-1.
 
 2026-11-20. **PROPOSED: точные DTO, signatures и ошибки**, для приёмки Time, координатором DAG и пользователем. Только поправка порядка H3/C2-R1 уже ACCEPTED: source metadata после expected-context checks до всех handler.validate; затем дочитывание остальных bases до apply, reuse в одной попытке. Источники: [C2 §4–5](snapshot-receipt-validation-c2.md), [Time IC-1/H3](time-domain.md), [реестр](interdomain-contract-register.md). Не CODE-GO, не приёмка H2/terminal и не закрытие Snapshot ARCH-0.

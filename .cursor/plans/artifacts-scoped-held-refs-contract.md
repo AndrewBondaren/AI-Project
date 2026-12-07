@@ -22,7 +22,14 @@
 
 ### Разрешённая декомпозиция двух классов — 2026-12-07
 
-#### Исправление непринятой типизации holder events
+#### Исправление типизации holder events — принято пользователем
+
+2026-12-07 пользователь после отчёта holder enum и ссылок ответил
+«ок, принимаю, далее». Принято именно holder enum correction: типизированная
+Python enum chain при неизменном SQLite TEXT. Это документальная фиксация
+принятия пользователем данного исправления, а не независимая приёмка всей
+декомпозиции двух классов или full apply. Координатор начинает сверку actual
+decomposition и цепочки двух классов; их независимая приёмка остаётся OPEN.
 
 Разрешено пользователем «Правим». Owning enum:
 `dataModel/artifacts/lifecycle/holderEventKind.py::ArtifactHolderEventKind`
@@ -48,7 +55,8 @@ Typed tests/helpers используют enum, raw SQL corruption fixtures со�
 SQL schema/history/wire values, guard order, 9 catalog baseline diagnostics OUT.
 Acceptance: exact positive/negative typing; SQLite enum roundtrip обоих значений;
 unknown persisted/forged statuses и cause; sequence/idempotence, reserve/seal,
-cancel/handoff/scoped read/pins. Независимая приёмка holder-раздела остаётся OPEN.
+cancel/handoff/scoped read/pins. Holder enum correction принято пользователем;
+независимая приёмка всей декомпозиции и full apply остаётся OPEN.
 
 Реализация enum-среза завершена 2026-12-07, передана для независимой сверки.
 В `holderRows.py` применены existing field hooks, `__post_init__` и exact-type
@@ -78,7 +86,8 @@ Fresh evidence enum-среза:
 - Inventory: новый owning enum; holderRows; holderEvents/holderStore/catalogStore/
   leaseStore (только holder rows); gc/drain test consumers; два typing fixtures;
   новый storage/artifacts/test_holder_event_kind.py. Writer claim event_kind и
-  его encode/decode/SQL/guards не изменены. Независимая приёмка по-прежнему OPEN.
+  его encode/decode/SQL/guards не изменены. Принятие пользователем enum-среза
+  не закрывает независимую приёмку всей декомпозиции и full apply.
 
 Implementation clarifications: HolderEvents is stateless; its static methods take
 the same borrowed ScopedSqliteAccess as their first argument, rather than storing

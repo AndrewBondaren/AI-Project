@@ -13,12 +13,15 @@ from app.dataModel.validation.diagnostics.runtimeIssueContext import RevisionHex
 from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult
 from app.dataModel.worldSnapshot.results.applyIssues import SnapshotApplyCode, SnapshotApplyRelationIssue
 from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind
+from app.application.worldSnapshot.logging.snapshotLog import SnapshotLifecycleLog
+from app.dataModel.worldSnapshot.events import SnapshotLogActivity, SnapshotLogRecord
 
 
 class SnapshotPublicationAdmission[T: SnapshotApplyResult[BaseModel]]:
     def __init__(self, binding: PublicationResultBinding[T], operations: IOperationStore[T]) -> None:
         self._publication_binding = binding
         self._operations = operations
+        self._log = SnapshotLifecycleLog()
 
     async def claim(self, operation_id: EntityUid,
                                  world_uid: EntityUid, preparation_fingerprint: RevisionHex,
@@ -28,6 +31,15 @@ class SnapshotPublicationAdmission[T: SnapshotApplyResult[BaseModel]]:
         world_uid = TypeAdapter(EntityUid).validate_python(world_uid, strict=True)
         preparation_fingerprint = TypeAdapter(RevisionHex).validate_python(preparation_fingerprint, strict=True)
         request_fingerprint = TypeAdapter(RevisionHex).validate_python(request_fingerprint, strict=True)
+
+        def emit(activity: SnapshotLogActivity, result: T | None = None) -> None:
+            committed = None if result is None else result.committed
+            self._log.emit(SnapshotLogRecord(activity=activity, operation_id=operation_id,
+                world_uid=world_uid, request_fingerprint=request_fingerprint,
+                timeline_id=None if committed is None else committed.world_snapshot.timeline_id,
+                snapshot_id=None if committed is None else committed.world_snapshot.snapshot_id,
+                section_key=None, outcome=None if result is None else result.category))
+
         try:
             claim = await self._operations.claim_publication(OperationKind.SNAPSHOT_APPLY, operation_id, world_uid,
                                                        preparation_fingerprint, request_fingerprint)
@@ -49,14 +61,17 @@ class SnapshotPublicationAdmission[T: SnapshotApplyResult[BaseModel]]:
                 or binding.preparation_fingerprint != preparation_fingerprint):
             raise PublicationInfrastructureError("claim returned another immutable binding")
         if isinstance(claim, PublicationOwner):
+            emit(SnapshotLogActivity.APPLY_STARTED)
             return claim
         record = claim.record
         if record.publication_fingerprint is not None and record.publication_fingerprint != request_fingerprint:
             raise PublicationInfrastructureError("claim returned another request binding")
         if isinstance(claim, PublicationBusy):
+            emit(SnapshotLogActivity.OPERATION_BUSY)
             raise OperationBusyError(operation_id)
         if isinstance(record.terminal, OperationCancelled):
             raise SnapshotOperationCancelledError(record.terminal)
         if type(record.terminal) is not self._publication_binding.result_model:
             raise PublicationInfrastructureError("snapshot operation has an unexpected terminal")
+        emit(SnapshotLogActivity.OPERATION_RECOVERED, record.terminal)
         return record.terminal

@@ -57,6 +57,11 @@ class AcceptedStateReader:
             return StateReadFailure.MISSING_SNAPSHOT
         if not isinstance(metadata, WorldSnapshotMetadata) or metadata.ref != snapshot:
             raise PublicationInfrastructureError("history returned metadata for another snapshot")
+        return self.select_state(metadata, key)
+
+    @staticmethod
+    def select_state(metadata: WorldSnapshotMetadata, key: SectionKey) -> SnapshotResolution:
+        snapshot = metadata.ref
         for entry in metadata.states:
             state = entry.state
             if state.section_key == key:

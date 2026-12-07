@@ -27,7 +27,7 @@ from app.dataModel.worldSnapshot.sections.refs import SectionStateRef, SectionHi
 from app.dataModel.worldSnapshot.sections.retention import SectionStateRetention, SectionHistoryRetention
 from tests.snapshotCore.storage.publication.test_history import KEY, envelope
 from tests.snapshotCore.support.fixtures import STAMP
-from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
 from app.application.publication.errors import PublicationInfrastructureError
 
 
@@ -148,7 +148,7 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
         configuration = CurrentPublicationTests()
         configuration.setUp()
         self.registry = SimpleNamespace(diagnostic_types=frozenset(), resolve=lambda section: None)
-        self.service = WorldSnapshotService(self.registry, None, None, self.history,
+        self.service = SnapshotAttemptSteps(self.registry, None, None, self.history,
             publication_binding=configuration.binding, operations=SimpleNamespace(
                 result_binding=configuration.binding, record_model=configuration.binding.record_model),
             request_codec=mock_request_codec(self.registry))

@@ -177,6 +177,7 @@ class LogConsumer(StrEnum):
 
 @unique
 class LogSink(StrEnum):
+    SNAPSHOT = "world_snapshot/snapshotLifecycle"
     ARTIFACTS = "artifacts/artifactLifecycle"
     CASCADE = "cascade/cascadeLog"
     DAG = "engine/dagExecution"

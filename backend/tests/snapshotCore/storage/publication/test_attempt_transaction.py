@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from app.application.patch.registry.sectionRegistry import SectionRegistry, BoundSectionHandler
 from app.application.publication.errors import PublicationInfrastructureError, UnknownCommitOutcome
 from app.application.worldSnapshot.errors import SnapshotReceiptContractError
-from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
 from app.application.worldSnapshot.service.snapshotAttemptErrors import _SnapshotValidationRefused, _ApplyRefused
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
 from app.dataModel.patch.changes.header import PatchHeader, PatchRef
@@ -67,7 +67,7 @@ class AttemptTransactionTests(unittest.TestCase):
                 registry = Mock(spec=SectionRegistry)
                 registry.diagnostic_types = frozenset({FakeTargetIssue})
                 registry.resolve.return_value = handler
-                service = WorldSnapshotService(registry, world, players, history,
+                service = SnapshotAttemptSteps(registry, world, players, history,
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
                 read = history.read
                 append = history.append

@@ -8,6 +8,7 @@ from app.dataModel.identity.uid import EntityUid
 from app.dataModel.patch.sections.dependency import SectionDependency
 from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation, WorldPublicationRef
 from app.dataModel.worldSnapshot.identity.refs import PlayerSnapshotRef, WorldSnapshotRef
+from app.dataModel.worldSnapshot.reads.sectionSource import SectionSourceBinding
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +19,7 @@ class SnapshotValidationContext:
     resolved_dependencies: tuple[SectionDependency, ...]
     read_scope: CommitReadScope
     admitted_sections: AdmittedSectionView
+    section_sources: tuple[SectionSourceBinding, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

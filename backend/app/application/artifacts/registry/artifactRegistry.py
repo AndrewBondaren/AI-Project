@@ -9,6 +9,8 @@ from app.application.artifacts.contracts.formatBackend import ArtifactBackend, A
 from app.dataModel.artifacts.references import ArtifactFormatKey, ArtifactFormatMetadata, ArtifactRef
 from app.dataModel.patch.values import FormatVersion
 from app.dataModel.artifacts.staging.contentValidation import validate_content_instance
+from app.application.artifacts.verificationErrors import ArtifactContentUnavailable
+from app.dataModel.artifacts.verification import ArtifactVerificationCode
 
 
 class ArtifactFormatRegistryBinding:
@@ -35,7 +37,10 @@ class ArtifactFormatRegistryBinding:
                 raise ValueError("artifact does not match the registered format")
 
         async def verify(ref: ArtifactRef) -> None:
-            check(ref)
+            ArtifactRef.model_validate(ref, strict=True)
+            if (ref.format_key != contract.key or ref.kind is not contract.kind
+                    or ref.format_version not in contract.supported_versions):
+                raise ArtifactContentUnavailable(ref, ArtifactVerificationCode.UNSUPPORTED_FORMAT)
             await backend.verify(ref)
 
         async def delete(ref: ArtifactRef) -> None:
@@ -88,7 +93,10 @@ class ArtifactFormatRegistryBinding:
         return content
 
     async def verify(self, ref: ArtifactRef) -> None:
-        self.metadata(ref.format_key)
+        ref = ArtifactRef.model_validate(ref, strict=True)
+        metadata = self._metadata.get(ref.format_key)
+        if metadata is None or ref.format_version not in metadata.supported_versions:
+            raise ArtifactContentUnavailable(ref, ArtifactVerificationCode.UNSUPPORTED_FORMAT)
         await self._verify[ref.format_key](ref)
 
     def validate(self, ref: ArtifactRef) -> None:

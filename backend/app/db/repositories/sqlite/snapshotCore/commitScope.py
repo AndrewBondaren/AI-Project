@@ -1,7 +1,7 @@
 """Publication transaction lifecycle; mechanisms live in shared SQLite owners."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, AbstractAsyncContextManager
 
 from app.application.worldSnapshot.service.snapshotAttemptErrors import SnapshotCasConflict
@@ -30,7 +30,7 @@ class SqlitePublicationCommitStore:
             pass
 
     @asynccontextmanager
-    async def _transaction(self, operation_id: EntityUid | None, write: bool) -> AsyncIterator[CommitScope]:
+    async def _transaction(self, operation_id: EntityUid | None, write: bool) -> AsyncGenerator[CommitScope, None]:
         self.registry.assert_available()
         conn = self._db.main_conn
         if not isinstance(conn, GuardedConnection):
@@ -81,7 +81,7 @@ class SqlitePublicationCommitStore:
         return self._transaction(operation_id, True)
 
     @asynccontextmanager
-    async def read_scope(self, existing_scope: CommitReadScope | None = None) -> AsyncIterator[CommitReadScope]:
+    async def read_scope(self, existing_scope: CommitReadScope | None = None) -> AsyncGenerator[CommitReadScope, None]:
         if existing_scope is not None:
             self.registry.check(existing_scope)
             yield existing_scope

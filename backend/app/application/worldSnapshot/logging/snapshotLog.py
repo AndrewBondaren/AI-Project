@@ -1,13 +1,13 @@
 """Snapshot lifecycle events through the shared logging facade, without local sinks."""
 
-import logging
-from app.core.logging.contracts import UnknownLogConsumerError
+from app.core.logging.contracts import LogConsumer
+from app.core.logging.consumers import get_consumer_logger
 
 from app.core.logLevel import LogLevel, to_logging_level
 from app.dataModel.worldSnapshot.events import SnapshotLogActivity, SnapshotLogRecord
 
 
-_LOGGER = logging.getLogger("app.snapshot")
+_LOGGER = get_consumer_logger(LogConsumer.RUNTIME_SNAPSHOT_LOG)
 _LEVELS: dict[SnapshotLogActivity, LogLevel] = {
     SnapshotLogActivity.APPLY_STARTED: LogLevel.DEBUG,
     SnapshotLogActivity.APPLY_COMMITTED: LogLevel.INFO,
@@ -37,8 +37,6 @@ class SnapshotLifecycleLog:
         try:
             _LOGGER.log(level, "snapshot | %s | operation_id=%s",
                         record.activity.value, record.operation_id, extra=fields)
-        except UnknownLogConsumerError:
-            raise
         except Exception:
             # Best effort only: no retry, secondary error event or state change.
             return

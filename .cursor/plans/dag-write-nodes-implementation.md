@@ -1,5 +1,254 @@
 # Реализация нод записи: Time, настройки Time, Lifecycle
 
+## Продолжение: artifact-bearing public apply и joint Time, 2026-12-07
+
+Новое прямое поручение пользователя: «Нужно закрыть Time-интеграция и
+artifact-bearing маршрут». Прежняя artifact-free граница ниже больше не
+достаточна как итог. Time реализует отдельный owning исполнитель; Snapshot
+продолжает свой public apply и protected artifact verification.
+
+Реализована closed test composition `tests/snapshotCore/support/artifactApply.py`:
+S=FakeSection, D=FakeTargetIssue, T=SnapshotTestResult; existing header.artifacts,
+реальный stager.stage(bytes)/finish_preparation, SQL holders/history/transactions.
+Operation-held ref проходит verify под existing GC guard, metadata retention
+closure, непустой handoff, CAS, terminal, commit. Snapshot-held ref повторно
+использует immutable published hold без копирования в staging; replay не проверяет
+bytes и не читает target. Новые production union/Engine registration не добавлены.
+
+Исправлен actual bug pretransaction verification: owning typed unavailable теперь
+собирается в стабильном порядке и сохраняется как REJECTED только после confirmed
+rollback publication scope; target reads/handlers не вызываются. IO/invariant/
+unknown/cancellation не превращаются в ARTIFACT_UNAVAILABLE. Integration + прежний
+public apply + typing gate: 15 tests PASS (67.897s); после добавления агрегации
+unavailable и missing-hold/unsupported: 8 artifact-bearing tests PASS (52.618s).
+Пересекающиеся запуски не суммировать; расширенные unknown/cancel проверки продолжаются.
+
+Отдельно воспроизведена гонка cancel после verify: existing cancel снимал holds
+живого APPLYING owner. Требование `docs/tz_world_snapshot.md:631–637` не позволяет
+считать отсутствие marker доказательством quiescence. После согласования с
+координатором в `SqliteArtifactLeases.cancel` добавлены existing OperationBusyError
+guards APPLYING/RECOVERY_REQUIRED до _close и повторно перед release. Новых phases,
+API или recovery нет; terminal return предшествует guards. Concurrent public test
+проверяет оба окна (cancel после claim и claim между двумя cancel transactions),
+сохранность holds/GC и terminal replay. Replay выявил стирание concrete result
+при `OperationRecord.model_validate` в `ArtifactStagingService.cancel`: теперь
+используется existing `ledger.result_binding.record_model`.
+Concurrent regression + lease/staging suites: 32 tests PASS (47.659s), включая
+pre-claim cancel/drain. Explicit Pyright runtime + artifact test composition/tests:
+0 errors/0 warnings. Финальный artifact-bearing public suite: 10 tests PASS
+(68.105s), включая unknown rollback, cancel после actual commit и обе гонки
+durable cancel; повторяющиеся сценарии с предыдущими runs не суммируются.
+Команда из backend: `.venv/Scripts/python.exe -m unittest tests.snapshotCore.storage.publication.test_artifact_apply`.
+Эти fixes не означают принятия retention-only дельты ниже.
+
+Поздняя регрессия existing `test_claim_mapping` после cancel guard исправлена:
+прежний тест незаконно ожидал отмену после claim. Теперь отдельно проверяются
+PREPARING/READY cancel и replay с отсутствующим request fingerprint, а также
+APPLYING→busy с сохранением existing fingerprint, всей operation record и
+реального staged hold/GC protection. Mismatched request/preparation bindings
+по-прежнему проверяются как typed REJECTED без mutation. Existing-fingerprint
+cancelled terminal не конструируется искусственно: текущий lifecycle не даёт
+его без отдельного quiescence/recovery пути. Claim mapping + обе cancel race
+windows: 4 tests PASS (15.805s); после явных type narrowings claim mapping:
+3 tests PASS (7.285s), Pyright этого файла 0 errors/0 warnings. Broad93 gate
+независимого reviewer здесь не повторялся и не объявляется заново зелёным.
+
+Retention-only admission остаётся OPEN до согласования конкретной дельты:
+existing holders() — наблюдение, mutable retention hold не lifetime proof;
+existing acquire проверяет lease/nonterminal, но не CLOSED/APPLYING/sealed.
+Координатору передан exact trace и рекомендуемая owning atomic protection+
+verification дельта под общим GC guard. До решения её семантика не меняется;
+operation/snapshot integration продолжается независимо. Это не итоговая приёмка
+всего artifact-bearing маршрута.
+
+Отдельно исправлено подтверждённое Pylance deprecated overload warning:
+`SnapshotAttemptSteps._apply_to_target`, `SqlitePublicationCommitStore._transaction`
+и `read_scope` аннотированы `AsyncGenerator[YieldType, None]` вместо AsyncIterator.
+Источник warning: installed typeshed `contextlib.pyi:113–117`; runtime decorator,
+consumer AbstractAsyncContextManager, rollback/cancellation body не изменялись.
+Targeted Pyright для этих runtime файлов: 0 errors/0 warnings.
+
+## Actual: ограниченная публичная сборка Snapshot, 2026-12-07
+
+Статус ниже уточняет исторический preflight: `WorldSnapshotService.apply` реализован.
+Прежние внутренние стадии перенесены в `SnapshotAttemptSteps[S,D,T]`; публичный
+сервис получает обязательные `steps`, `commits`, `holders`, `verification`,
+`expected_context`. Последний — внутренний Snapshot Protocol, реализованный
+SQLite adapter; application не импортирует db. Новых DAG-нод и production
+registration нет. Это implementation evidence ограниченного среза, не приёмка N5.
+
+H3 typed binding/context принят пользователем; полный actual/target trace передан
+координатору до runtime-правок, продолжение подтверждено. Реализованы strict
+source records/faults, exact-publication resolver, attempt metadata cache,
+required-source coverage и передача binding в validation context. Guard, source
+и remaining bases используют validated envelope одного attempt по exact ref.
+Это reuse на уровне application, не обещание одного физического SQL read:
+внутренние SQLite integrity reads сохраняются. Published dependencies проверяют
+full-ref membership выбранной world/player base, включая inherited refs.
+Повреждённый DTO/canonical decode получает typed metadata fault; существующие
+storage integrity/IO exceptions сохраняют инфраструктурный transport.
+
+Принятая Artifacts delta реализована в existing `verify(ref, holder)`:
+`ArtifactVerificationFailure(ref, holder, code)` и owning typed carrier;
+success `VerifiedArtifactRef` неизменен. Snapshot mapping принимает только этот
+carrier с совпадающими ref/holder. Missing read-open, known size/hash mismatch,
+unsupported format отделены от permission/device/fsync/invariant/cancellation.
+Retention-only atomic admission не добавлен.
+
+Публичный apply экспонирован только тестовой closed composition
+`tests/snapshotCore/support/publicApply.py`: S = `PublicTestSections`
+(`ArtifactFreeSection | SecondArtifactFreeSection`), D = `FakeTargetIssue`,
+T = `SnapshotTestResult` из existing concrete result binding fixture.
+`ArtifactFreePatch` реально
+отвергает непустой `header.artifacts` при structural admission до claim.
+Реальные SQLite transaction/operation/history/publication/holders используются
+с typed test handlers; production union, PatchHeader и Engine не менялись.
+Artifact-bearing public apply, nonempty input-artifact protection/retention
+этими тестами НЕ приняты; отдельные verification/handoff component tests не
+являются доказательством этого пути.
+
+Подтверждены public commit/replay без target reads, validation/apply refusal,
+CAS conflict, immediate C2 stop, rollback до refusal persistence, unknown и
+cancellation без ложного результата, source fault до handlers. Terminal пишется
+после CAS внутри transaction; COMMITTED лог — после confirmed commit. Общий
+logging facade направляет `app.snapshot` в `world_snapshot/snapshotLifecycle`;
+replay даёт RECOVERED, сбой доставки лога не меняет durable result.
+
+Проверки (пересекающиеся запуски не суммировать): public apply + claim mapping +
+atomicity — 28 passed; section sources + attempt transaction + snapshot admission +
+receipt facts + lifecycle validation — 38 passed; verification failure + staging —
+18 passed; blob backend — 7 tests OK, 1 skipped. Typing gate passed; explicit
+Pyright для public test composition/source context — 0 errors. Ранее широкий
+запуск model architecture checks имел 5 subcase failures по existing imports
+и docstring `__init__`; полного зелёного repository suite не заявляем.
+
+Воспроизведение public evidence из `backend`:
+`.venv/Scripts/python.exe -m unittest tests.snapshotCore.storage.publication.test_public_apply tests.snapshotCore.storage.publication.test_claim_mapping tests.snapshotCore.storage.publication.test_atomicity`.
+Typing: `.venv/Scripts/python.exe -m unittest tests.snapshotCore.contracts.test_typing`;
+fixture typing: `node ../node_modules/pyright/index.js tests/snapshotCore/support/publicApply.py tests/snapshotCore/contracts/test_source_context.py`.
+
+Остаток: owning Time handler/reader/writer и совместные проверки — отдельный
+исполнитель Time; initial producer, branch/attach и generator→Engine вне среза.
+Artifact-bearing production registration ждёт owning protection решения.
+Следующие исторические записи не отменяют этот actual status и не расширяют
+объём подтверждённой интеграции.
+
+## Публичная сборка Snapshot — разрешённый срез 2026-12-07
+
+Пользователь разрешил: «Делай публичную сборку, только пока зона
+отвественности ограничена, у нас нет полного пути в engine от генератора».
+Это code-go реализации `IWorldSnapshotApply[S,T].apply(PatchSet[S]) -> T`
+в existing `WorldSnapshotService` и его composition, а не generator→Engine
+end-to-end, production root workflow или закрытие N5. Координация текущего
+среза: чат `01a250e0-2661-7b62-b40e-c91e0ce46841` по поручению пользователя.
+Разрешение приоритетнее прежнего запрета полного apply ниже, но не означает
+принятия новых контрактов 01B/C/D. Принятые 01A и holder enum сохраняются.
+
+Порядок остаётся из `docs/tz_world_snapshot.md` и общей карты: admission/
+fingerprint → claim/exact replay до target reads → owning artifact verification/
+protection → transaction → expected checks → source/dependency binding и
+fingerprint → admitted view → все validate → remaining pinned bases →
+apply/immediate C2 → metadata append → held → intersection → handoff → CAS →
+record_terminal → confirmed commit → exact T. Refusal persistence — только
+после confirmed rollback; unknown и invocation cancellation не превращаются
+в business refusal/retry. Durable cancellation сохраняет отдельный carrier.
+
+Existing компоненты для соединения: SnapshotPublicationAdmission,
+SnapshotSectionValidation, SnapshotPinnedBaseReader, SnapshotSectionApplication,
+SnapshotPublicationCas, общий SnapshotAttemptContextBuilder и existing helpers
+WorldSnapshotService. IPublicationCommitStore/SqlitePublicationCommitStore владеет
+transaction; IOperationStore[T] — claim/terminal/refusal; IArtifactHolders —
+scoped held lookup/handoff. Эти внутренние стадии не становятся DAG-нодами.
+Constructor должен сохранить общий concrete result binding, registry/codec и
+одну transaction-bound базу всех участников; новый обходной API не разрешён.
+
+Preflight: публичного apply в WorldSnapshotService пока нет. Для 01B сохраняются
+принятые решения H3 и отдельно proposed DTO/signatures из
+`snapshot-time-source-binding-h3.md`; AcceptedStateReader не подменяет полную
+source binding цепочку. Для 01C существующие read/CAS ports не доказывают
+branch ancestry: WorldPublicationRef прямо оставляет это publication guard.
+Для 01D ArtifactStagingService.verify(ref, holder) уже реализован; existing
+typed input path — DomainSection.patches → PatchData.header →
+PatchHeader.artifacts: tuple[ArtifactRef, ...]. Новый producer API не требуется
+по одному лишь отсутствию refs непосредственно на DomainSection.
+Missing sealed/held в verify сейчас ValueError; нельзя blanket catch
+смешивать с IO/invariant failures. Полнота declared roster/holder mapping, expected
+verification failures и authoritative branch evidence предъявлены координатору
+отдельно; новые междоменные контракты этим текстом не утверждаются.
+
+Приёмка через публичный apply и реальные storage/transaction participants
+выбранной closed test composition: committed/exact replay, validation/apply
+refusals, CAS conflict, немедленная C2 остановка, empty/nonempty handoff,
+rollback-before-refusal, unknown/cancel и exact S/D/T typing. Spy-only evidence
+не заменяет физическую publication. На этой записи runtime ещё не изменён,
+новые проверки не выполнены; Engine, generator, Pack/Source workflows OUT.
+
+### Локальный компонент 01C — 2026-12-07
+
+Реализован `db/repositories/sqlite/snapshotCore/expectedContext.py::
+SqliteSnapshotExpectedContext(world: SqliteWorldPublicationStore,
+players: IPlayerPublicationStore, history: ISnapshotHistoryStore)`:
+`assign(PatchSet[S], scope: CommitReadScope) -> SnapshotAssignedTarget`.
+Ответственность — read-only expected checks, ordered relation diagnostics,
+проверка next turn по exact parent metadata и назначение refs/UTC stamp.
+Критерий отказа — mismatch до allocation; missing/corrupt parent остаётся
+infrastructure failure. Reads используют caller scope; commit/claim/handlers
+не вызываются. SQLite-specific размещение сохраняет existing deferred branch/
+attach в `worldPublicationValidation`; нового generic запрета веток нет.
+
+`application/worldSnapshot/service/snapshotAssignedTarget.py` — frozen
+application-only результат с world/player refs, CreatedAtUtc и immutable
+mapping уже проверенной parent metadata для reuse в existing pinned-base reader.
+Он не новый public port, не DAG DTO и не evidence принятого source binding.
+
+`test_expected_context.py`: четыре real SQLite tests проверяют headless
+allocation без writes, next turn/parent reuse, aggregation нескольких conflicts
+до history lookup, отличие invalid turn от missing parent. Existing adapter при
+чтении player дополнительно перечитывает world metadata для integrity; нулевой
+повторный IO доказан только для полностью заполненного application bases cache,
+не объявляется новой гарантией внутреннего SQL adapter.
+Команда из backend: `.venv/Scripts/python.exe -B -m unittest
+tests.snapshotCore.storage.publication.test_expected_context
+tests.snapshotCore.contracts.test_typing -q` — 5 PASS, 9.125 s.
+Explicit Pyright двух новых production modules — 0 errors. Первый runtime
+запуск получил WinError 5 на temp DB; разрешённый повтор выявил неверный test
+assertion (не учтён internal world read), исправлен только assertion/reuse check.
+
+Публичный apply пока не соединён. H3 DTO/context и typed verification failure
+остаются предложенными; retention-only admission не добавлен. Readiness boundary
+должен быть проверен composition до регистрации публичного target: нельзя
+предлагать универсальный apply с silent skip, fake ARTIFACT_UNAVAILABLE либо
+runtime fallback вместо ещё неподдержанной protection/source цепочки.
+Этот компонент и его tests не закрывают full apply или N5.
+
+### Snapshot logging — отдельное исправление 2026-12-07
+
+По поручению пользователя исправлен route existing `app.snapshot` consumer:
+новый LogSink.SNAPSHOT = `world_snapshot/snapshotLifecycle`, route больше не
+ведёт в core/runtime. SnapshotLifecycleLog получает logger через existing
+get_consumer_logger; handlers/sinks сам не создаёт. Delivery exceptions,
+включая UnknownLogConsumerError, не меняют уже полученный результат; malformed
+typed event по-прежнему отклоняется до delivery.
+
+Existing SnapshotPublicationAdmission подключает emitter после проверки claim:
+owner → APPLY_STARTED/DEBUG, busy → OPERATION_BUSY/DEBUG, checked terminal T →
+OPERATION_RECOVERED/INFO с fingerprint/world/snapshot correlation. Replay не
+пишет APPLY_COMMITTED. Новых transaction или retry в logging нет.
+COMMITTED/refusal/unknown/failure hooks полного apply остаются не подключены:
+их нельзя писать из helper до подтверждённого выхода outer transaction.
+
+`tests.snapshotCore.storage.publication.test_snapshot_logging` проверяет actual
+SQLite claim/replay и actual shared JSON file sink, request_id/fingerprint,
+уровни, отсутствие app.snapshot в runtime sink, неизменность terminal replay
+при OSError/UnknownLogConsumerError и отсутствие повторной эмиссии.
+Адресный прогон logging routes/consumers, snapshot admission, нового теста и
+четырёх existing emitter tests: 45 PASS, 3.284 s; explicit Pyright четырёх
+изменённых production modules: 0 errors. Более широкий прогон 80 tests FAILED:
+пять subtest failures двух AST checks test_models в незатронутых
+admissionReasons.py и artifacts/staging (imports collections.abc/dataclasses/
+copy, docstring в __init__.py). Они не исправлялись и общий PASS не заявлен.
+Это route + доступный admission lifecycle, не полная приёмка Snapshot logging.
+
 ## Незакрытые стыки Snapshot — 2026-12-06
 
 Отдельный архитектурный техдолг DAG: [DAG-SNAPSHOT-01A–D](../../docs/tz_dag_contract_technical_debt.md).

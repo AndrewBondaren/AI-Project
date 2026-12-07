@@ -4,6 +4,13 @@ from app.application.publication.errors import PublicationInfrastructureError
 from app.dataModel.worldSnapshot.diagnostics.receiptContract import ReceiptContractIssue, RECEIPT_CONTRACT_ROSTER
 from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 from app.dataModel.worldSnapshot.errors.publicFault import SnapshotPublicFault
+from app.dataModel.worldSnapshot.diagnostics.sectionSource import SnapshotSourceFault
+
+
+class SnapshotSourceResolutionError(PublicationInfrastructureError):
+    def __init__(self, fault: SnapshotSourceFault) -> None:
+        self.fault = SnapshotSourceFault.model_validate(fault, strict=True)
+        super().__init__(self.fault.code.value)
 
 
 class SnapshotPublicError(Exception):

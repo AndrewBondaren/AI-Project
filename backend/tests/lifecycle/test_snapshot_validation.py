@@ -12,7 +12,7 @@ from app.application.lifecycle.publication.sectionHandler import LifecycleSectio
 from app.application.lifecycle.publication.sectionCodec import LifecycleSectionCodec
 from app.application.lifecycle.publication.sectionPipelineOpenPipeline import LifecycleSectionPipelineOpenPipeline
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
-from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
 from app.application.worldSnapshot.service.snapshotAttemptErrors import _SnapshotValidationRefused
 from app.application.worldSnapshot.contracts.context import SnapshotApplyContext
 from app.dataModel.worldSnapshot.identity.refs import WorldSnapshotRef
@@ -82,7 +82,7 @@ def scenario(*, retry=False, false_effect=False, lifecycle_first=False, guard_ap
         record_model=OperationRecord[MockSnapshotApplyResult], manifest=MOCK_SNAPSHOT_MANIFEST,
         limits=DecodeLimits(max_bytes=1000000, max_nodes=100000, max_depth=100, max_items=10000))
     from app.application.patch.encoding.patchSetCodec import PatchSetCodec
-    service = WorldSnapshotService(registry, None, None, None, publication_binding=publication,
+    service = SnapshotAttemptSteps(registry, None, None, None, publication_binding=publication,
         request_codec=PatchSetCodec(registry, MockPatchSet),
         operations=SimpleNamespace(result_binding=publication, record_model=publication.record_model))
     if guard_apply:

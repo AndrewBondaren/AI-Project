@@ -14,6 +14,8 @@ from app.dataModel.worldSnapshot.identity.publication import WorldPublicationRef
 from app.dataModel.worldSnapshot.identity.refs import PlayerSnapshotRef, SnapshotRef, WorldSnapshotRef
 from app.ids.deterministicIds import runtime_uid
 from app.application.worldSnapshot.contracts.admittedSectionView import AdmittedSectionView
+from app.dataModel.patch.registry.sectionMetadata import SectionKey
+from app.dataModel.worldSnapshot.reads.sectionSource import SectionSourceBinding, SnapshotSectionSource
 
 
 def _immutable(value: object) -> bool:
@@ -26,12 +28,28 @@ def _immutable(value: object) -> bool:
 
 
 class SnapshotAttemptContextBuilder[D: BaseModel]:
-    def __init__(self, *, registry: SectionRegistry[D]) -> None:
+    def __init__(self, *, registry: SectionRegistry[D], source_required_keys: tuple[SectionKey, ...] = ()) -> None:
         self._registry = registry
         self._producer = object()
+        TypeAdapter(tuple[SectionKey, ...]).validate_python(source_required_keys, strict=True)
+        if len(set(source_required_keys)) != len(source_required_keys):
+            raise ValueError("duplicate required source key")
+        for key in source_required_keys:
+            registry.require(key)
+        self._source_required_keys = source_required_keys
+
+    def _check_sources[S: DomainSection](self, request: PatchSet[S], sources: tuple[SectionSourceBinding, ...]) -> None:
+        TypeAdapter(tuple[SectionSourceBinding, ...]).validate_python(sources, strict=True)
+        required = tuple(section.header.key for section in request.sections
+                         if section.header.key in self._source_required_keys)
+        actual = tuple(source.state_ref.section_key if isinstance(source, SnapshotSectionSource)
+                       else source.section_key for source in sources)
+        if actual != required or any(source.query_publication != request.expected_world for source in sources):
+            raise PublicationInfrastructureError("source bindings do not cover the exact admitted request")
 
     def build[S: DomainSection](self, request: PatchSet[S], *, scope: CommitReadScope,
-                                resolved_dependencies: tuple[SectionDependency, ...]) -> SnapshotValidationContext:
+                                resolved_dependencies: tuple[SectionDependency, ...],
+                                section_sources: tuple[SectionSourceBinding, ...] = ()) -> SnapshotValidationContext:
         scope.assert_active()
         type(request).model_validate(request, strict=True)
         if not _immutable(request):
@@ -41,9 +59,10 @@ class SnapshotAttemptContextBuilder[D: BaseModel]:
             raise PublicationInfrastructureError("resolved dependencies must be immutable")
         for section in request.sections:
             self._registry.resolve(section)
+        self._check_sources(request, section_sources)
         view = AdmittedSectionView(request, scope, request.sections, self._producer)
         context = SnapshotValidationContext(request.operation_id, request.expected_world,
-            request.expected_players, resolved_dependencies, scope, view)
+            request.expected_players, resolved_dependencies, scope, view, section_sources)
         view._bind_context(context, producer=self._producer)
         return context
 
@@ -51,6 +70,7 @@ class SnapshotAttemptContextBuilder[D: BaseModel]:
                                        request: PatchSet[S], scope: CommitReadScope) -> None:
         context.admitted_sections.assert_bound(request, scope)
         context.admitted_sections._assert_context(context, producer=self._producer)
+        self._check_sources(request, context.section_sources)
         if (context.read_scope is not scope or context.operation_id != request.operation_id
                 or context.expected_world != request.expected_world or context.expected_players != request.expected_players):
             raise PublicationInfrastructureError("validation context differs from admitted attempt")

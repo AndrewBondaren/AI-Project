@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from app.application.artifacts.verificationErrors import ArtifactContentUnavailable, ArtifactVerificationUnavailable
 from unittest.mock import AsyncMock, create_autospec, patch
 
 from app.application.artifacts.contracts.formatBackend import ArtifactBackend, ArtifactFormatContract
@@ -234,7 +235,7 @@ class ArtifactStagingTests(unittest.TestCase):
                               released[0].artifact_hash), ("op", "world", "a" * 64, None, None))
             self.assertEqual((await self.gc.collect("op", (ref,))).deleted, (ref,))
             self.assertEqual((await self.gc.collect("op", (ref,))).deleted, (ref,))
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaises(ArtifactContentUnavailable):
                 await self.backend.verify(ref)
         run_async(check())
 
@@ -242,13 +243,13 @@ class ArtifactStagingTests(unittest.TestCase):
         async def check():
             ref = await self.stager.stage(self.state.lease, b"prepared")
             self.backend._path(ref).write_bytes(b"corrupt")
-            with self.assertRaises(PublicationInfrastructureError):
+            with self.assertRaises(ArtifactVerificationUnavailable):
                 await self.service.verify(ref, OperationHolder(lease=self.state.lease))
             unknown = ref.model_copy(update={"format_key": RegistryKey[ArtifactFormatRegistry]("unknown")})
             with self.assertRaises(ValueError):
                 await self.service.reserve(self.state.lease, unknown)
             self.state.holds[ref].clear()
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ArtifactVerificationUnavailable):
                 await self.service.verify(ref, OperationHolder(lease=self.state.lease))
         run_async(check())
 
@@ -556,7 +557,7 @@ class SqliteBlobLifecycleTests(unittest.TestCase):
                 async with live_database(path, seed=False) as restarted:
                     c = SqliteBlobFixture(restarted)
                     self.assertFalse(await c.catalog.is_sealed(ref))
-                    with self.assertRaises(FileNotFoundError):
+                    with self.assertRaises(ArtifactContentUnavailable):
                         await c.backend.verify(ref)
                     self.assertTrue(await c.holders.is_held(ref, OperationHolder(lease=new)))
                     self.assertEqual(await c.stager.stage(new, b"data"), ref)

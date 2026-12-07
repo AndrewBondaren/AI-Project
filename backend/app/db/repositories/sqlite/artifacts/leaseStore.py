@@ -232,6 +232,8 @@ class SqliteArtifactLeases[R: SnapshotApplyResult[BaseModel]]:
                 raise ValueError("stale cancellation fence")
             if record.terminal is not None:
                 return record
+            if record.phase in (OperationPhase.APPLYING, OperationPhase.RECOVERY_REQUIRED):
+                raise OperationBusyError("publication owner quiescence is unproven")
             await self._operations._evidence.check(scope, outcome)
             lease = OperationLeaseRef(operation_id=operation_id, world_uid=record.world_uid, kind=record.kind,
                 preparation_fingerprint=record.preparation_fingerprint, fence=fence)
@@ -250,6 +252,8 @@ class SqliteArtifactLeases[R: SnapshotApplyResult[BaseModel]]:
                 raise ValueError("stale cancellation fence")
             if record.terminal is not None:
                 return record
+            if record.phase in (OperationPhase.APPLYING, OperationPhase.RECOVERY_REQUIRED):
+                raise OperationBusyError("publication owner quiescence is unproven")
             if await self._catalog._writers(scope, operation_id):
                 raise OperationBusyError("operation still has writers")
             await self._stage_drain.assert_drained(scope, operation_id)

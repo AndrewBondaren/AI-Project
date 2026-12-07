@@ -390,7 +390,7 @@ class AssignedPublicationTests(unittest.TestCase):
         from app.db.models.snapshotCore.operationRows import PublicationOperationRow
         from app.application.patch.registry.sectionRegistry import SectionRegistry, BoundSectionHandler
         from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
-        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+        from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
         from app.application.worldSnapshot.service.snapshotAttemptErrors import SnapshotCasConflict, _ApplyRefused
         from app.dataModel.patch.results.sectionResult import SectionApplyReceipt, SectionRefused
         from app.dataModel.patch.sections.section import SectionHeader
@@ -413,7 +413,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 assigned = WorldSnapshotRef(world_uid="w1", timeline_id="t1", snapshot_id="candidate-world")
                 registry = Mock(spec=SectionRegistry)
                 registry.diagnostic_types = frozenset({FakeTargetIssue})
-                service = WorldSnapshotService(registry, world, player_store, history,
+                service = SnapshotAttemptSteps(registry, world, player_store, history,
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
                 player_refs = ()
                 expectations = ()
@@ -556,7 +556,7 @@ class AssignedPublicationTests(unittest.TestCase):
     def test_existing_player_conflict_keeps_competing_publication_after_head_moves(self):
         from app.application.patch.registry.sectionRegistry import SectionRegistry
         from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
-        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+        from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
         from app.application.worldSnapshot.service.snapshotAttemptErrors import SnapshotCasConflict
         from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation
 
@@ -577,7 +577,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 snapshot = base.snapshot_head.model_copy(update={"snapshot_id": "candidate-world"})
                 head = PlayerHeadExpectation(player_uid=observed.player_uid, expected_head=None)
                 await operations.claim_publication(OperationKind.SNAPSHOT_APPLY, op, "w1", "a"*64, "b"*64)
-                service = WorldSnapshotService(registry := SectionRegistry(FakeSectionRefused), world, players, history,
+                service = SnapshotAttemptSteps(registry := SectionRegistry(FakeSectionRefused), world, players, history,
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
                 request = attempt_request(op, base, (head,))
                 with self.assertRaises(SnapshotCasConflict) as error:
@@ -605,7 +605,7 @@ class AssignedPublicationTests(unittest.TestCase):
         from unittest.mock import AsyncMock, Mock
         from app.application.patch.registry.sectionRegistry import SectionRegistry
         from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
-        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+        from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
         from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation
         from app.dataModel.worldSnapshot.identity.refs import PlayerSnapshotRef, WorldSnapshotRef
 
@@ -620,7 +620,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 h1 = PlayerHeadExpectation(player_uid="p1", expected_head=None)
                 h2 = PlayerHeadExpectation(player_uid="p2", expected_head=None)
                 snapshot = WorldSnapshotRef(world_uid="w1", timeline_id="t1", snapshot_id="assigned")
-                service = WorldSnapshotService(registry, bundle[2], bundle[3], bundle[4],
+                service = SnapshotAttemptSteps(registry, bundle[2], bundle[3], bundle[4],
                     publication_binding=bundle[-1].result_binding, operations=bundle[-1], request_codec=mock_request_codec(registry))
                 from pydantic import ValidationError
                 with self.assertRaises(ValidationError):
@@ -647,7 +647,7 @@ class AssignedPublicationTests(unittest.TestCase):
     def test_service_appends_metadata_from_pinned_parents_before_cas(self):
         from app.application.patch.registry.sectionRegistry import SectionRegistry
         from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
-        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+        from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
         from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation
         from tests.snapshotCore.support.fixtures import STAMP
 
@@ -660,7 +660,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 parent = prior.committed.player_snapshots[0]
                 snapshot = expected.snapshot_head.model_copy(update={"snapshot_id": "next-world"})
                 player = parent.model_copy(update={"snapshot_id": "next-player"})
-                service = WorldSnapshotService(registry := SectionRegistry(FakeSectionRefused), world, players, history,
+                service = SnapshotAttemptSteps(registry := SectionRegistry(FakeSectionRefused), world, players, history,
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
                 request = attempt_request("next", expected,
                     (PlayerHeadExpectation(player_uid=parent.player_uid, expected_head=parent),))
@@ -681,7 +681,7 @@ class AssignedPublicationTests(unittest.TestCase):
     def test_metadata_handoff_and_heads_share_outer_transaction(self):
         from app.application.patch.registry.sectionRegistry import SectionRegistry
         from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
-        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+        from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
         from app.dataModel.artifacts.lifecycle.holders import OperationHolder, SnapshotHolder
         from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation
         from app.dataModel.worldSnapshot.identity.refs import PlayerSnapshotRef, WorldSnapshotRef
@@ -704,7 +704,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 snapshot = WorldSnapshotRef(world_uid="w1", timeline_id="t1", snapshot_id="new-world")
                 player = PlayerSnapshotRef(player_uid="p1", snapshot_id="new-player")
                 head = PlayerHeadExpectation(player_uid="p1", expected_head=None)
-                service = WorldSnapshotService(registry := SectionRegistry(FakeSectionRefused), world, players, history,
+                service = SnapshotAttemptSteps(registry := SectionRegistry(FakeSectionRefused), world, players, history,
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
                 request = attempt_request(lease.operation_id, expected, (head,))
 
@@ -766,7 +766,7 @@ class AssignedPublicationTests(unittest.TestCase):
         from app.application.publication.errors import PublicationInfrastructureError
         from app.application.patch.registry.sectionRegistry import SectionRegistry
         from app.application.worldSnapshot.contracts.context import SnapshotApplyContext
-        from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+        from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
         from app.application.worldSnapshot.service.snapshotMetadataBuilder import SnapshotMetadataBuilder, SnapshotMetadataFailure
         from app.dataModel.worldSnapshot.identity.refs import WorldSnapshotRef, PlayerSnapshotRef
         from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation
@@ -781,7 +781,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 player = PlayerSnapshotRef(player_uid="p1", snapshot_id="p-new")
                 expected = active.model_copy(update={"snapshot_head": old})
                 target = active.model_copy(update={"snapshot_head": new, "publication_id": "q"})
-                service = WorldSnapshotService(registry := SectionRegistry(FakeSectionRefused), world, players, history,
+                service = SnapshotAttemptSteps(registry := SectionRegistry(FakeSectionRefused), world, players, history,
                     publication_binding=operations.result_binding, operations=operations, request_codec=mock_request_codec(registry))
                 entry = SectionHistoryRetention(history=SectionHistoryRef(snapshot=old, section_key="a",
                     format_version=1), artifacts=())

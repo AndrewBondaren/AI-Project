@@ -11,7 +11,7 @@ from app.application.patch.contracts.sectionHandler import SectionContract
 from app.application.patch.registry.sectionRegistry import SectionRegistry
 from app.application.patch.errors import PatchSetAdmissionError, PatchSetValidationClassificationError
 from app.application.worldSnapshot.errors import SnapshotPublicError
-from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
 from app.application.worldSnapshot.validation.publicInputValidation import SnapshotPublicInputValidation
 from app.dataModel.patch.validation.admissionReasons import (
     PatchSetRequestVersionUnsupported, PatchSetSectionKeyUnknown, PatchSetSectionModelMismatch,
@@ -50,7 +50,7 @@ class SnapshotAdmissionTests(unittest.TestCase):
         self.codec = PatchSetCodec(self.registry, FakePatchSet)
         self.operations = SimpleNamespace(result_binding=TEST_PUBLICATION_BINDING,
             record_model=TEST_PUBLICATION_BINDING.record_model, record_refusal=AsyncMock())
-        self.service = WorldSnapshotService(self.registry, None, None, None,
+        self.service = SnapshotAttemptSteps(self.registry, None, None, None,
             publication_binding=TEST_PUBLICATION_BINDING, operations=self.operations, request_codec=self.codec)
         self.service._admission.claim = AsyncMock(return_value="claim sentinel")
         self.request = FakePatchSet(**values())
@@ -194,7 +194,7 @@ class SnapshotAdmissionTests(unittest.TestCase):
 
     def test_foreign_registry_is_constructor_error(self):
         with self.assertRaises(ValueError):
-            WorldSnapshotService(SectionRegistry(FakeSectionRefused), None, None, None,
+            SnapshotAttemptSteps(SectionRegistry(FakeSectionRefused), None, None, None,
                 publication_binding=TEST_PUBLICATION_BINDING, operations=self.operations, request_codec=self.codec)
 
     def test_prepared_order_refusal_precedes_hash_and_preserves_indices(self):

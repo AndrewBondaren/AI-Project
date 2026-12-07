@@ -15,6 +15,7 @@ from app.dataModel.patch.results.sectionResult import SectionRefused
 from app.dataModel.patch.sections.section import DomainSection
 from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind
 from app.application.worldSnapshot.service.snapshotAttemptErrors import _SnapshotValidationRefused
+from app.dataModel.worldSnapshot.reads.sectionSource import SectionSourceBinding
 
 
 class SnapshotSectionValidation[D: BaseModel]:
@@ -23,7 +24,8 @@ class SnapshotSectionValidation[D: BaseModel]:
         self._registry, self._contexts, self._dependencies = registry, contexts, dependencies
 
     async def validate[S: DomainSection](self, request: PatchSet[S], *, scope: CommitReadScope,
-                                 resolved_dependencies: tuple[SectionDependency, ...]
+                                 resolved_dependencies: tuple[SectionDependency, ...],
+                                 section_sources: tuple[SectionSourceBinding, ...] = ()
                                  ) -> SnapshotValidationContext:
         """New-attempt phase, after claim/replay and expected/source binding checks."""
         scope.assert_active()
@@ -31,7 +33,8 @@ class SnapshotSectionValidation[D: BaseModel]:
         if dependency_issues:
             # Snapshot-owned diagnostics are not domain SectionRefused diagnostics.
             raise _SnapshotValidationRefused(SnapshotApplyOutcomeKind.REJECTED, dependency_issues)
-        validation = self._contexts.build(request, scope=scope, resolved_dependencies=resolved_dependencies)
+        validation = self._contexts.build(request, scope=scope, resolved_dependencies=resolved_dependencies,
+                                          section_sources=section_sources)
         diagnostics = ValidatorAggregationHelper((SnapshotApplyRelationIssue, *self._registry.diagnostic_types))
         # The runtime class roster is BaseModel; checked handler outputs retain D.
         checked_diagnostics: list[D] = []

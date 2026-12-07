@@ -68,7 +68,7 @@ async def extracted_owners[S: DomainSection, D: BaseModel, R: SnapshotApplyResul
     operation_id: EntityUid, world_uid: EntityUid, fingerprint: RevisionHex,
     refusal: _ApplyRefused[D], validation: _SnapshotValidationRefused[D],
 ) -> None:
-    assert_type(await service._admit_and_claim(request), PublicationOwner | R)
+    assert_type(await service.apply(request), R)
     assert_type(await admission.claim(operation_id, world_uid, fingerprint, fingerprint), PublicationOwner | R)
     assert_type(await application.apply(request.sections[0], 0, context, bases, request), SectionApplyReceipt)
     assert_type(await application._registry.resolve(request.sections[0]).apply(request.sections[0], context),

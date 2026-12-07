@@ -23,6 +23,8 @@ from app.dataModel.identity.uid import EntityUid
 from app.dataModel.patch.values import FormatVersion
 from app.dataModel.validation.diagnostics.runtimeIssueContext import RevisionHex
 from app.application.artifacts.staging.artifactReservationVerifier import ArtifactReservationVerifier
+from app.application.artifacts.verificationErrors import ArtifactContentUnavailable, ArtifactVerificationUnavailable
+from app.dataModel.artifacts.verification import ArtifactVerificationCode, ArtifactVerificationFailure
 
 
 class ArtifactStagingService:
@@ -71,16 +73,27 @@ class ArtifactStagingService:
         ref = ArtifactRef.model_validate(ref, strict=True)
         holder = TypeAdapter(ArtifactHolderRef).validate_python(holder, strict=True)
         async with self._catalog.guard(ref):
-            if not await self._catalog.is_sealed(ref) or not await self._holders.is_held(ref, holder):
-                raise ValueError("artifact must be sealed and held by the exact holder")
-            await self._registry.verify(ref)
+            if not await self._catalog.is_sealed(ref):
+                raise ArtifactVerificationUnavailable(ArtifactVerificationFailure(
+                    ref=ref, holder=holder, code=ArtifactVerificationCode.NOT_SEALED))
+            if not await self._holders.is_held(ref, holder):
+                raise ArtifactVerificationUnavailable(ArtifactVerificationFailure(
+                    ref=ref, holder=holder, code=ArtifactVerificationCode.NOT_HELD))
+            try:
+                await self._registry.verify(ref)
+            except ArtifactContentUnavailable as error:
+                if error.ref != ref:
+                    raise PublicationInfrastructureError("verification failure addresses another artifact") from error
+                raise ArtifactVerificationUnavailable(ArtifactVerificationFailure(
+                    ref=ref, holder=holder, code=error.code)) from error
         return VerifiedArtifactRef(ref=ref, holder=holder)
 
     async def recover(self, operation_id: EntityUid) -> OperationRecord:
         return await self._ledger.recover(operation_id)
 
     async def cancel(self, operation_id: EntityUid, fence: int) -> OperationRecord:
-        record = OperationRecord.model_validate(await self._ledger.cancel(operation_id, fence), strict=True)
+        record = self._ledger.result_binding.record_model.model_validate(
+            await self._ledger.cancel(operation_id, fence), strict=True)
         if isinstance(record.terminal, OperationCancelled):
             if record.operation_id != operation_id or record.fence != fence:
                 raise PublicationInfrastructureError("cancelled record differs from requested operation/fence")
