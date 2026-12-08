@@ -64,7 +64,7 @@ def _frozen_topology_slot(row: NamedLocation) -> DistrictTopologySlot | None:
     return district_payload(row).district_topology
 
 
-def has_frozen_c23_districts(children: list[NamedLocation]) -> bool:
+def has_frozen_district_topology(children: list[NamedLocation]) -> bool:
     districts = topology_districts(children)
     if not districts:
         return False
@@ -145,7 +145,7 @@ def should_skip_topology(
 ) -> bool:
     if has_authored_non_district_children(children):
         return True
-    if not has_frozen_c23_districts(children):
+    if not has_frozen_district_topology(children):
         return False
     return has_city_settlement_gates(settlement_nodes)
 

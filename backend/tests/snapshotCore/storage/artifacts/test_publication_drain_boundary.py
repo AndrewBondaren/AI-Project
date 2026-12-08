@@ -36,7 +36,7 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                         allowed = await attempts.begin(StageBeginInput(binding=StageBinding(
                             stage_id="final-stage", lease=lease, artifact=reservation.ref)))
                         held = await holders.holders(reservation.ref)
-                        transaction = leases._transaction
+                        transaction = leases._admission_store._transaction
                         writer_leases = SqliteArtifactLeases(catalog._scopes, bundle[-1], bundle[-1]._artifacts, stage_drain=drain)
                         entered = 0
 
@@ -51,7 +51,7 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                                 async with catalog._scopes.read_scope() as read:
                                     self.assertTrue(await drain.is_drained(read, operation_id))
                                     self.assertFalse(await catalog._writers(read, operation_id))
-                                    admission = await leases._admission(read, operation_id)
+                                    admission = await leases._admission_store._admission(read, operation_id)
                                 self.assertFalse(admission.admission_open)
                                 await unsafe_update(bundle[0], "artifact_lease_events", "event_id", admission.event_id, "admission_open", 1)
                                 try:
@@ -62,7 +62,7 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                             async with transaction(operation_id) as scope:
                                 yield scope
 
-                        with patch.object(leases, "_transaction", inject_before_final), \
+                        with patch.object(leases._admission_store, "_transaction", inject_before_final), \
                              patch.object(SqliteArtifactHolderEvents, "append", wraps=SqliteArtifactHolderEvents.append) as append:
                             with self.assertRaises(OperationBusyError):
                                 await leases.cancel(lease.operation_id, lease.fence)
@@ -143,7 +143,7 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                                 self.assertEqual(await holders.holders(ref), before)
                                 self.assertIsNone((await bundle[-1].read(lease.operation_id)).terminal)
                                 async with catalog._scopes.read_scope() as scope:
-                                    admission = await leases._admission(scope, lease.operation_id)
+                                    admission = await leases._admission_store._admission(scope, lease.operation_id)
                                     self.assertIsNotNone(admission)
                                     self.assertFalse(admission.admission_open)
         run_async(check())
@@ -263,11 +263,11 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                 failure = PublicationInfrastructureError("lookup failed")
                 with self.assertRaises(ArtifactLiveDrainError) as caught:
                     async with leases.writer(reservation):
-                        with patch.object(leases, "_release", AsyncMock(side_effect=asyncio.CancelledError)), \
+                        with patch.object(leases._writer, "_release", AsyncMock(side_effect=asyncio.CancelledError)), \
                              patch.object(leases._catalog, "_writers", AsyncMock(side_effect=failure)):
                             async with catalog._scopes.read_scope() as scope:
                                 claims = await catalog._writers(scope, lease.operation_id)
-                            await leases._cleanup(claims[0])
+                            await leases._writer._cleanup(claims[0])
                 self.assertIs(caught.exception.__cause__, failure)
         run_async(check())
 
@@ -278,12 +278,12 @@ class PublicationDrainBoundaryTests(unittest.TestCase):
                 leases = SqliteArtifactLeases(catalog._scopes, bundle[-1], bundle[-1]._artifacts, stage_drain=SqliteStageExecutionDrain(catalog._scopes.access))
                 lease = await leases.open_operation("drain", "w1", OperationKind.SNAPSHOT_APPLY, "a" * 64)
                 reservation = await catalog.reserve(lease, descriptor())
-                cleanup = leases._cleanup
+                cleanup = leases._writer._cleanup
                 async def cancelled_after_release(claim, **kwargs):
                     await cleanup(claim, **kwargs)
                     raise asyncio.CancelledError
                 unknown = UnknownCommitOutcome("body outcome unknown")
-                with patch.object(leases, "_cleanup", cancelled_after_release):
+                with patch.object(leases._writer, "_cleanup", cancelled_after_release):
                     with self.assertRaises(UnknownCommitOutcome) as caught:
                         async with leases.writer(reservation):
                             raise unknown

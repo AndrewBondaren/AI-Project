@@ -57,7 +57,7 @@ async def persisted_claim(consumer, blocker, fence):
         await db.conn.execute("DROP TRIGGER publication_operation_events_transition")
         try:
             async with commits.transaction(lease.operation_id) as scope:
-                await leases._close(scope, lease)
+                await leases._admission_store._close(scope, lease)
                 phases = [("ready", 1)]
                 if fence == 2:
                     phases += [("applying", 1), ("recovery_required", 1), ("ready", 2)]

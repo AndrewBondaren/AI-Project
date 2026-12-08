@@ -36,7 +36,7 @@ class ArtifactApplyTests(unittest.TestCase):
                     return verified
                 # The second window must pause outside the cancellation read scope,
                 # so another task can claim the publication using the same connection.
-                cancel = artifacts.leases._transaction
+                cancel = artifacts.leases._admission_store._transaction
                 @asynccontextmanager
                 async def pause_before_release(operation: EntityUid) -> AsyncGenerator[CommitScope, None]:
                     if closed_event.is_set():
@@ -45,7 +45,7 @@ class ArtifactApplyTests(unittest.TestCase):
                         yield scope
                     closed_event.set()
                 with patch.object(artifacts.service, "verify", side_effect=pause_after_verify), \
-                     patch.object(artifacts.leases, "_transaction", side_effect=pause_before_release):
+                     patch.object(artifacts.leases._admission_store, "_transaction", side_effect=pause_before_release):
                     cancellation = None
                     if window == "before_release":
                         cancellation = asyncio.create_task(artifacts.service.cancel(lease.operation_id, lease.fence))

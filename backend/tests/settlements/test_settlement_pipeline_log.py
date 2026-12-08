@@ -9,8 +9,8 @@ from app.application.worldData.generators.assemblers.settlementAssembler.timings
 )
 from app.core.logging.contracts import LogConsumer
 from app.application.worldData.pack.bake.packBakeLog import (
-    log_pack_settlement_c11_done,
-    log_pack_settlement_c11_start,
+    log_pack_settlement_packing_done,
+    log_pack_settlement_packing_start,
     log_pack_settlement_topology_done,
 )
 from app.application.worldData.settlementOutdoor.settlementOutdoorContract import (
@@ -72,8 +72,8 @@ class SettlementPackBakeLogTests(unittest.TestCase):
     def test_c11_done_line_has_stage_keys(self):
         logger_name = LogConsumer.PACK_BAKE.value
         with self.assertLogs(logger_name, level="INFO") as cm:
-            log_pack_settlement_c11_start("w1", location_uid="loc-city")
-            log_pack_settlement_c11_done(
+            log_pack_settlement_packing_start("w1", location_uid="loc-city")
+            log_pack_settlement_packing_done(
                 "w1",
                 location_uid="loc-city",
                 status="published",

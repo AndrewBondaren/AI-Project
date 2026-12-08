@@ -281,10 +281,10 @@ class WorldSurfaceMaterializationOrchestrator:
                 mountain_templates=templates, resolve_ctx=request_ctx)
             pack_writer.recalc_manifest_counters()
             pack_writer.save_manifest()
-        settlement = await self._maybe_materialize_c11(world, locations, request)
+        settlement = await self._maybe_materialize_settlement(world, locations, request)
         return detailed, settlement
 
-    async def _maybe_materialize_c11(
+    async def _maybe_materialize_settlement(
         self,
         world: World,
         locations: list[NamedLocation],

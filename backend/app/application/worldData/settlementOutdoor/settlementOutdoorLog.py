@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.application.worldData.pack.bake.packBakeLog import (
-    log_pack_settlement_c11_done,
+    log_pack_settlement_packing_done,
     log_pack_settlement_topology_done,
 )
 from app.application.worldData.settlementOutdoor.settlementOutdoorContract import (
@@ -16,7 +16,7 @@ from app.application.worldData.settlementOutdoor.settlementPipelineTimings impor
 )
 
 
-def finish_c11(
+def finish_packing(
     world_uid: str,
     result: MaterializeResult,
     clock: WallClock,
@@ -26,7 +26,7 @@ def finish_c11(
 ) -> MaterializeResult:
     timings = (pipeline or SettlementPipelineTimings()).with_packing_wall(clock.total())
     result.pipeline_s = timings
-    log_pack_settlement_c11_done(
+    log_pack_settlement_packing_done(
         world_uid,
         location_uid=result.location_uid,
         status=result.status,
@@ -39,10 +39,10 @@ def finish_c11(
     return result
 
 
-def skipped_c11(
+def skipped_packing(
     world_uid: str, location_uid: str, clock: WallClock,
 ) -> MaterializeResult:
-    return finish_c11(
+    return finish_packing(
         world_uid,
         MaterializeResult(location_uid=location_uid, status="skipped"),
         clock,
@@ -50,8 +50,8 @@ def skipped_c11(
     )
 
 
-def finish_c11_error(world_uid: str, location_uid: str, clock: WallClock) -> None:
-    log_pack_settlement_c11_done(
+def finish_packing_error(world_uid: str, location_uid: str, clock: WallClock) -> None:
+    log_pack_settlement_packing_done(
         world_uid,
         location_uid=location_uid,
         status="error",

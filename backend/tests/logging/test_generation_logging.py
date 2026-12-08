@@ -123,13 +123,13 @@ class GenerationWorldLogTests(unittest.TestCase):
                 grade_persist_s=1.5,
             )
             from app.application.worldData.pack.bake.packBakeLog import (
-                log_pack_settlement_c11_done,
+                log_pack_settlement_packing_done,
             )
             from app.application.worldData.settlementOutdoor.settlementPipelineTimings import (
                 SettlementPipelineTimings,
             )
 
-            log_pack_settlement_c11_done(
+            log_pack_settlement_packing_done(
                 "world-terrain-test-001",
                 location_uid="loc-city",
                 status="published",

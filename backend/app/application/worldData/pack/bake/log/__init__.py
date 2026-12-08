@@ -59,8 +59,8 @@ from .persist import (
     log_pack_write_blob,
 )
 from .settlement import (
-    log_pack_settlement_c11_done,
-    log_pack_settlement_c11_start,
+    log_pack_settlement_packing_done,
+    log_pack_settlement_packing_start,
     log_pack_settlement_skip_not_in_index,
     log_pack_settlement_topology_batch_done,
     log_pack_settlement_topology_batch_start,
@@ -122,8 +122,8 @@ __all__ = [
     "log_pack_relief_grades_persist_done",
     "log_pack_relief_grades_persist_progress",
     "log_pack_relief_grades_persist_start",
-    "log_pack_settlement_c11_done",
-    "log_pack_settlement_c11_start",
+    "log_pack_settlement_packing_done",
+    "log_pack_settlement_packing_start",
     "log_pack_settlement_skip_not_in_index",
     "log_pack_settlement_topology_batch_done",
     "log_pack_settlement_topology_batch_start",

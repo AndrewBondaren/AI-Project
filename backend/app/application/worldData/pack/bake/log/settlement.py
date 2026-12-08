@@ -29,7 +29,7 @@ def log_pack_settlement_skip_not_in_index(
     )
 
 
-def log_pack_settlement_c11_start(world_uid: str, *, location_uid: str) -> None:
+def log_pack_settlement_packing_start(world_uid: str, *, location_uid: str) -> None:
     _info(
         "pack settlement c11 start | world=%s location=%s",
         world_uid,
@@ -40,7 +40,7 @@ def log_pack_settlement_c11_start(world_uid: str, *, location_uid: str) -> None:
     )
 
 
-def log_pack_settlement_c11_done(
+def log_pack_settlement_packing_done(
     world_uid: str,
     *,
     location_uid: str,

@@ -14,7 +14,7 @@ from app.application.worldData.generators.assemblers.settlementAssembler.settlem
 from app.application.templateLibrary.templateSnapshotLoader import TemplateSnapshotLoader
 from app.application.worldData.mapCells.mapCellQueryFacade import MapCellQueryFacade
 from app.application.worldData.pack.bake.packBakeLog import (
-    log_pack_settlement_c11_start,
+    log_pack_settlement_packing_start,
     log_pack_settlement_skip_not_in_index,
 )
 from app.application.worldData.pack.io.worldPackWriter import WorldPackWriter
@@ -33,9 +33,9 @@ from app.application.worldData.settlementOutdoor.settlementOutdoorContract impor
     TopologyBatchResult,
 )
 from app.application.worldData.settlementOutdoor.settlementOutdoorLog import (
-    finish_c11,
-    finish_c11_error,
-    skipped_c11,
+    finish_packing,
+    finish_packing_error,
+    skipped_packing,
 )
 from app.application.worldData.settlementOutdoor.settlementOutdoorPackingJob import (
     SettlementOutdoorPackingJob,
@@ -137,12 +137,12 @@ class SettlementOutdoorOrchestrator:
                 world_uid, location_uid=location_uid,
             )
             return MaterializeResult(location_uid=location_uid, status="skipped")
-        log_pack_settlement_c11_start(world_uid, location_uid=location_uid)
+        log_pack_settlement_packing_start(world_uid, location_uid=location_uid)
         clock = WallClock()
         try:
             children = await self._locations.get_children(location_uid)
             if has_authored_non_district_children(children):
-                return skipped_c11(world_uid, location_uid, clock)
+                return skipped_packing(world_uid, location_uid, clock)
             has_anchor = bool(district_uid) or at_x is not None or at_y is not None
             if (
                 skip_if_initialized
@@ -151,7 +151,7 @@ class SettlementOutdoorOrchestrator:
                     settlement, writer, self._locations, children=children,
                 )
             ):
-                return skipped_c11(world_uid, location_uid, clock)
+                return skipped_packing(world_uid, location_uid, clock)
             census = topology_census(children)
             if not census:
                 raise SettlementOutdoorConflictError(
@@ -169,17 +169,17 @@ class SettlementOutdoorOrchestrator:
                     settlement, writer, self._locations,
                     district_uid=queue[0].location_uid, children=children,
                 ):
-                    return skipped_c11(world_uid, location_uid, clock)
+                    return skipped_packing(world_uid, location_uid, clock)
             elif not queue:
-                return skipped_c11(world_uid, location_uid, clock)
+                return skipped_packing(world_uid, location_uid, clock)
             result, nbytes, pipeline = await self._packing.run_queue(
                 world, settlement, facade, writer, children, queue, clock,
             )
-            return finish_c11(
+            return finish_packing(
                 world_uid, result, clock, pipeline=pipeline, encode_bytes=nbytes,
             )
         except Exception:
-            finish_c11_error(world_uid, location_uid, clock)
+            finish_packing_error(world_uid, location_uid, clock)
             raise
 
     async def materialize_all(
