@@ -1,5 +1,6 @@
 """Map only the owning verification refusal; preserve all execution failures."""
 from pydantic import BaseModel
+from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult
 from app.application.artifacts.contracts.stagingPort import IArtifactStaging
 from app.application.artifacts.verificationErrors import ArtifactVerificationUnavailable
 from app.application.publication.errors import PublicationInfrastructureError
@@ -11,8 +12,8 @@ from app.dataModel.worldSnapshot.results.applyIssues import SnapshotApplyCode, S
 from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind
 
 
-class SnapshotArtifactVerifier:
-    def __init__(self, staging: IArtifactStaging) -> None:
+class SnapshotArtifactVerifier[R: SnapshotApplyResult[BaseModel]]:
+    def __init__(self, staging: IArtifactStaging[R]) -> None:
         self._staging = staging
 
     async def verify(self, ref: ArtifactRef, holder: ArtifactHolderRef) -> VerifiedArtifactRef:

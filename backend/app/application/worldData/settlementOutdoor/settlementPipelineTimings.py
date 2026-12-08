@@ -1,4 +1,4 @@
-"""Wall timings for outdoor C11 packing and C23 topology.
+"""Wall timings for outdoor settlement packing and topology.
 
 Serial stages: named parts sum to ≤ ``c11_s`` / ``topology_s``. Remainder is
 skip-checks and cheap glue. Do **not** name generate time ``materialize_s``
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, fields, replace
-from typing import Any
+from typing import TypedDict
 
 from app.application.worldData.generators.assemblers.settlementAssembler.timings import (
     SettlementAssembleTimings,
@@ -20,6 +20,35 @@ from app.application.worldData.generators.assemblers.settlementAssembler.timings
 
 def _r(value: float) -> float:
     return round(float(value), 3)
+
+
+class SettlementPackingLogFields(TypedDict):
+    setup_s: float
+    terrain_s: float
+    catalog_s: float
+    topology_s: float
+    generate_s: float
+    assemble_cache_s: float
+    assemble_packing_s: float
+    assemble_area_s: float
+    assemble_streets_s: float
+    assemble_barriers_s: float
+    assemble_occupancy_s: float
+    extract_s: float
+    encode_s: float
+    sql_s: float
+    publish_s: float
+    c11_s: float
+
+
+class TopologyLogFields(TypedDict):
+    setup_s: float
+    topo_terrain_s: float
+    topo_slots_s: float
+    topo_streets_s: float
+    topo_extract_s: float
+    topo_sql_s: float
+    topology_s: float
 
 
 class WallClock:
@@ -42,7 +71,7 @@ class WallClock:
         return time.perf_counter() - self._origin
 
 
-_C11_SUFFIX_KEYS = (
+_PACKING_SUFFIX_KEYS = (
     "setup_s",
     "terrain_s",
     "catalog_s",
@@ -121,8 +150,8 @@ class SettlementPipelineTimings:
         known = {item.name for item in fields(cls)}
         return cls(**{key: value for key, value in payload.items() if key in known})
 
-    def with_c11_wall(self, c11_s: float) -> SettlementPipelineTimings:
-        return replace(self, c11_s=c11_s)
+    def with_packing_wall(self, packing_s: float) -> SettlementPipelineTimings:
+        return replace(self, c11_s=packing_s)
 
     def as_dict(self) -> dict[str, float]:
         return {item.name: _r(getattr(self, item.name)) for item in fields(self)}
@@ -135,16 +164,26 @@ class SettlementPipelineTimings:
         d = self.as_dict()
         return "".join(f" {key}={d[key]:.2f}" for key in keys)
 
-    def c11_log_suffix(self) -> str:
-        return self._suffix(_C11_SUFFIX_KEYS)
+    def packing_log_suffix(self) -> str:
+        return self._suffix(_PACKING_SUFFIX_KEYS)
 
     def topology_log_suffix(self) -> str:
         return self._suffix(_TOPOLOGY_SUFFIX_KEYS)
 
-    def c11_log_fields(self) -> dict[str, Any]:
-        d = self.as_dict()
-        return {key: d[key] for key in _C11_SUFFIX_KEYS}
+    def packing_log_fields(self) -> SettlementPackingLogFields:
+        return SettlementPackingLogFields(
+            setup_s=_r(self.setup_s), terrain_s=_r(self.terrain_s),
+            catalog_s=_r(self.catalog_s), topology_s=_r(self.topology_s),
+            generate_s=_r(self.generate_s), assemble_cache_s=_r(self.assemble_cache_s),
+            assemble_packing_s=_r(self.assemble_packing_s), assemble_area_s=_r(self.assemble_area_s),
+            assemble_streets_s=_r(self.assemble_streets_s), assemble_barriers_s=_r(self.assemble_barriers_s),
+            assemble_occupancy_s=_r(self.assemble_occupancy_s), extract_s=_r(self.extract_s),
+            encode_s=_r(self.encode_s), sql_s=_r(self.sql_s),
+            publish_s=_r(self.publish_s), c11_s=_r(self.c11_s))
 
-    def topology_log_fields(self) -> dict[str, Any]:
-        d = self.as_dict()
-        return {key: d[key] for key in _TOPOLOGY_SUFFIX_KEYS}
+    def topology_log_fields(self) -> TopologyLogFields:
+        return TopologyLogFields(
+            setup_s=_r(self.setup_s), topo_terrain_s=_r(self.topo_terrain_s),
+            topo_slots_s=_r(self.topo_slots_s), topo_streets_s=_r(self.topo_streets_s),
+            topo_extract_s=_r(self.topo_extract_s), topo_sql_s=_r(self.topo_sql_s),
+            topology_s=_r(self.topology_s))

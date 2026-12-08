@@ -46,6 +46,26 @@ class SnapshotLoggingTests(unittest.TestCase):
                         write.assert_called_once()
                 self.assertEqual(len((root / "world_snapshot/snapshotLifecycle.log").read_text(
                     encoding="utf-8").splitlines()), 3)
+                rejected = await admission.claim("published", "w1", "a" * 64, "c" * 64)
+                self.assertIsNone(rejected.committed)
+                self.assertEqual(rejected.request_fingerprint, "c" * 64)
+                rows = [json.loads(line) for line in
+                    (root / "world_snapshot/snapshotLifecycle.log").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual(len(rows), 4)
+                row = rows[-1]
+                self.assertEqual(row["activity"], "apply_rejected")
+                self.assertEqual(row["level"], "WARNING")
+                self.assertEqual(row["operation_id"], "published")
+                self.assertEqual(row["world_uid"], "w1")
+                self.assertEqual(row["request_id"], "snapshot-request")
+                self.assertEqual(row["request_fingerprint"], "c" * 64)
+                self.assertIsNone(row["snapshot_id"])
+                self.assertIsNone(row["timeline_id"])
+                with patch("app.application.worldSnapshot.logging.snapshotLog._LOGGER.log",
+                           side_effect=OSError("sink unavailable")) as write:
+                    self.assertEqual(await admission.claim("published", "w1", "a" * 64, "c" * 64), rejected)
+                    write.assert_called_once()
+                self.assertEqual(await admission.claim("published", "w1", "a" * 64, "b" * 64), committed)
 
         previous_level = logging.getLogger().level
         token = request_id_var.set("snapshot-request")

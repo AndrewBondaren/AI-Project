@@ -1,6 +1,7 @@
 """Stage already prepared content through registered typed backends."""
 
 from pydantic import BaseModel, TypeAdapter
+from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult
 from app.encoding.canonicalCodec import content_digest
 from app.application.artifacts.contracts.formatBackend import ArtifactFormatContract
 from app.application.artifacts.contracts.stagingPort import IArtifactStaging
@@ -27,10 +28,12 @@ from app.application.artifacts.verificationErrors import ArtifactContentUnavaila
 from app.dataModel.artifacts.verification import ArtifactVerificationCode, ArtifactVerificationFailure
 
 
-class ArtifactStagingService:
+class ArtifactStagingService[R: SnapshotApplyResult[BaseModel]]:
     def __init__(self, registry: ArtifactFormatRegistryBinding, catalog: IArtifactCatalog,
-                 leases: IArtifactLeases, holders: IArtifactHolders, gc: ArtifactGarbageCollector,
-                 ledger: OperationLedger, log: ArtifactLifecycleLog, *, verifier: ArtifactReservationVerifier) -> None:
+                 leases: IArtifactLeases[R], holders: IArtifactHolders, gc: ArtifactGarbageCollector,
+                 ledger: OperationLedger[R], log: ArtifactLifecycleLog, *, verifier: ArtifactReservationVerifier) -> None:
+        if leases.record_model is not ledger.result_binding.record_model:
+            raise ValueError("lease and ledger record models differ")
         verifier.assert_binding(registry, leases)
         self._verifier = verifier
         self._registry, self._catalog, self._leases = registry, catalog, leases
@@ -64,7 +67,7 @@ class ArtifactStagingService:
             artifact_hash=ref.content_hash))
         return ref
 
-    async def finish_preparation(self, lease: OperationLeaseRef, refs: tuple[ArtifactRef, ...]) -> OperationRecord:
+    async def finish_preparation(self, lease: OperationLeaseRef, refs: tuple[ArtifactRef, ...]) -> OperationRecord[R]:
         lease = OperationLeaseRef.model_validate(lease, strict=True)
         refs = TypeAdapter(tuple[ArtifactRef, ...]).validate_python(refs, strict=True)
         return await self._leases.finish_preparation(lease, refs)
@@ -88,10 +91,10 @@ class ArtifactStagingService:
                     ref=ref, holder=holder, code=error.code)) from error
         return VerifiedArtifactRef(ref=ref, holder=holder)
 
-    async def recover(self, operation_id: EntityUid) -> OperationRecord:
+    async def recover(self, operation_id: EntityUid) -> OperationRecord[R]:
         return await self._ledger.recover(operation_id)
 
-    async def cancel(self, operation_id: EntityUid, fence: int) -> OperationRecord:
+    async def cancel(self, operation_id: EntityUid, fence: int) -> OperationRecord[R]:
         record = self._ledger.result_binding.record_model.model_validate(
             await self._ledger.cancel(operation_id, fence), strict=True)
         if isinstance(record.terminal, OperationCancelled):
@@ -107,9 +110,9 @@ class ArtifactStagingService:
         return await self._gc.collect(operation_id, candidates)
 
 
-class TypedArtifactStager[C: bytes | BaseModel]:
+class TypedArtifactStager[C: bytes | BaseModel, R: SnapshotApplyResult[BaseModel]]:
     def __init__(self, contract: ArtifactFormatContract[C], format_version: FormatVersion,
-                 registry: ArtifactFormatRegistryBinding, staging: IArtifactStaging) -> None:
+                 registry: ArtifactFormatRegistryBinding, staging: IArtifactStaging[R]) -> None:
         registry.resolve(contract)
         format_version = TypeAdapter(FormatVersion).validate_python(format_version, strict=True)
         if format_version not in contract.supported_versions:

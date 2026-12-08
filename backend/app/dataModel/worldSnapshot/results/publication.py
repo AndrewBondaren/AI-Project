@@ -31,6 +31,8 @@ class WorldCasMismatch(NamedTuple):
     expected: WorldPublicationRef
     observed: WorldPublicationRef
     publication: ObservedPublication
+    # TODO: Consider using a more structured representation of the differing fields, e.g. a dict of field names to (expected, observed) values.
+    # OPEN WS-CAS-FIELD-IDENTITY-1: ../../../../../docs/tz_world_snapshot_cas_field_identity_technical_debt.md#ws-cas-field-identity-1
     differing_fields: tuple[str, ...]
 
 

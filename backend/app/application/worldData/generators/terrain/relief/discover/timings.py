@@ -7,11 +7,28 @@ when workers > 1. SoT generate: ``docs/tz_terrain_relief.md`` R41.
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
-from typing import Any
+from typing import TypedDict
 
 
 def _r(value: float) -> float:
     return round(float(value), 3)
+
+
+class MillLogFields(TypedDict):
+    q1_s: float
+    q2_s: float
+    mill_setup_s: float
+    mill_sheer_s: float
+    mill_seam_s: float
+    mill_reconcile_s: float
+    mill_s: float
+    grade_setup_s: float
+    paint_s: float
+    seams_s: float
+    sidecar_s: float
+    validate_s: float
+    systems_emit_s: float
+    q_total_s: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +80,16 @@ class GradePipelineTimings:
         payload["q_total_s"] = _r(self.q_total_s)
         return payload
 
-    def mill_log_fields(self) -> dict[str, Any]:
+    def mill_log_fields(self) -> MillLogFields:
         """JSON extras that do not collide with existing ``grade_s`` / ``materialize_s``."""
-        omit = frozenset({"grade_s", "materialize_s"})
-        return {key: value for key, value in self.as_dict().items() if key not in omit}
+        return MillLogFields(
+            q1_s=_r(self.q1_s), q2_s=_r(self.q2_s),
+            mill_setup_s=_r(self.mill_setup_s), mill_sheer_s=_r(self.mill_sheer_s),
+            mill_seam_s=_r(self.mill_seam_s), mill_reconcile_s=_r(self.mill_reconcile_s),
+            mill_s=_r(self.mill_s), grade_setup_s=_r(self.grade_setup_s),
+            paint_s=_r(self.paint_s), seams_s=_r(self.seams_s),
+            sidecar_s=_r(self.sidecar_s), validate_s=_r(self.validate_s),
+            systems_emit_s=_r(self.systems_emit_s), q_total_s=_r(self.q_total_s))
 
     @classmethod
     def wire_keys(cls) -> tuple[str, ...]:

@@ -150,6 +150,21 @@ from app.application.patch.contracts.sectionHandler import DomainSectionHandler,
 from app.application.patch.registry.sectionRegistry import SectionRegistry
 from app.application.artifacts.contracts.formatBackend import ArtifactBackend, ArtifactFormatContract
 from app.application.artifacts.staging.artifactStaging import TypedArtifactStager
+from app.application.artifacts.staging.artifactStaging import ArtifactStagingService
+from app.application.artifacts.contracts.stagingPort import IArtifactStaging
+
+
+def wrong_staging_result(service: ArtifactStagingService[SnapshotTestResult]) -> IArtifactStaging[MockSnapshotApplyResult]:
+    return service  # EXPECT: reportReturnType
+
+
+def mixed_staging_constructors(mock: ArtifactStagingService[MockSnapshotApplyResult],
+                               snapshot: ArtifactStagingService[SnapshotTestResult]) -> None:
+    ArtifactStagingService(mock._registry, mock._catalog, mock._leases,
+        mock._holders, mock._gc, snapshot._ledger, mock._log, verifier=mock._verifier)  # EXPECT: reportArgumentType
+    ArtifactStagingService(snapshot._registry, snapshot._catalog, snapshot._leases,
+        snapshot._holders, snapshot._gc, mock._ledger, snapshot._log, verifier=snapshot._verifier)  # EXPECT: reportArgumentType
+
 from collections.abc import Callable
 from app.application.artifacts.registry.artifactRegistry import ArtifactFormatRegistryBinding
 from app.application.worldSnapshot.contracts.commitScope import CommitScope, CommitReadScope, IDomainCommitBinding
@@ -159,7 +174,7 @@ from app.application.worldSnapshot.storage.historyStore import ISnapshotHistoryS
 from tests.snapshotCore.support.fakeSection import FakeSection, FakeSectionHandler, FakePrepared
 
 
-async def invalid_typed_stage(stager: TypedArtifactStager[bytes], lease: OperationLeaseRef,
+async def invalid_typed_stage(stager: TypedArtifactStager[bytes, SnapshotTestResult], lease: OperationLeaseRef,
                               content: FakePrepared) -> None:
     await stager.stage(lease, content)  # EXPECT: reportArgumentType
 

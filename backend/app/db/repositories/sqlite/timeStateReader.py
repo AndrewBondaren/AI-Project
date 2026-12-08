@@ -1,6 +1,6 @@
-from pydantic import ValidationError
-
-from app.application.publication.errors import PublicationInfrastructureError
+from app.application.time.integration.errors import TimeStoredStateError
+from app.application.time.storage.stateJson import decode_state
+from app.dataModel.time.results.commit import TimeCommitFaultCode as Code
 from app.application.worldSnapshot.contracts.commitScope import CommitReadScope
 from app.dataModel.time.storage.state import CLOCK_FORMAT, CLOCK_SECTION, PublicationTimeState, StoredTimeState
 from app.dataModel.worldSnapshot.identity.publication import WorldPublicationRef
@@ -20,26 +20,26 @@ class SqliteTimeStateReader:
         if row is None:
             return None
         try:
-            binding = PublicationTimeState.model_validate_json(row.payload)
-        except ValidationError as error:
-            raise PublicationInfrastructureError("invalid stored publication clock") from error
+            binding = decode_state(row.payload, PublicationTimeState)
+        except ValueError as error:
+            raise TimeStoredStateError(Code.STORED_STATE_CORRUPT) from error
         if binding.publication != publication:
-            raise PublicationInfrastructureError("clock binding addresses another publication")
+            raise TimeStoredStateError(Code.SOURCE_BINDING_MISMATCH)
         return binding
 
     async def read_section(self, ref: SectionStateRef, scope: CommitReadScope) -> StoredTimeState | None:
         if ref.section_key != CLOCK_SECTION or ref.format_version != CLOCK_FORMAT:
             return None
         if not isinstance(ref.snapshot, WorldSnapshotRef):
-            raise PublicationInfrastructureError("clock section requires a world snapshot")
+            raise TimeStoredStateError(Code.SOURCE_BINDING_MISMATCH)
         row = await self._access.one_row(scope, TimeSnapshotRow,
             "SELECT * FROM time_snapshot_states WHERE snapshot_id=?", (ref.snapshot.snapshot_id,))
         if row is None:
             return None
         try:
-            payload = StoredTimeState.model_validate_json(row.payload)
-        except ValidationError as error:
-            raise PublicationInfrastructureError("invalid stored snapshot clock") from error
+            payload = decode_state(row.payload, StoredTimeState)
+        except ValueError as error:
+            raise TimeStoredStateError(Code.STORED_STATE_CORRUPT) from error
         if payload.ref != ref:
-            raise PublicationInfrastructureError("clock payload addresses another section")
+            raise TimeStoredStateError(Code.SOURCE_BINDING_MISMATCH)
         return payload

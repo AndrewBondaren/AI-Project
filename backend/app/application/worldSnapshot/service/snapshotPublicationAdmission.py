@@ -50,10 +50,12 @@ class SnapshotPublicationAdmission[T: SnapshotApplyResult[BaseModel]]:
                     or mismatch.requested_preparation_fingerprint != preparation_fingerprint
                     or mismatch.requested_request_fingerprint != request_fingerprint):
                 raise PublicationInfrastructureError("mismatch carrier describes another request") from error
-            return self._publication_binding.result_model(category=SnapshotApplyOutcomeKind.REJECTED,
+            result = self._publication_binding.result_model(category=SnapshotApplyOutcomeKind.REJECTED,
                 operation_id=operation_id, request_fingerprint=request_fingerprint, committed=None,
                 diagnostics=(SnapshotApplyRelationIssue(code=SnapshotApplyCode.OPERATION_BINDING_MISMATCH,
                                                         section_key=None, player_uid=None, artifact=None),))
+            emit(SnapshotLogActivity.APPLY_REJECTED, result)
+            return result
         claim = TypeAdapter[OperationClaim[T]](OperationClaim[self._publication_binding.result_model]).validate_python(claim, strict=True)
         binding = claim.lease if isinstance(claim, PublicationOwner) else claim.record
         if (binding.operation_id != operation_id or binding.world_uid != world_uid

@@ -243,6 +243,7 @@ from app.application.artifacts.staging.artifactStaging import ArtifactStagingSer
 from app.application.artifacts.staging.artifactReservationVerifier import ArtifactReservationVerifier
 from app.application.artifacts.lifecycle.artifactGc import ArtifactGarbageCollector
 from app.application.artifacts.contracts.stagingPort import IArtifactStaging
+from pydantic import BaseModel
 from app.application.artifacts.contracts.holderPort import IArtifactHolders
 from app.application.artifacts.storage.artifactCatalog import IArtifactCatalog
 from app.application.artifacts.logging.artifactLog import ArtifactLifecycleLog
@@ -278,14 +279,14 @@ def blob_composition(db: Database, contract: ArtifactFormatContract[bytes],
     return ContentAddressedBlobBackend(Path(db.path).resolve().parent / "artifacts", contract, leases)
 
 
-def artifact_application(registry: ArtifactFormatRegistryBinding, catalog: IArtifactCatalog,
-                         leases: IArtifactLeases, holders: IArtifactHolders, operations: IOperationStore,
-                         log: ArtifactLifecycleLog, contract: ArtifactFormatContract[bytes]) -> IArtifactStaging:
+def artifact_application[R: SnapshotApplyResult[BaseModel]](registry: ArtifactFormatRegistryBinding, catalog: IArtifactCatalog,
+                         leases: IArtifactLeases[R], holders: IArtifactHolders, operations: IOperationStore[R],
+                         log: ArtifactLifecycleLog, contract: ArtifactFormatContract[bytes]) -> IArtifactStaging[R]:
     ledger = OperationLedger(operations, leases)
     gc = ArtifactGarbageCollector(registry, catalog, holders, log)
-    staging: IArtifactStaging = ArtifactStagingService(registry, catalog, leases, holders, gc, ledger, log,
+    staging: IArtifactStaging[R] = ArtifactStagingService(registry, catalog, leases, holders, gc, ledger, log,
                                                     verifier=ArtifactReservationVerifier(registry, leases))
-    typed: TypedArtifactStager[bytes] = TypedArtifactStager(contract, 1, registry, staging)
+    typed: TypedArtifactStager[bytes, R] = TypedArtifactStager(contract, 1, registry, staging)
     return staging
 
 

@@ -1,5 +1,7 @@
 """Seal a candidate manifest and finish its already staged artifact set."""
 from app.application.artifacts.contracts.stagingPort import IArtifactStaging
+from pydantic import BaseModel
+from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult
 from app.application.artifacts.staging.artifactStaging import TypedArtifactStager
 from app.application.worldData.pack.encoding.packManifestCodec import encode_candidate_manifest
 from app.application.worldData.pack.encoding.stagedClimateFields import StagedClimateFields
@@ -11,9 +13,9 @@ from app.dataModel.worldPack.meta.worldPackManifest import WorldPackManifest
 from app.encoding.canonicalCodec import content_digest
 
 
-async def finish_pack_preparation(
+async def finish_pack_preparation[R: SnapshotApplyResult[BaseModel]](
     lease: OperationLeaseRef, manifest: WorldPackManifest, other_members: tuple[ArtifactRef, ...],
-    manifest_stager: TypedArtifactStager[bytes], staging: IArtifactStaging,
+    manifest_stager: TypedArtifactStager[bytes, R], staging: IArtifactStaging[R],
     *, climate_fields: StagedClimateFields | None = None,
 ) -> PreparedPackCandidate:
     """Other members include transitive refs resolved by the preparing writer."""

@@ -24,7 +24,7 @@ def finish_c11(
     pipeline: SettlementPipelineTimings | None = None,
     encode_bytes: int | None = None,
 ) -> MaterializeResult:
-    timings = (pipeline or SettlementPipelineTimings()).with_c11_wall(clock.total())
+    timings = (pipeline or SettlementPipelineTimings()).with_packing_wall(clock.total())
     result.pipeline_s = timings
     log_pack_settlement_c11_done(
         world_uid,

@@ -24,7 +24,7 @@ from app.dataModel.validation.diagnostics.validatorAggregationHelper import Vali
 
 class WorldSnapshotService[S: DomainSection, D: BaseModel, T: SnapshotApplyResult[BaseModel]]:
     def __init__(self, steps: SnapshotAttemptSteps[S, D, T], *, commits: IPublicationCommitStore,
-                 holders: IArtifactHolders, verification: SnapshotArtifactVerifier,
+                 holders: IArtifactHolders, verification: SnapshotArtifactVerifier[T],
                  expected_context: SnapshotExpectedContext) -> None:
         self._steps, self._commits, self._holders = steps, commits, holders
         self._verification, self._expected = verification, expected_context

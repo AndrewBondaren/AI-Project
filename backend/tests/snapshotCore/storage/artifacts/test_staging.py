@@ -38,6 +38,10 @@ from tests.snapshotCore.support.fakeSection import FakePrepared
 from tests.snapshotCore.support.artifactFixtures import adapters, descriptor
 from tests.snapshotCore.support.fixtures import live_database, live_started, run_async
 from app.db.repositories.sqlite.artifacts.leaseStore import SqliteArtifactLeases
+from app.application.publication.contracts.resultBinding import PublicationResultBinding
+from tests.lifecycle.support.snapshotContracts import MockSnapshotApplyResult
+from tests.lifecycle.support.snapshotManifest import MOCK_SNAPSHOT_MANIFEST
+from app.dataModel.worldSnapshot.results.applyIssues import SnapshotApplyRelationIssue, SnapshotApplyCode
 
 
 class LifecycleFixture:
@@ -159,6 +163,63 @@ class ArtifactStagingTests(unittest.TestCase):
                                              self.gc, self.ledger, self.log,
                                              verifier=ArtifactReservationVerifier(self.registry, self.state))
         self.stager = TypedArtifactStager(self.contract, 1, self.registry, self.service)
+
+    def test_staging_rejects_different_record_binding(self):
+        with patch.object(self.state, "record_model", OperationRecord):
+            with self.assertRaisesRegex(ValueError, "lease and ledger record models differ"):
+                ArtifactStagingService(self.registry, self.state, self.state, self.state,
+                    self.gc, self.ledger, self.log,
+                    verifier=ArtifactReservationVerifier(self.registry, self.state))
+
+    def test_two_concrete_bindings_finish_recover_cancel_and_replay(self):
+        mock_binding = PublicationResultBinding(result_model=MockSnapshotApplyResult,
+            snapshot_format_version=1, record_model=OperationRecord[MockSnapshotApplyResult],
+            manifest=MOCK_SNAPSHOT_MANIFEST, limits=TEST_PUBLICATION_BINDING.limits)
+
+        async def check():
+            for binding, other in ((TEST_PUBLICATION_BINDING, mock_binding),
+                                   (mock_binding, TEST_PUBLICATION_BINDING)):
+                with self.subTest(result=binding.result_model.__name__):
+                    state = LifecycleFixture()
+                    state.record_model = binding.record_model
+                    operations = create_autospec(IOperationStore, instance=True)
+                    operations.result_binding = binding
+                    operations.record_model = binding.record_model
+                    operations.read.return_value = None
+                    ledger = OperationLedger(operations, state)
+                    service = ArtifactStagingService(self.registry, state, state, state,
+                        self.gc, ledger, self.log,
+                        verifier=ArtifactReservationVerifier(self.registry, state))
+                    ready = await service.finish_preparation(state.lease, ())
+                    self.assertIs(type(ready), binding.record_model)
+                    self.assertIs(ready.phase, OperationPhase.READY)
+                    self.assertIs(type(await service.recover("op")), binding.record_model)
+                    cancelled = await service.cancel("op", 1)
+                    self.assertIs(type(cancelled), binding.record_model)
+                    self.assertIs(type(cancelled.terminal), OperationCancelled)
+                    result = binding.result_model(operation_id="op", request_fingerprint="b" * 64,
+                        category=SnapshotApplyOutcomeKind.REJECTED, committed=None,
+                        diagnostics=(SnapshotApplyRelationIssue(code=SnapshotApplyCode.GAMEPLAY_NOT_STARTED,
+                            section_key=None, player_uid=None, artifact=None),))
+                    terminal = binding.record_model(operation_id="op", world_uid="world",
+                        kind=state.lease.kind, preparation_fingerprint="a" * 64,
+                        publication_fingerprint="b" * 64, phase=OperationPhase.TERMINAL,
+                        fence=1, leased_artifacts=(), terminal=result)
+                    operations.read.return_value = terminal
+                    recovered = await service.recover("op")
+                    with patch.object(state, "cancel", new=AsyncMock(return_value=terminal)):
+                        replay = await service.cancel("op", 1)
+                    for record in (recovered, replay):
+                        self.assertIs(type(record), binding.record_model)
+                        self.assertIs(type(record.terminal), binding.result_model)
+                        self.assertEqual(record, terminal)
+                        self.assertEqual(record.model_dump_json(), terminal.model_dump_json())
+                    with patch.object(state, "record_model", other.record_model):
+                        with self.assertRaisesRegex(ValueError, "lease and ledger record models differ"):
+                            ArtifactStagingService(self.registry, state, state, state,
+                                self.gc, ledger, self.log,
+                                verifier=ArtifactReservationVerifier(self.registry, state))
+        run_async(check())
 
     def test_stage_finish_and_ready_inactive_retention(self):
         async def check():
@@ -393,7 +454,12 @@ class ArtifactStagingTests(unittest.TestCase):
                     category=SnapshotApplyOutcomeKind.REJECTED, committed=None,
                     diagnostics=(target_issue("refused"),))})
             with patch.object(self.ledger, "cancel", return_value=refusal):
-                await self.service.cancel("op", 1)
+                replay = await self.service.cancel("op", 1)
+                self.assertIs(type(replay), TEST_PUBLICATION_BINDING.record_model)
+                self.assertIs(type(replay.terminal), SnapshotApplyResult)
+                self.assertEqual(replay, refusal)
+            self.operations.read.return_value = refusal
+            self.assertEqual(await self.service.recover("op"), refusal)
             self.log.emit.assert_not_called()
             for changes in ({"fence": 2}, {"operation_id": "other", "terminal":
                     OperationCancelled(operation_id="other", reason=terminal.terminal.reason)}):

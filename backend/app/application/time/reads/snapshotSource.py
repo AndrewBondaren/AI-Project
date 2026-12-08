@@ -2,6 +2,7 @@ from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
 from app.application.worldSnapshot.contracts.commitScope import CommitReadScope
+from app.application.time.storage.statePort import TimePayloads
 from app.application.worldSnapshot.service.acceptedStateReader import AcceptedStateReader, StateReadFailure
 from app.dataModel.identity.uid import EntityUid
 from app.dataModel.time.reads.capture import HistoricalTimeCapture, TimeCapture
@@ -9,7 +10,7 @@ from app.dataModel.time.reads.request import CurrentTimeRead, HistoricalTimeRead
 from app.dataModel.time.results.errors import (
     TimeInactiveTimeline, TimePublicationConflict, TimeStateUnavailable, TimeUnavailableReason,
 )
-from app.dataModel.time.storage.state import CLOCK_SECTION, PublicationTimeState, StoredTimeState
+from app.dataModel.time.storage.state import CLOCK_SECTION
 from app.dataModel.worldSnapshot.identity.publication import WorldPublicationRef
 from app.dataModel.worldSnapshot.sections.refs import SectionStateRef
 
@@ -20,11 +21,6 @@ class ReadScopes(Protocol):
 
 class CurrentPublications(Protocol):
     async def read_current_if_world_exists(self, world_uid: EntityUid, scope: CommitReadScope) -> WorldPublicationRef | None: ...
-
-
-class TimePayloads(Protocol):
-    async def read_binding(self, publication: WorldPublicationRef, scope: CommitReadScope) -> PublicationTimeState | None: ...
-    async def read_section(self, ref: SectionStateRef, scope: CommitReadScope) -> StoredTimeState | None: ...
 
 
 class SnapshotTimeReadSource:

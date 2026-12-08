@@ -1,5 +1,51 @@
 # Time — owning architectural proposal
 
+**Actual Time integration, 2026-12-07:** owning trace предъявлен в чате исполнителя
+до runtime-правок. Добавлены `results/commit.py` (relation issues/state faults),
+`results/refusal.py` (concrete carrier), `storage/append.py` (H4 request/results);
+existing `storage/read.py` сохраняет H3 source. После фактического отказа создания
+каталога пользователь разрешил доступ; `application/time/integration` и `storage`
+созданы. Реализованы TimeSectionHandler, TimeRefusalValidator, required
+TimeAcceptedStateReader и typed ports. SqliteTimeStateReader различает decode и
+identity faults в owning sites; strict JSON отвергает duplicates/non-finite.
+TimePayloads перенесён из query adapter в statePort без второго определения.
+Reader не разрешает Snapshot ancestry и не открывает scope; handler не управляет
+transaction, codec и allocation. Snapshot runtime и logging не менялись.
+
+Evidence из backend: `.venv/Scripts/python.exe -B -m unittest
+tests.time.test_snapshot_handler tests.time.test_accepted_state_reader
+tests.time.test_commit_contracts -v` — 11 PASS (real SQLite/borrowed scopes);
+`tests.time.test_snapshot_read_source` отдельно — 4 PASS. Explicit Pyright
+integration/storage, sqlite/timeStateReader и четырёх новых model-файлов — 0 errors.
+`tests.time.test_integration_typing` — 1 PASS: positive port types и ровно четыре
+ожидаемых negative diagnostics (file/line/rule), без принятия постороннего failure.
+Проверены exact initial Q, inherited ref != head, missing/corrupt/foreign payload,
+unsupported ref/key aggregation, closed scope, no-write validation, mixed refusal
+и четыре refusal-contract violations. General test_time_core запуск был остановлен
+без вывода; PASS ему не присваивается. Concrete writer/history codec/DDL, closed
+Time result composition и совместный public apply/replay ещё OPEN; component tests
+не заменяют их evidence. §44.1 codec/history diagnostics/FK ordering не приняты;
+конкретный пакет предложен в чате исполнителя для координатора. Independent
+acceptance не выполнена.
+
+**Продолжение 2026-12-08:** координатор подтвердил accepted placement
+`app/composition/snapshotTime/{contracts.py,binding.py}`. Реализованы closed
+TimeSnapshotApplyResult, named TimePatchSet для actual PatchSetCodec, узкий
+TimeSnapshotBinding(publication_binding) и отдельный composition manifest с
+принятыми IDs31007/31139/31140/20150. Общий Engine union не вводился. Typed
+owning fixture `tests/time/publicApplyFixture.py` соединяет actual Snapshot service,
+Time handler, SQLite operation/terminal и Artifact adapters с одним Time binding;
+test-only budgets явно заданы в fixture, production default не назначен.
+`tests.time.test_public_apply -v` — 2 PASS: public apply сохраняет Time conflict,
+reopen replay восстанавливает exact concrete operands без payload read; required
+missing остаётся infrastructure fault без terminal refusal. Component writer
+в этой проверке запрещён (ForbiddenWrite), успешный commit не симулируется.
+Explicit Pyright composition/fixture/integration/storage/sqlite reader — 0 errors.
+Snapshot owner подтвердил deferred FK direction и actual COMMIT failure→unknown;
+координатор предъявил пользователю final history codec/fault/FK пакет. Новые
+history/DDL дельты ждут этого решения; positive public advance/commit, writer
+atomicity/cancel/unknown и independent acceptance не закрыты.
+
 **Навигационный граф разработки:** [WORLD-PLAN-GRAPH-1](./world-generation-plan-dependency-graph.md) показывает межплановые зависимости Time, Snapshot, DAG, Physics и Spatial. Нормативные Time contracts, статусы этапов и пользовательская приёмка принадлежат этому owning-плану; граф не является runtime causal DAG и не подменяет Time freeze.
 
 Исторический статус документальной итерации до разрешения разработки: SPECIFICATION CANDIDATE / USER REVIEW PENDING (§§29–35); accepted freeze и внешние integration gates не закрыты. Не CODE-READY, не пользовательская приёмка всего proposal. Только документы; production POJO, DDL, DAG nodes, publication и cutover запрещены текущим scope.
@@ -2044,7 +2090,7 @@ API/GEN owner получает inventory §11/30/33, lossless transport policy �
 
 ### 47.2. Матрица событий и форма POJO
 
-`TimeLogRecord = TimeCandidateLog | TimeRefusalLog | TimeCancelledLog | TimeFaultLog`. Поле `activity` каждого варианта фиксировано соответствующим значением закрытого enum из таблицы. `operation:TimeLogOperation` принимает PREPARE_ADVANCE, READ_CURRENT, READ_HISTORICAL, PROJECT, RESOLVE. Граница наблюдения ограничена этими bindings. Настройки пишет World через собственные контракты.
+Для исходных пяти bindings: `TimeLogRecord = TimeCandidateLog | TimeRefusalLog | TimeCancelledLog | TimeFaultLog`. Поле `activity` каждого варианта фиксировано соответствующим значением закрытого enum из таблицы. Исходные значения `TimeLogOperation`: PREPARE_ADVANCE, READ_CURRENT, READ_HISTORICAL, PROJECT, RESOLVE. Их существующие POJO и правила корреляции описаны ниже; согласованное расширение для handler вынесено в §47.2.1 и требует отдельной конкретизации typed log-контракта. Настройки пишет World через собственные контракты.
 
 | POJO / activity | Уровень | Момент эмиссии и дополнительные поля |
 |---|---|---|
@@ -2066,6 +2112,61 @@ API/GEN owner получает inventory §11/30/33, lossless transport policy �
 | RESOLVE | CalendarSourceMismatch, CalendarInvalid, CalendarBudgetExceeded, CalendarTimeOverflow | CALENDAR_SOURCE_MISMATCH, CALENDAR_INVALID, CALENDAR_BUDGET, CALENDAR_OVERFLOW |
 
 При обычном чтении, успешной проекции и штатном выборе default записей нет. Структурный отказ до вызова принадлежит admission. Если тот же отказ уже эмитирован общим resolver, binding не эмитит вторую запись. После возврата candidate отмена DAG и unknown commit принадлежат соответствующим owners. Повторная подготовка может дать новую диагностическую запись той же operation_id; лог не используется для дедупликации или восстановления.
+
+### 47.2.1. Validate/apply — согласованная матрица 2026-12-08
+
+Пользователь подтвердил матрицу после разбора runtime-сценариев. Область: application/time/integration/snapshotHandler.py::TimeSectionHandler.validate/apply. Решение задаёт наблюдение существующего поведения, не разрешает менять state/history или семантику операции. Exact новые log POJO/методы emitter остаются OPEN до отдельной конкретизации; эта запись не означает готовность runtime binding.
+
+**AS IS:** validate проверяет готовый proposal и accepted state, возвращает SectionAccepted либо TimeSectionRefused. Apply повторно вызывает validate, затем bound writer и возвращает SectionApplyReceipt либо TimeSectionRefused. Возможны TimeCommitInfrastructureError, другие infrastructure/unexpected faults и cancellation. Внутренний acceptedStateReader.read не является READ_CURRENT. Существующие logging DTO не поддерживают эти операции и разрешают operation_id только у PREPARE_ADVANCE.
+
+Согласованные новые значения операций: VALIDATE_SECTION и APPLY_SECTION. Используется общий Time emitter/маршрут §47.1; отдельный logger не вводится.
+
+| Исход внешнего validate/apply | Activity | Уровень и данные |
+|---|---|---|
+| SectionAccepted / SectionApplyReceipt | Нет новой записи | Receipt не commit proof; ADVANCE_PREPARED здесь не эмитится |
+| TimeSectionRefused | OPERATION_REFUSED | WARNING; упорядоченные existing TimeCommitIssueCode из diagnostics, без выбора только первой причины и без полного request/proposal |
+| Cancellation | OPERATION_CANCELLED | DEBUG; исходная отмена распространяется |
+| TimeCommitInfrastructureError | OPERATION_FAILED | ERROR; existing TimeCommitFaultCode сохраняются в исходном порядке; исходное исключение распространяется |
+| Другой infrastructure/unexpected fault | OPERATION_FAILED | ERROR; без выдуманного domain code или parsing текста; исходное исключение распространяется |
+
+Typed correlation: operation_id из validation context; world/active timeline и исходная publication из expected_world. Для apply целевые WorldSnapshotRef и WorldPublicationRef берутся отдельно из world_snapshot/next_publication; исходная и целевая публикации не смешиваются в одном поле. Имена и exact формы новых log-контекстов/вариантов, admission и перенос enum tuples требуется закрепить до реализации; старый одиночный TimeRefusalCode не заменяет список TimeCommitIssueCode. Request ID и wall-clock остаются общим formatter context.
+
+**AS BEFORE — обязательное сохранение поведения:** исходные результаты и diagnostics, порядок проверок и writer calls, повторная validation внутри apply, exception/cancellation, отсутствие нового retry/fallback и неизменность state/history. При устаревшем base/чужой timeline операция отказывает; подстановка default времени запрещена. Повреждённое/отсутствующее обязательное состояние и IO failure не становятся business refusal. Сбой логирования не меняет outcome.
+
+Наблюдается только внешняя граница handler-вызова: validate внутри apply не эмитит вторую запись того же исхода. Отдельный вызов validate наблюдается как VALIDATE_SECTION, внешний apply — как APPLY_SECTION. Commit, rollback, replay и unknown outcome остаются Snapshot-owned lifecycle событиями, Time их не дублирует. Отказ, обнаруженный Snapshot до вызова Time, не создаёт фиктивного Time события.
+
+Будущие проверки: отказ validate; отказ повторной validation внутри apply без writer; конфликт writer; infrastructure fault; cancellation; одна запись на внешний вызов; правильные source/target correlation; отсутствие success/commit событий от Time; неизменность outcomes и порядка эффектов при отказе emitter. Проверки не запускались этой документальной фиксацией.
+
+### 47.2.2. Exact typed handler logging — proposal 2026-12-08
+
+Эта конкретизация предъявляется для контрактной приёмки; матрица §47.2.1 согласована, новые типы ниже пока не реализованы. Не расширяет public Time/Snapshot result/error union. Общие log enum остаются в existing `dataModel/time/diagnostics/events.py`: добавить TimeLogOperation.VALIDATE_SECTION="validate_section" и APPLY_SECTION="apply_section". Новые контексты/события — `dataModel/time/diagnostics/sectionEvents.py`, владелец Time. Existing пять bindings и их wire shape сохраняются.
+
+**Контексты.** `SectionObservationContext(TimeRecord)` содержит обязательные поля world_uid:EntityUid, timeline_id:EntityUid, operation_id:EntityUid, publication_id:EntityUid, source_snapshot:WorldSnapshotRef | None. None допускается только для отсутствующего source head; поле не пропускается. `ValidateSectionLogContext(SectionObservationContext)` добавляет operation:Literal[TimeLogOperation.VALIDATE_SECTION]. `ApplySectionLogContext(SectionObservationContext)` добавляет operation:Literal[TimeLogOperation.APPLY_SECTION], target_snapshot:WorldSnapshotRef, target_publication_id:EntityUid. Все поля обязательны, defaults отсутствуют. `TimeSectionLogContext` — discriminated union этих двух concrete типов по operation; общий базовый класс на публичной границе не принимается.
+
+Mapping из validation=context для validate, context.validation для apply: world_uid/publication_id/source_snapshot из validation.expected_world; timeline_id=validation.expected_world.active_timeline_id; operation_id=validation.operation_id. Apply target_snapshot=context.world_snapshot, target_publication_id=context.next_publication.publication_id. Это корреляция ожидаемого контекста операции, а не неподтверждённых данных proposal. Перед emission проверяется уже существующая согласованность assigned target context, новые domain checks не добавляются. Source snapshot может принадлежать inherited timeline: admission требует совпадения world, но не навязывает равенство source_snapshot.timeline_id активной timeline. Target snapshot обязан совпадать по world/timeline. Полные contexts со scope, proposal, capture, pack payload и исключения не сериализуются. Request ID/wall-clock добавляет общий formatter.
+
+**События.** Три новые модели наследуют TimeRecord; каждая содержит context:TimeSectionLogContext и обязательный activity:Literal соответствующего existing TimeLogActivity без default:
+
+| Модель | Activity | Дополнительные поля |
+|---|---|---|
+| TimeSectionRefusalLog | OPERATION_REFUSED | codes:tuple[TimeCommitIssueCode,...], min_length=1 |
+| TimeSectionCancelledLog | OPERATION_CANCELLED | Нет |
+| TimeSectionFaultLog | OPERATION_FAILED | codes:tuple[TimeCommitFaultCode,...]; пустой tuple допустим только для fault без этого owning carrier |
+
+`TimeSectionLogRecord` — discriminated union этих трёх моделей по activity. Не добавлять их в existing TimeLogRecord с тем же discriminator: одинаковые activity в двух разных ветках сделали бы union неоднозначным. Это специализированные observation payload для section outcomes, не копии доменных errors. TimeCommitIssueCode и TimeCommitFaultCode импортируются из existing results/commit.py; нового набора строковых кодов нет. Проекция codes сохраняет порядок и повторения исходных diagnostics/issues: deduplication, сортировка и выбор первой причины запрещены. Strict/frozen/extra forbid/revalidate_instances — existing TimeRecord; Python tuple и exact enum members, strict JSON enum values/arrays, проверка вложенного context при revalidation. Malformed log record — ошибка admission лог-контракта, не новый domain refusal.
+
+**Emitter.** Existing `application/time/logging/timeOperationLog.py::TimeOperationLog` остаётся единственным writer в общий consumer TIME_OPERATIONS. Добавляемые методы (все возвращают None):
+
+- `emit_section(self, record: TimeSectionLogRecord) -> None`: exact concrete admission, mapping activity→existing LogLevel WARNING/DEBUG/ERROR, общий consumer logger; не выбирает доменные операции.
+- `emit_section_refused(self, context: TimeSectionLogContext, refusal: TimeSectionRefused) -> None`: revalidation owning refusal, codes из refusal.diagnostics, один TimeSectionRefusalLog.
+- `emit_section_cancelled(self, context: TimeSectionLogContext) -> None`: один TimeSectionCancelledLog.
+- `emit_section_fault(self, context: TimeSectionLogContext, faults: tuple[TimeCommitFault,...]) -> None`: concrete revalidation каждого supplied fault; codes в исходном порядке. Handler передаёт error.issues только для TimeCommitInfrastructureError, для остальных faults — явный (). Emitter не принимает exception и не анализирует его текст.
+
+Граница наблюдения принадлежит application integration, не storage reader/writer и не pure core. Внешние validate/apply формируют respective context и эмитят только свой outcome. Чтобы apply не логировал вложенный validate повторно, при реализации требуется отдельный внутренний ненаблюдаемый алгоритм проверки, используемый обоими entrypoints; последовательность/число domain checks и повторная проверка в apply сохраняются. Не использовать глобальный флаг, изменение exception, динамический suppression по operation_id или дополнительный retry. Публичные validate/apply signatures и Snapshot interfaces не меняются.
+
+Admission/конфигурация logger проверяются при composition до domain effects. В обработке уже полученного domain outcome сбой наблюдения не должен заменить исходный refusal, exception/cancellation или receipt; конкретный безопасный observer binding и его соответствие общей logging policy проверяются перед кодом. Scope не удерживается logger. Не логировать cancellation после выхода Time как собственную отмену: это ответственность вызывающего владельца.
+
+Приёмка требует: schema/JSON round-trip каждого context/event, exact Python enum и forged nested context rejection, непустой refusal codes и сохранение нескольких причин/повторов; type checks методов emitter и owning codes; source/target mapping включая inherited head; characterization validate/apply до/после binding (результат, диагностика, порядок read/write); отказ внутренней validation даёт одну APPLY_SECTION запись и ноль writer calls; exception/cancellation сохраняются при отказе emitter. Нужна сверка с владельцем logging и DAG-координатором; этот proposal не объявляет code-go или междоменный PASS.
 
 ### 47.3. Порядок приёмки и будущих проверок
 

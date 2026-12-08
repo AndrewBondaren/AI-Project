@@ -64,7 +64,7 @@ def log_pack_settlement_c11_done(
         buildings,
         entry_points,
         bytes_part,
-        timings.c11_log_suffix(),
+        timings.packing_log_suffix(),
         activity="settlement_c11_done",
         world_uid=world_uid,
         location_uid=location_uid,
@@ -73,7 +73,7 @@ def log_pack_settlement_c11_done(
         buildings=buildings,
         entry_points=entry_points,
         encode_bytes=encode_bytes,
-        **timings.c11_log_fields(),
+        **timings.packing_log_fields(),
     )
 
 

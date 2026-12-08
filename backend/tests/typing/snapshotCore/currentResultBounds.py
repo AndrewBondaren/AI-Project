@@ -1,5 +1,28 @@
 """Both current compositions retain exact result types across all consumers."""
 from typing import assert_type
+from app.application.artifacts.staging.artifactStaging import ArtifactStagingService
+from app.application.artifacts.contracts.stagingPort import IArtifactStaging
+from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef
+
+
+async def staging_mock(service: ArtifactStagingService[MockSnapshotApplyResult], lease: OperationLeaseRef) -> None:
+    port: IArtifactStaging[MockSnapshotApplyResult] = service
+    assert_type(await service.finish_preparation(lease, ()), OperationRecord[MockSnapshotApplyResult])
+    assert_type(await service.recover(lease.operation_id), OperationRecord[MockSnapshotApplyResult])
+    assert_type(await service.cancel(lease.operation_id, lease.fence), OperationRecord[MockSnapshotApplyResult])
+    assert_type(await port.finish_preparation(lease, ()), OperationRecord[MockSnapshotApplyResult])
+    assert_type(await port.recover(lease.operation_id), OperationRecord[MockSnapshotApplyResult])
+    assert_type(await port.cancel(lease.operation_id, lease.fence), OperationRecord[MockSnapshotApplyResult])
+
+
+async def staging_snapshot(service: ArtifactStagingService[SnapshotTestResult], lease: OperationLeaseRef) -> None:
+    port: IArtifactStaging[SnapshotTestResult] = service
+    assert_type(await service.finish_preparation(lease, ()), OperationRecord[SnapshotTestResult])
+    assert_type(await service.recover(lease.operation_id), OperationRecord[SnapshotTestResult])
+    assert_type(await service.cancel(lease.operation_id, lease.fence), OperationRecord[SnapshotTestResult])
+    assert_type(await port.finish_preparation(lease, ()), OperationRecord[SnapshotTestResult])
+    assert_type(await port.recover(lease.operation_id), OperationRecord[SnapshotTestResult])
+    assert_type(await port.cancel(lease.operation_id, lease.fence), OperationRecord[SnapshotTestResult])
 from pydantic import BaseModel
 from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
@@ -30,6 +53,18 @@ from app.dataModel.worldSnapshot.results.applyIssues import SnapshotApplyRelatio
 from app.dataModel.worldSnapshot.identity.refs import SnapshotRef
 from app.dataModel.worldSnapshot.metadata.envelope import SnapshotEnvelope
 from collections.abc import Mapping
+
+
+def inferred_staging_constructors(
+    mock: ArtifactStagingService[MockSnapshotApplyResult],
+    snapshot: ArtifactStagingService[SnapshotTestResult],
+) -> None:
+    inferred_mock = ArtifactStagingService(mock._registry, mock._catalog, mock._leases,
+        mock._holders, mock._gc, mock._ledger, mock._log, verifier=mock._verifier)
+    inferred_snapshot = ArtifactStagingService(snapshot._registry, snapshot._catalog, snapshot._leases,
+        snapshot._holders, snapshot._gc, snapshot._ledger, snapshot._log, verifier=snapshot._verifier)
+    assert_type(inferred_mock, ArtifactStagingService[MockSnapshotApplyResult])
+    assert_type(inferred_snapshot, ArtifactStagingService[SnapshotTestResult])
 
 
 type Chain[R: SnapshotApplyResult[BaseModel]] = tuple[
