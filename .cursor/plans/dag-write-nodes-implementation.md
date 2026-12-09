@@ -2,6 +2,73 @@
 
 ## Единая локальная цепочка и handoff — 2026-12-09
 
+### ACCEPTED: точный пакет и implementation-go C1–C6
+
+Источник решения: пользователь ответил «Ок» на точный пакет координатора в чате
+`01a250e0-2661-7b62-b40e-c91e0ce46841`; координатор передал подтверждение в текущий
+интеграционный чат 2026-12-09. Приняты valid live retention/pin/foreign hold →
+current-operation acquisition без release original; physical protection не
+подменяет Pack/Source admissibility. При exact current fence phase != APPLYING —
+existing PublicationInfrastructureError как invalid invocation, не corruption;
+changed fence — existing typed mismatch. Lease refusal переносится неизменным,
+без REJECTED/retry/cleanup/нового node Error. Разрешена реализация C1–C6.
+
+Единственный нормативный roster — [ТЗ protection](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией),
+owning delivery — [Artifacts exact freeze](artifacts-public-staging-dag.md#retention-only-verification--delivery-2026-12-09).
+Artifacts owner синхронизировал acceptance в этих двух источниках; обе текущие
+записи перечитаны и совпадают с принятым пакетом. Это scoped
+решение, не runtime PASS, не весь ARCH-0, не N5 и не выбор production-секций E4.
+
+Приоритет статусов: текущая запись заменяет прежние local G1 pending/G2 not-granted,
+NOT READY из-за policy, просьбы принять тот же пакет и independent-preparation-only
+ограничения ниже. Они являются историей preflight, а не текущими blockers.
+E1/C1–C4 выполняет Artifacts; E2/C5 выполняет Snapshot после owning API/capability
+handoff; E3/C6 — общая SQLite/typing проверка с прежним разделением файлов.
+E2 может готовить независимые изменения сейчас, но не подменяет отсутствующий API
+фиктивным protocol. Дополнительного пользовательского подтверждения не требуется.
+
+Адресная сверка owning статусов на момент решения: Snapshot current retention
+§строки 19–21 и admission/error boundary; Publication вступление и phase proposal;
+Pack §Owning Pack уточнение G1 (строки 7–15); Source §preflight/current recommendation
+ещё содержат «не принято» для этого physical/error пакета. В данной цепочке эти
+метки SUPERSEDED настоящим решением и sole ТЗ, не основания остановить C1–C6.
+Их владельцам требуется только статусная ссылка на принятое решение; независимые
+Source/provenance, full-route и runtime-evidence OPEN сохраняются. Эти owning
+файлы интеграционный аналитик не правит параллельно.
+
+### План исполнения и делегирование — поручение пользователя 2026-12-09
+
+Пользователь поручил применить implement-plan, затем зафиксировать план и
+делегировать исполнителям. Это текущее поручение работы, имеющее приоритет над
+историческим «runtime не поручен» ниже. Оно не выбирает отсутствующий concrete
+production scenario; точная междоменная policy уже принята решением выше.
+Повторного общего code-go не спрашивать: проверять только незакрытую конкретную
+границу. Ноды не дублировать, Mock-типы не переносить в production.
+
+| Шаг | Исполнитель и исключительная зона | Вход / результат / gate |
+|---|---|---|
+| E0. Актуализировать execution preflight | Оба существующих исполнителя, каждый в своей зоне; общий план ведёт интеграционный чат | Прочитать current owning sync/roster и actual diff. Снять устаревшие producer/phase research blockers. Предъявить точные оставшиеся contract gaps, file list и test matrix, не повторять общую архитектуру |
+| E1. Owning atomic protection, C1–C4 | Artifacts runtime `01a25b82-956c-7c21-b49b-a8a3df566b5d`: contracts/staging, SQLite catalogStore/holderStore/holderEvents, owning artifact tests | IMPLEMENTATION AUTHORIZED. Existing ref/lease/result/carriers; один guard, admitted operation/catalog/chain reuse, registry verify. Scoped handoff release ДО standalone Busy. Реализовать принятую physical pin/foreign policy без временного fallback/флага; приёмка реализации после evidence |
+| E2. Snapshot consumer, C5 | Snapshot consumer `01a25b82-b529-7e31-bdc4-304a7c84db3b`: snapshotArtifactVerifier/worldSnapshotService | Подключить owning API после E1 contract/capability handoff; до этого выполнить own preflight и exact test design без fake protocol. Stable full-ref dedup, strict success/failure correlation, only unavailable aggregation; claim/replay и publication order неизменны |
+| E3. Shared composition и C6 | Тот же Snapshot consumer: snapshotCore/support/artifactApply.py, publicApply.py; time/publicApplyFixture.py; snapshotCore/contracts/test_receipt_facts.py; typing/snapshotCore/valid.py, invalid.py, currentResultBounds.py и joint tests | Единственный редактор shared files. Real SQLite CLOSED, operation/snapshot/retention cases, nonempty handoff, failure/rollback/unknown/cancel/replay, Time regression; Artifacts правит только свои тесты. Counters metadata/physical IO раздельно |
+| E4. Production node binding | Пока не назначен: зависит от выбора конкретного состава секций пользователем | Рекомендован Time-only с reuse app/composition/snapshotTime/contracts.py::TimePatchSet/TimeSnapshotApplyResult. Это рекомендация, НЕ выбранный сценарий. После выбора — exact node cards/IDs/Input/Output/Error/CALL mapping через координатора, затем отдельная node implementation task. Не поручать Artifacts писать DAG |
+| E5. Приёмка | Координатор сводит отчёты E1–E3 и применимый node binding; независимая проверка по единому checklist | Ни один local suite/spy COMMITTED не заменяет real write evidence. Выводы отдельно: contracts, implementation, physical commit, production route. Full N5/generator OUT до соответствующего задания |
+
+Зависимости: E0 можно выполнять одновременно в двух чатах; E2 runtime зависит
+от E1 capability, E3 завершает совместную проверку. E4 не блокирует local E1–E3
+и не подменяется тестовым сценарием. Production caller/generator позднее. Текущий
+вход local capability — prepared CLOSED; open/finish не добавляются в Snapshot.
+
+Нормативный roster один — docs/tz_world_snapshot.md §Artifacts protection.
+Phase fault — existing invalid-invocation carrier, transport сохраняется; новой
+системы ошибок нет. Physical pin/foreign acceptance закрыта решением выше;
+выбор production секций остаётся отдельным node gate и не блокирует C1–C6.
+
+Каждый исполнитель: implement-plan целиком, isolated apply_patch → review,
+queued не блокирует; сохранять чужие правки. Итог — изменённые файлы, фактические
+команды/результаты, ограничения и готовый handoff следующему шагу. Без server,
+commit/push, новых агентов, DTO-дублей, UID/logging механизмов и чужих runtime edits.
+
 ### Проверка необходимости решений и отсутствия дублей — 2026-12-09
 
 По запросу пользователя проверены actual ports, staging verify, holder acquire/
@@ -38,21 +105,20 @@ drain tests; поиск proposed методов в backend/app не нашёл �
 runtime, wire и negative typing нового пути OPEN до C1–C6. Новых тестов/кода нет,
 тесты при этой проверке не запускались. Sole нормативный roster остаётся в ТЗ.
 
-### Implement-plan preflight: NOT READY для runtime
+### Implement-plan preflight: текущие gates и историческое evidence
 
-Повторная проверка по `.agents/skills/implement-plan/SKILL.md`: предыдущий
-checked recommendation — пакет для решения, НЕ accepted exact contract/code-go.
-Разрешена документальная синхронизация; оба runtime исполнителя пока выполняют
-только independent preparation. Наличие implementation handoff ниже не поручает
-начать C1–C6. Owning normative edits выполняют владельцы, общий план их не заменяет.
+Предыдущий checked recommendation прошёл пользовательское принятие точного пакета
+и scoped implementation-go выше. Оба runtime исполнителя выполняют C1–C6 по
+зависимостям E1→E2→E3. Evidence реализации ещё требуется. Owning normative edits
+выполняют владельцы, общий план их не заменяет.
 
 | Gate / deliverable | Owner, файлы и проверяемое закрытие | Текущий статус |
 |---|---|---|
 | User scope | Prepared CLOSED operation, real SQLite composition; borrowed-only finish(empty) только при пустых own holds; generator caller позднее | ACCEPTED scope; не вопрос для повторного согласования |
 | G0 document sync | Artifacts: protection § в `docs/tz_world_snapshot.md` и retention delivery; Snapshot: `snapshot-public-apply-atomic-trace.md`; Publication: `publication-preparation-completion-contract.md`; Pack/Source: owning policy plans. Убрать blanket producer blocker, отличить invocation fault от corruption, owner-confirmed от user-accepted | DONE для текущих local retention sections: результаты пяти owners и actual тексты перечитаны после sync 2026-12-09; не полная приёмка исторического ARCH-0 |
-| G1 exact freeze | Координатор/пользователь: существующий roster, physical pin/foreign acquisition, correlation/lifetime и phase/error transport из checked recommendation | OWNER-CONFIRMED RECOMMENDATION; принятие пользователем exact пакета не предъявлено |
-| G2 runtime scope | Явное разрешение реализации перечисленных C1–C6 после G0/G1 и applicable plan acceptance | NOT GRANTED этим поручением; independent preparation разрешена |
-| C1 | Artifacts runtime: stagingPort/holderPort, precise IArtifactWriteAdmission; ArtifactRef + OperationLeaseRef → VerifiedArtifactRef; typed port/import/foreign-graph negative checks | NOT IMPLEMENTED в данном trace; ждёт G2 |
+| G1 exact freeze | Координатор/пользователь: существующий roster, physical pin/foreign acquisition, correlation/lifetime и phase/error transport | ACCEPTED пользователем «Ок» на точный пакет; источник в верхней записи |
+| G2 runtime scope | Реализация перечисленных C1–C6 по implement-plan | AUTHORIZED тем же scoped решением; runtime acceptance не заявлена |
+| C1 | Artifacts runtime: stagingPort/holderPort, precise IArtifactWriteAdmission; ArtifactRef + OperationLeaseRef → VerifiedArtifactRef; typed port/import/foreign-graph negative checks | Поручено Artifacts; выполнение/evidence отслеживаются отдельно, ожидания G2 нет |
 | C2–C4 | Artifacts runtime: catalogStore/holderStore/holderEvents/artifactStaging; scoped release до standalone Busy; owning `tests/snapshotCore/storage/artifacts/` | NOT IMPLEMENTED; guard/counts/rollback/races/RELEASE hydration evidence требуется |
 | C5 | Snapshot consumer: worldSnapshotService/snapshotArtifactVerifier; exact request/success/failure correspondence и existing carriers | NOT IMPLEMENTED; зависит от C1 interface и C2–C4 capability, не generator |
 | C6 | Snapshot consumer — shared fixtures/typing/joint tests из handoff; Artifacts — owning tests. Exact diagnostics, SQLite, replay, multiple unavailable, unknown/cancel, H3/Time | EVIDENCE OPEN; существующие тесты не feature PASS |

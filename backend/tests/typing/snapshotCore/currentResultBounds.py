@@ -3,6 +3,17 @@ from typing import assert_type
 from app.application.artifacts.staging.artifactStaging import ArtifactStagingService
 from app.application.artifacts.contracts.stagingPort import IArtifactStaging
 from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef
+from app.dataModel.artifacts.references import ArtifactRef
+from app.dataModel.artifacts.lifecycle.holders import VerifiedArtifactRef
+from app.application.worldSnapshot.service.snapshotArtifactVerifier import SnapshotArtifactVerifier
+
+
+async def publication_verification[R: SnapshotApplyResult[BaseModel]](
+    port: IArtifactStaging[R], verifier: SnapshotArtifactVerifier[R],
+    ref: ArtifactRef, lease: OperationLeaseRef,
+) -> None:
+    assert_type(await port.verify_for_publication(ref, lease), VerifiedArtifactRef)
+    assert_type(await verifier.verify(ref, lease), VerifiedArtifactRef)
 
 
 async def staging_mock(service: ArtifactStagingService[MockSnapshotApplyResult], lease: OperationLeaseRef) -> None:

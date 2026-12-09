@@ -15,7 +15,7 @@ from app.application.publication.service.operationLedger import OperationLedger
 from app.application.publication.errors import PublicationInfrastructureError
 from app.dataModel.artifacts.references import ArtifactRef
 from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef, StagingReservation
-from app.dataModel.artifacts.lifecycle.holders import ArtifactHolderRef, VerifiedArtifactRef
+from app.dataModel.artifacts.lifecycle.holders import ArtifactHolderRef, OperationHolder, VerifiedArtifactRef
 from app.dataModel.artifacts.lifecycle.gc import GcReport
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
 from app.dataModel.artifacts.lifecycle.operation.record import OperationRecord, OperationCancelled
@@ -35,6 +35,7 @@ class ArtifactStagingService[R: SnapshotApplyResult[BaseModel]]:
         if leases.record_model is not ledger.result_binding.record_model:
             raise ValueError("lease and ledger record models differ")
         verifier.assert_binding(registry, leases)
+        holders.assert_publication_binding(catalog, leases)
         self._verifier = verifier
         self._registry, self._catalog, self._leases = registry, catalog, leases
         self._holders, self._gc, self._ledger, self._log = holders, gc, ledger, log
@@ -90,6 +91,20 @@ class ArtifactStagingService[R: SnapshotApplyResult[BaseModel]]:
                 raise ArtifactVerificationUnavailable(ArtifactVerificationFailure(
                     ref=ref, holder=holder, code=error.code)) from error
         return VerifiedArtifactRef(ref=ref, holder=holder)
+
+    async def verify_for_publication(self, ref: ArtifactRef, lease: OperationLeaseRef) -> VerifiedArtifactRef:
+        ref = ArtifactRef.model_validate(ref, strict=True)
+        lease = OperationLeaseRef.model_validate(lease, strict=True)
+        async with self._holders.protect_for_publication(ref, lease) as holder:
+            try:
+                await self._registry.verify(ref)
+            except ArtifactContentUnavailable as error:
+                if error.ref != ref:
+                    raise PublicationInfrastructureError("verification failure addresses another artifact") from error
+                raise ArtifactVerificationUnavailable(ArtifactVerificationFailure(
+                    ref=ref, holder=OperationHolder(lease=lease), code=error.code)) from error
+            verified = VerifiedArtifactRef(ref=ref, holder=holder)
+        return verified
 
     async def recover(self, operation_id: EntityUid) -> OperationRecord[R]:
         return await self._ledger.recover(operation_id)

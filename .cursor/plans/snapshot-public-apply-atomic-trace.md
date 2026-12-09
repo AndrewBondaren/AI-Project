@@ -4,8 +4,8 @@
 
 Текущий адресный остаток, не пересмотр принятого Snapshot/H3 и не новый алгоритм:
 `WorldSnapshotService.apply` предварительно читает holders и отвергает retention-only;
-`SnapshotArtifactVerifier` проверяет correspondence owning failure. После принятия
-exact границы обязателен cutover этих consumers на atomic Artifacts protection/
+`SnapshotArtifactVerifier` проверяет correspondence owning failure. По принятой
+exact границе обязателен cutover этих consumers на atomic Artifacts protection/
 verification: ref и claimed lease на входе, actual holder в success, requested
 operation holder в failure. Только owning unavailable переводится в diagnostic
 после rollback; IO/unknown/cancel сохраняются. Claim/terminal replay предшествует
@@ -16,16 +16,18 @@ Owner правок — Snapshot; подробные причины, файлы f
 Prepared CLOSED operation — принятое пользователем предусловие локального среза;
 successful PublicationOwner сам CLOSED не доказывает. Generator/production preparation
 wiring выполняется позже и не блокирует этот срез. No automatic staging в Snapshot.
-Exact API/consumer error transport и pin/foreign-operation policy не объявляются
-принятыми: их текущий статус задаёт owning ТЗ. Требуются оставшаяся междоменная
-сверка и отдельный code-go; runtime и N5 этим статусом не принимаются.
+Пользователь 2026-12-09 ответом «Ок» принял exact retention пакет и scoped C1–C6
+code-go новым исполнителям. Источник и единственный нормативный roster —
+[ТЗ, Exact freeze / code-go](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией).
+API/consumer error transport и physical pin/foreign-operation policy этого пакета
+больше не decision OPEN. Это не runtime PASS, N5 или production activation.
 Исторические PROPOSED сведения ниже не переоткрывают уже принятый scoped 01A.
 
 ### Owning consumer уточнение — 2026-12-09
 
-Это требования Snapshot к proposal из `docs/tz_world_snapshot.md` §«Artifacts:
-protection и verification перед публикацией», не отдельный roster API и не
-принятие чужого контракта. Runtime не изменён. Actual public `apply` существует;
+Это consumer-обязательства Snapshot по принятому пакету из `docs/tz_world_snapshot.md`
+§«Artifacts: protection и verification перед публикацией», не отдельный roster API.
+В этой документальной синхронизации runtime не менялся. Actual public `apply` существует;
 ниже исторические сообщения об отсутствии public orchestration не описывают
 текущее состояние. Единственный delivery/cross-domain G1 остаётся в плане Artifacts.
 
@@ -49,6 +51,10 @@ Unavailable — existing ArtifactVerificationUnavailable с validated failure.re
 равным исходному ref, и failure.holder == OperationHolder(claim.lease), даже если
 внутри guard выбирался snapshot holder. Чужая correlation — infrastructure fault
 с cause, не ARTIFACT_UNAVAILABLE. Новых DTO/enum/error-wrapper не вводится.
+Принято atomic acquire current operation hold из valid live retention/pin/foreign
+protection без снятия original holds. Foreign hold может быть источником физической
+защиты, но не возвращаемым current operation holder. Physical protection не
+заменяет Pack authentication или Source provenance и не наследует чужую authority.
 
 **Порядок/эффекты:** claim/exact terminal replay → protection/verification каждого
 unique ref → publication UOW с прежним expected/H3/Time порядком. Success появляется
@@ -78,19 +84,19 @@ stage для восполнения подготовки. Generator/production p
 **Admission/phase Error boundary:** clean missing/binding/fence/open сохраняют
 existing ArtifactLeaseRefused с исходным lease, requirement=CLOSED и owning code
 по таблице ТЗ; это не ARTIFACT_UNAVAILABLE/REJECTED и не разрешение retry. Corrupt
-persisted state остаётся infrastructure. Для CLOSED, но phase != APPLYING, ТЗ
-содержит подтверждённую Publication owner рекомендацию PublicationInfrastructureError;
-это не пользовательская приёмка полного API. Snapshot не создаёт terminal,
+persisted state остаётся infrastructure. При exact current fence и phase != APPLYING
+принят existing PublicationInfrastructureError как invalid invocation context,
+не corruption; changed fence сохраняет existing typed mismatch. Snapshot не создаёт terminal,
 record_refusal или cleanup вследствие этих ошибок и не отменяет ранее committed
 protection UOW; уже записанный terminal сохраняется. Unknown/cancellation сохраняют
 owning transport/priority. Actual verifier не перехватывает ArtifactLeaseRefused;
-exact объявленный внешний transport этого refusal остаётся на общей сверке
-Snapshot/Publication, без нового wrapper или blanket lease→infra mapping.
+принято сохранить clean lease refusal без нового declared node Error, wrapper
+или blanket lease→infra mapping. Это решение не меняет node payload.
 
-**Адресные требования для общей сверки:** Artifacts подтверждает success/failure
+**Обязательства реализации и проверки принятого пакета:** Artifacts обеспечивает success/failure
 correspondence, rollback-before-unavailable, lifetime после confirmed acquire,
-standalone release против APPLYING и отдельную pin-only/foreign-operation policy;
-Publication подтверждает оставшийся внешний admission error transport и сохранение
+standalone release против APPLYING и принятую physical pin/foreign-operation policy;
+Publication сохраняет принятый admission error transport и
 claim/replay/terminal ordering. Snapshot сохраняет S/D/T, typed diagnostics,
 H3/Time, поздний same-envelopes intersection и scoped handoff release. No refs не
 служит основанием молча расширить accepted 01A на admission-less операции.
@@ -102,8 +108,9 @@ rollback не записывает refusal; replay не вызывает verific
 сохраняет protection до разрешённого handoff. Actual tests/runtime/typing этого
 cutover не предъявлены: OPEN. По review checklist scope/reuse/порядок описаны;
 Документальная синхронизация scope/предусловия с ТЗ выполнена; accepted CLOSED не
-переоткрывается. Exact API/consumer transport, pin/foreign policy и lifetime/runtime
-evidence остаются соответствующими gates общей приёмки, не production-caller gate.
+переоткрывается. Decision OPEN exact пакета сняты; lifetime/runtime/typing evidence
+consumer cutover ещё требуется. Independent Source provenance, полный production
+route и N5 не закрыты этим решением и не превращаются в local production-caller gate.
 Новые DAG-маршруты, изменение S/D/T и H3/Time не входят в правку; новые тесты и wire
 модели не добавлены (N/A для документальной дельты). Общая приёмка не заявлена.
 

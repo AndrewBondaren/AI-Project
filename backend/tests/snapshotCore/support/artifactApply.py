@@ -42,6 +42,7 @@ class ArtifactHandler(PublicTestHandler[FakeSection]):
 async def compose_artifacts(bundle: SnapshotTestBundle, expected: WorldPublicationRef, *,
                             operation: str = "artifact-apply", turn: int = 1,
                             refs: tuple[ArtifactRef, ...] | None = None, mode: HandlerMode = HandlerMode.SUCCESS,
+                            patch_count: int = 1,
                             ) -> tuple[WorldSnapshotService[FakeSection, FakeTargetIssue, SnapshotTestResult],
                                        FakePatchSet, ArtifactHandler, SqliteBlobFixture, OperationLeaseRef]:
     _, commits, world, players, history, operations = bundle
@@ -61,10 +62,10 @@ async def compose_artifacts(bundle: SnapshotTestBundle, expected: WorldPublicati
     registry.register(contract, handler, FakeSectionCodec(contract))
     request = FakePatchSet(format_version=1, operation_id=operation, preparation_fingerprint="a" * 64,
         world_uid="w1", timeline_id="t1", turn_id=turn, expected_world=expected, expected_players=(),
-        sections=(FakeSection(header=SectionHeader(key=key, format_version=1, depends_on=()), patches=(
-            FakePatch(header=PatchHeader(ref=PatchRef(operation_id=operation, section_key=key, ordinal=0),
+        sections=(FakeSection(header=SectionHeader(key=key, format_version=1, depends_on=()), patches=tuple(
+            FakePatch(header=PatchHeader(ref=PatchRef(operation_id=operation, section_key=key, ordinal=index),
                 format_version=1, depends_on=(), artifacts=refs), target=FakeTarget(name="target"),
-                change=FakeChange(amount=1), prepared=FakePrepared(values=())),)),))
+                change=FakeChange(amount=1), prepared=FakePrepared(values=())) for index in range(patch_count))),))
     steps = SnapshotAttemptSteps(registry, world, players, history,
         publication_binding=operations.result_binding, operations=operations,
         request_codec=PatchSetCodec(registry, FakePatchSet))

@@ -59,6 +59,10 @@ class LifecycleFixture:
     def guard(self, ref):
         return self.locks.setdefault(ref, asyncio.Lock())
 
+    def assert_publication_binding(self, catalog, admission):
+        if catalog is not self or admission is not self:
+            raise PublicationInfrastructureError("fixture publication graph mismatch")
+
     async def read(self, ref):
         return self.refs.get(ref)
 

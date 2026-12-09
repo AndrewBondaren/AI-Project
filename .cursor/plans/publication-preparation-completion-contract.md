@@ -13,12 +13,15 @@ Fixture демонстрирует работоспособный precondition, 
 и НЕ блокирует этот срез, включая borrowed-only refs. Fixture не становится
 production authority; отсутствие caller не переоткрывает принятое предусловие.
 PublicationOwner по-прежнему не proof CLOSED; guard проверяет актуальное состояние.
-Нормативный roster и proposal ошибок находятся только в
+Нормативный roster и принятая policy ошибок находятся только в
 [Snapshot ТЗ](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией);
 [delivery G1](artifacts-public-staging-dag.md#причинная-карта-независимого-trace--2026-12-09)
-сводит междоменные gates. Это не принятие нового completion API, phase policy
-или runtime PASS. Auto-staging в Snapshot и изменение Publication runtime не следуют
-из принятия precondition.
+сводит междоменные gates. Пользователь 2026-12-09 принял точный retention пакет
+ответом «Ок»; owning ТЗ фиксирует exact freeze и scoped C1–C6 code-go новым
+исполнителям. Это включает physical protection из live retention/pin/foreign holds
+с сохранением original holds, но не заменяет Pack authentication/Source provenance.
+Это не принятие нового completion API или runtime PASS. Auto-staging в Snapshot
+и изменение Publication runtime не следуют из принятия precondition.
 
 ## G1: owning уточнение producer — 2026-12-09
 
@@ -55,10 +58,10 @@ Borrowed-only refs также требуют этой подготовки: fini
 **Ошибки и races без нового carrier:** отсутствие admission у direct operation
 само по себе легально. Existing open такой operation даёт ValueError("operation has
 no staging lease"), а existing lease admission даёт ArtifactLeaseRefused/LEASE_ABSENT.
-Нельзя глобально превратить это в corruption. Для нового protection guard owning
-proposal сохраняет ArtifactLeaseRefused с исходным lease/CLOSED/exact code из
+Нельзя глобально превратить это в corruption. Для нового protection guard принятая
+policy сохраняет ArtifactLeaseRefused с исходным lease/CLOSED/exact code из
 admission, включая LEASE_ABSENT и FENCE_MISMATCH. Это не availability, не business
-refusal и не разрешение auto-open/retry. Final policy остаётся на общей приёмке.
+refusal и не разрешение auto-open/retry/cleanup; новый node Error не вводится.
 Stale/binding/phase/open/closed нарушения finish сохраняют owning lease refusal;
 local/full blocker — OperationBusyError, malformed input — validation, corrupt
 persisted facts — infrastructure; Unknown/CancelledError не маскируются.
@@ -68,7 +71,7 @@ binding mismatch. После successful claim текущая phase/fence/CLOSED 
 потребителем в его UOW, а PublicationOwner отдельно proof CLOSED не становится.
 Нет автоматического reopen/finish/retry или нового recovery.
 
-**Phase recommendation для общей приёмки:** после successful CLOSED admission,
+**Принятая phase policy (2026-12-09):** после successful CLOSED admission,
 при exact current fence phase != APPLYING означает invalid claimed-context invocation
 и даёт PublicationInfrastructureError. Это НЕ утверждение persisted corruption;
 PHASE_NOT_WRITABLE для CLOSED не применяется. Changed fence отвергается admission
@@ -79,16 +82,17 @@ existing operation store, но принятый concurrent workflow этого �
 Обязательного existing concurrency outcome для guard нет; прежнее предложение
 Busy для valid terminal снято. Consumer не пишет новый terminal/refusal, не делает
 retry/release при таком fault; Unknown и cancellation не переклассифицируются.
-Accepted mapping read_operation_held этим proposal не изменяется.
+Accepted mapping read_operation_held этим решением не изменяется.
 
 **Disposition:** обязательная runtime дельта Publication не доказана. Local prepared
 CLOSED precondition закрыт решением пользователя; generator caller later/nonblocking.
-Остаток текущей границы — общая приёмка phase/admission error proposal и сквозного
-consumer mapping по единственному roster ТЗ, затем разрешённая реализация и evidence.
-Preflight: scope/reuse/границы Publication PASS; final error policy и runtime/typing
-evidence OPEN; новые DTO, DAG-ноды, recovery и второй guard не вводятся. Проверки
+Decision OPEN по retention/phase/admission policy сняты принятым exact freeze ТЗ;
+разрешённую C1–C6 реализацию выполняют новые исполнители. Независимые source
+provenance, полный production route, N5 и runtime/typing evidence остаются в своих
+scope OPEN; чужой PASS не присваивается. Preflight: scope/reuse/границы Publication
+согласованы в принятом пакете; новые DTO, DAG-ноды, recovery и второй guard не вводятся. Проверки
 wire/новых диагностических адресов и размещения новых тестов N/A: их здесь нет.
-Это документальная синхронизация, не общая приёмка цепочки.
+Это документальная синхронизация принятого контракта, не runtime приёмка цепочки.
 
 ## Решение пользователя — 2026-11-21
 

@@ -1,8 +1,22 @@
 # Pack — pin identity и exact publication admission
 
-## Retention verification: local recommendation и отдельный provenance gate — 2026-12-09
+## Retention verification: принятое physical acquisition и отдельный provenance gate — 2026-12-09
 
-### Owning Pack уточнение G1 — 2026-12-09
+### CURRENT: пользовательская приёмка exact retention package — 2026-12-09
+
+Пользователь принял пакет ответом «Ок», как зафиксировано в [owning delivery — CURRENT EXACT FREEZE / CODE-GO](artifacts-public-staging-dag.md#retention-only-verification--delivery-2026-12-09). Единственный нормативный roster и error semantics — [ТЗ Artifacts protection](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией); Pack не вводит копию API/POJO.
+
+**Принято для локального scope:** valid live retention/pin/foreign protection может служить физическим источником atomic current-operation hold без снятия original hold. Prepared CLOSED — локальное предусловие; production generator wiring выполняется позднее и не блокирует этот срез. При exact fence phase != APPLYING сохраняется existing infrastructure invalid invocation, не corruption; changed fence — existing typed mismatch. Clean lease refusal сохраняется без REJECTED, автоматических retry/cleanup или нового declared node Error. Детали и порядок проверок берутся только из owning ТЗ.
+
+**Decision gates закрыты:** повторное принятие pin-only/foreign-operation physical policy, prepared CLOSED precondition и указанного error disposition не требуется. Это не разрешение публикации произвольного input: Pack authentication, семантическая допустимость provenance и admission Source dependencies не выводятся ни из pin, ни из acquired OperationHolder. Отсутствие production pin→Snapshot caller не является локальным blocker physical acquisition.
+
+**Остаются OPEN в собственном scope:** concrete provenance/Source input mapping и его независимая приёмка, полный production-маршрут, N5, runtime C1–C6 и evidence его независимой приёмки. Scoped C1–C6 code-go выдан новым исполнителям Artifacts; Pack этим документом не получает и не выполняет runtime-задачу, не присваивает чужой PASS. Existing ExecutionPins producer не требует новой реализации только ради признания его physical hold; дополнительная Pack admission delta определяется конкретным semantic маршрутом отдельно.
+
+**Приоритет статуса:** приведённые ниже dated proposal/decision-OPEN формулировки сохраняются как историческое обоснование до пользовательского «Ок». В части принятого physical/error/precondition пакета они заменены настоящим CURRENT и больше не являются незакрытыми gates. Исторические actual caller findings остаются evidence на момент проверки, а не заявлением о сегодняшней завершённости runtime. Project shared identity/hold_exact и их собственные error/wiring/test gates ниже этой приёмкой не закрываются.
+
+Документальная синхронизация проверена по scope/SoT/reuse и разделению physical protection от auth/provenance. Runtime, race/typing/wire evidence этим изменением не выполнялись; приёмка всей цепочки не объявляется. Ответственный roster сохранён единственным, порядок DAG не менялся.
+
+### Историческое owning Pack уточнение G1 до пользовательской приёмки — 2026-12-09
 
 Статус: **предложение provenance policy для междоменной сверки**, не изменение runtime и не принятие чужого protection API. SoT физической защиты — [Snapshot, Artifacts protection](../../docs/tz_world_snapshot.md), причинная карта/G1 — [Artifacts](artifacts-public-staging-dag.md#причинная-карта-независимого-trace--2026-12-09). Один принятый guard и reuse holder/catalog primitives не переоткрываются; новые holders, receipts и proof DTO здесь не вводятся.
 

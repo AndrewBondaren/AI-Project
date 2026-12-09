@@ -1,6 +1,7 @@
 """Immutable artifact identities and storage facts; physical IO stays in backends."""
 
 from contextlib import AbstractAsyncContextManager
+from typing import NoReturn
 from pydantic import TypeAdapter
 
 from app.application.publication.errors import PublicationInfrastructureError
@@ -110,9 +111,9 @@ class SqliteArtifactCatalog:
         return previous
 
     async def _lease(self, scope: CommitReadScope | CommitScope, lease: OperationLeaseRef,
-                     *, writable: bool) -> None:
+                     *, writable: bool) -> OperationPhase:
         requirement = ArtifactLeaseRequirement.WRITABLE if writable else ArtifactLeaseRequirement.CLOSED
-        def refuse(code: ArtifactLeaseFailureCode) -> None:
+        def refuse(code: ArtifactLeaseFailureCode) -> NoReturn:
             raise ArtifactLeaseRefused(ArtifactLeaseFailure(lease=lease, requirement=requirement, code=code))
         try:
             record = await self._operations._load(lease.operation_id, scope)
@@ -157,6 +158,7 @@ class SqliteArtifactCatalog:
             refuse(ArtifactLeaseFailureCode.ADMISSION_OPEN)
         if previous.fence != lease.fence:
             raise PublicationInfrastructureError("admission fence differs from current operation")
+        return record.phase
 
     async def _writers(self, scope: CommitReadScope | CommitScope,
                        operation_id: EntityUid | None = None, artifact_id: EntityUid | None = None) -> tuple[ArtifactWriterClaimRow, ...]:

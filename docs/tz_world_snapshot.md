@@ -605,10 +605,19 @@ failed: tuple[ArtifactGcFailure, ...])` сообщает фактические 
 
 ### Artifacts: protection и verification перед публикацией
 
-Статус 2026-12-09: пользователь принял направление atomic protection + verification
-и устранение необоснованных повторных чтений. Ниже — **предложение exact API и
-локальной реализации для междоменной приёмки**, не implemented и не разрешение
-активации. Existing `verify` сохраняется. Delivery и actual inventory:
+**Exact freeze / code-go 2026-12-09:** пользователь ответил «Ок» на предъявленный
+координатором пакет. Рoster ниже и scoped C1–C6 приняты к реализации новыми
+исполнителями; это не implemented/runtime PASS, N5 или production activation.
+Принято acquire current operation hold из valid live retention/pin/foreign-operation
+hold с сохранением original holds; physical protection не заменяет Pack authentication
+и Source provenance. Exact current fence + phase != APPLYING — existing
+PublicationInfrastructureError как invalid invocation context, не corruption;
+changed fence — existing typed mismatch. Clean lease refusals сохраняются без
+REJECTED/retry/cleanup и без нового declared node Error. Existing POJO/UID/logging
+переиспользуются. Prepared CLOSED precondition и generator later входят в freeze.
+Датированные proposal/OPEN формулировки разработки ниже — история обоснования,
+не повторные acceptance gates этих exact решений. Runtime evidence остаётся OPEN.
+Existing `verify` сохраняется. Delivery и actual inventory:
 [план Artifacts](../.cursor/plans/artifacts-public-staging-dag.md#retention-only-verification--delivery-2026-12-09).
 Process loss/restart, новый lifecycle, Engine, production binding, общий GC/CRUD
 и общий рефакторинг существующего handoff вне этого среза; узкое выделение validated
@@ -624,7 +633,7 @@ Borrowed-only finish(lease, ()) допустим лишь при действи�
 
 #### Архитектура и единственный перечень добавляемых методов
 
-Пути ниже относительно `backend/app`. Все сигнатуры в таблице — proposed;
+Пути ниже относительно `backend/app`. Сигнатуры в таблице — accepted target;
 существующие типы переиспользуются, новый receipt/verified cache не вводится.
 
 | Владелец / класс / модуль | Метод, вход → выход | Ответственность, зависимости, проверяемая граница |

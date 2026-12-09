@@ -67,6 +67,17 @@ class SqliteArtifactHolderEvents:
         except TypeError as error:
             raise PublicationInfrastructureError("invalid artifact holder event kind") from error
         latest = await SqliteArtifactHolderEvents.chain(access, scope, template.artifact_id)
+        await SqliteArtifactHolderEvents._append_validated(access, scope, template, event_kind, latest)
+
+    @staticmethod
+    async def _append_validated(access: ScopedSqliteAccess, scope: CommitScope,
+                               template: ArtifactHolderEventRow, event_kind: ArtifactHolderEventKind,
+                               latest: tuple[ArtifactHolderEventRow, ...]) -> None:
+        try:
+            require_holder_event_kind(template.event_kind)
+            require_holder_event_kind(event_kind)
+        except TypeError as error:
+            raise PublicationInfrastructureError("invalid artifact holder event kind") from error
         previous = next((row for row in latest if SqliteArtifactHolderEvents._key(row) == SqliteArtifactHolderEvents._key(template)), None)
         if previous is None and event_kind is ArtifactHolderEventKind.RELEASE:
             return

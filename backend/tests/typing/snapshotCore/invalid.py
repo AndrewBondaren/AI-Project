@@ -153,6 +153,14 @@ from app.application.artifacts.contracts.formatBackend import ArtifactBackend, A
 from app.application.artifacts.staging.artifactStaging import TypedArtifactStager
 from app.application.artifacts.staging.artifactStaging import ArtifactStagingService
 from app.application.artifacts.contracts.stagingPort import IArtifactStaging
+from app.application.worldSnapshot.service.snapshotArtifactVerifier import SnapshotArtifactVerifier
+
+
+async def wrong_publication_verification(port: IArtifactStaging[SnapshotTestResult],
+                                        verifier: SnapshotArtifactVerifier[SnapshotTestResult],
+                                        ref: ArtifactRef, lease: OperationLeaseRef) -> None:
+    await port.verify_for_publication(lease, lease)  # EXPECT: reportArgumentType
+    await verifier.verify(ref, ref)  # EXPECT: reportArgumentType
 
 
 def wrong_staging_result(service: ArtifactStagingService[SnapshotTestResult]) -> IArtifactStaging[MockSnapshotApplyResult]:

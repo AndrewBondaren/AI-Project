@@ -9,7 +9,9 @@ from app.application.worldSnapshot.contracts.commitScope import CommitScope
 from app.dataModel.identity.uid import EntityUid
 from app.application.publication.errors import OperationBusyError, PublicationInfrastructureError, UnknownCommitOutcome
 from app.application.artifacts.registry.artifactRegistry import ArtifactFormatRegistryBinding
-from app.dataModel.artifacts.lifecycle.holders import OperationHolder, SnapshotHolder
+from app.dataModel.artifacts.lifecycle.holders import OperationHolder, SnapshotHolder, ArtifactRetentionHolder, PinHolder, VerifiedArtifactRef
+from app.application.artifacts.verificationErrors import ArtifactVerificationUnavailable
+from app.dataModel.artifacts.verification import ArtifactVerificationFailure, ArtifactVerificationCode
 from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind as Outcome
 from app.dataModel.worldSnapshot.results.applyIssues import SnapshotApplyCode
 from tests.snapshotCore.support.publicApply import HandlerMode
@@ -18,16 +20,102 @@ from tests.snapshotCore.support.fixtures import live_database, live_started, run
 from tests.snapshotCore.support.publicationBinding import SnapshotTestResult
 from tests.snapshotCore.support.artifactFixtures import descriptor
 from tests.snapshotCore.storage.artifacts.test_staging import SqliteBlobFixture
+from tests.snapshotCore.storage.artifacts.test_publication_protection import pin_fixture
 
 
 class ArtifactApplyTests(unittest.TestCase):
+    def test_wrong_verification_correlation_never_records_refusal(self):
+        async def check(mode):
+            async with live_database() as bundle:
+                initial = await live_started(bundle)
+                service, request, handler, artifacts, lease = await compose_artifacts(bundle, initial)
+                ref = request.sections[0].patches[0].header.artifacts[0]
+                foreign = await artifacts.open("foreign")
+                bad_ref = descriptor("foreign") if mode.endswith("ref") else ref
+                bad_holder = OperationHolder(lease=foreign) if mode.endswith("lease") else OperationHolder(lease=lease)
+                if mode == "success_pin":
+                    bad_holder = PinHolder(pin_id="pin")
+                async def response(ref, lease):
+                    if mode.startswith("failure"):
+                        raise ArtifactVerificationUnavailable(ArtifactVerificationFailure(
+                            ref=bad_ref, holder=bad_holder, code=ArtifactVerificationCode.NOT_HELD))
+                    return VerifiedArtifactRef(ref=bad_ref, holder=bad_holder)
+                with patch.object(artifacts.service, "verify_for_publication", side_effect=response), \
+                     patch.object(bundle[5], "record_refusal", wraps=bundle[5].record_refusal) as refusal:
+                    with self.assertRaises(PublicationInfrastructureError):
+                        await service.apply(request)
+                    refusal.assert_not_awaited()
+                self.assertEqual(handler.calls, [])
+                self.assertEqual(await bundle[2].read("w1"), initial)
+        for mode in ("success_ref", "success_lease", "success_pin", "failure_ref", "failure_lease"):
+            with self.subTest(mode=mode):
+                run_async(check(mode))
+
+    def test_later_unavailable_keeps_previous_committed_protection(self):
+        async def check():
+            async with live_database() as bundle:
+                initial = await live_started(bundle)
+                source = SqliteBlobFixture(bundle)
+                source_lease = await source.open("source")
+                ref = await source.stager.stage(source_lease, b"retained payload")
+                await source.service.finish_preparation(source_lease, (ref,))
+                retained = ArtifactRetentionHolder(artifact=ref)
+                await source.holders.acquire(ref, retained)
+                await source.holders.release(ref, OperationHolder(lease=source_lease))
+                absent = descriptor("absent")
+                service, request, handler, artifacts, lease = await compose_artifacts(bundle, initial, refs=(ref, absent))
+                with patch.object(artifacts.backend, "verify", wraps=artifacts.backend.verify) as physical:
+                    result = await service.apply(request)
+                    physical.assert_awaited_once_with(ref)
+                self.assertIs(result.category, Outcome.REJECTED)
+                self.assertEqual(tuple(issue.artifact for issue in result.diagnostics), (absent,))
+                self.assertCountEqual(await artifacts.holders.holders(ref), (retained, OperationHolder(lease=lease)))
+                self.assertEqual(handler.calls, [])
+                self.assertEqual(await bundle[2].read("w1"), initial)
+        run_async(check())
+
+    def test_borrowed_protection_commits_real_nonempty_handoff(self):
+        async def check(kind):
+            async with live_database() as bundle:
+                initial = await live_started(bundle)
+                source = SqliteBlobFixture(bundle)
+                source_lease = await source.open("source")
+                ref = await source.stager.stage(source_lease, b"borrowed payload")
+                owner = await source.stager.stage(source_lease, b"retention owner")
+                await source.service.finish_preparation(source_lease, (ref, owner))
+                original = OperationHolder(lease=source_lease)
+                if kind != "foreign":
+                    if kind == "retention":
+                        original = ArtifactRetentionHolder(artifact=owner)
+                        await source.holders.acquire(ref, original)
+                    else:
+                        original = await pin_fixture(bundle, source, ref)
+                    await source.holders.release(ref, OperationHolder(lease=source_lease))
+                service, request, handler, artifacts, lease = await compose_artifacts(bundle, initial, refs=(ref,), patch_count=2)
+                with patch.object(artifacts.holders, "holders", side_effect=AssertionError("prelookup")), \
+                     patch.object(artifacts.service, "verify", side_effect=AssertionError("legacy verify")), \
+                     patch.object(artifacts.backend, "verify", wraps=artifacts.backend.verify) as physical, \
+                     patch.object(artifacts.holders, "handoff", wraps=artifacts.holders.handoff) as handoff:
+                    result = await service.apply(request)
+                    physical.assert_awaited_once_with(ref)
+                    self.assertEqual(handoff.call_args.args[3], (ref,))
+                self.assertIs(result.category, Outcome.COMMITTED)
+                self.assertIsNotNone(result.committed)
+                self.assertCountEqual(await artifacts.holders.holders(ref),
+                    (original, SnapshotHolder(snapshot=result.committed.world_snapshot)))
+                self.assertNotIn(OperationHolder(lease=lease), await artifacts.holders.holders(ref))
+                self.assertEqual(handler.calls, ["validate", "apply"])
+        for kind in ("retention", "pin", "foreign"):
+            with self.subTest(kind=kind):
+                run_async(check(kind))
+
     def test_cancel_cannot_release_live_publication_owner_after_verification(self):
         async def check(window):
             async with live_database() as bundle:
                 initial = await live_started(bundle)
                 service, request, _, artifacts, lease = await compose_artifacts(bundle, initial)
                 ref = request.sections[0].patches[0].header.artifacts[0]
-                verify = artifacts.service.verify
+                verify = artifacts.service.verify_for_publication
                 verified_event, resume_apply = asyncio.Event(), asyncio.Event()
                 closed_event, resume_cancel = asyncio.Event(), asyncio.Event()
                 async def pause_after_verify(ref, holder):
@@ -45,7 +133,7 @@ class ArtifactApplyTests(unittest.TestCase):
                     async with cancel(operation) as scope:
                         yield scope
                     closed_event.set()
-                with patch.object(artifacts.service, "verify", side_effect=pause_after_verify), \
+                with patch.object(artifacts.service, "verify_for_publication", side_effect=pause_after_verify), \
                      patch.object(artifacts.leases._admission_store, "_transaction", side_effect=pause_before_release):
                     cancellation = None
                     if window == "before_release":
@@ -152,14 +240,14 @@ class ArtifactApplyTests(unittest.TestCase):
                 holder = SnapshotHolder(snapshot=result.committed.world_snapshot)
                 self.assertEqual(await artifacts.holders.holders(ref), (holder,))
                 self.assertEqual((await artifacts.service.collect("gc", (ref,))).retained, (ref,))
-                with patch.object(artifacts.service, "verify", side_effect=AssertionError("replay verify")), \
+                with patch.object(artifacts.service, "verify_for_publication", side_effect=AssertionError("replay verify")), \
                      patch.object(bundle[2], "read", side_effect=AssertionError("replay target")):
                     self.assertEqual(await service.apply(request), result)
-                next_service, next_request, _, next_artifacts, _ = await compose_artifacts(
+                next_service, next_request, _, next_artifacts, next_lease = await compose_artifacts(
                     bundle, result.committed.publication, operation="reuse", turn=2, refs=(ref,))
-                with patch.object(next_artifacts.service, "verify", wraps=next_artifacts.service.verify) as verify:
+                with patch.object(next_artifacts.service, "verify_for_publication", wraps=next_artifacts.service.verify_for_publication) as verify:
                     next_result = await next_service.apply(next_request)
-                    self.assertEqual(verify.call_args.args, (ref, holder))
+                    self.assertEqual(verify.call_args.args, (ref, next_lease))
                 self.assertCountEqual(await artifacts.holders.holders(ref), (
                     holder, SnapshotHolder(snapshot=next_result.committed.world_snapshot)))
                 self.assertEqual(handler.calls, ["validate", "apply"])

@@ -2,6 +2,19 @@
 
 ## Retention-only verification — delivery 2026-12-09
 
+**CURRENT EXACT FREEZE / CODE-GO — 2026-12-09.** Пользователь принял предъявленный
+координатором пакет ответом «Ок». Единственный accepted roster/error semantics —
+[ТЗ protection](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией).
+Разрешена scoped реализация C1–C6 новыми исполнителями. Приняты prepared CLOSED
+precondition/generator later, physical acquisition из valid retention/pin/foreign
+holds без снятия original, phase/error recommendation и unchanged clean lease refusal
+без REJECTED/retry/cleanup/new declared node Error. Pack authentication/Source
+provenance не выводятся из protection. No duplicate POJO/UID/logging mechanisms.
+Этот статус заменяет прежние proposal/acceptance OPEN в dated discussion ниже;
+исторические findings/evidence сохранены. G0/G1 freeze и G2 code-go закрыты для
+этого exact scope, но runtime C1–C6, независимая приёмка реализации, N5/production
+Source/Pack/generator wiring не объявлены завершёнными. Owning аналитик код не пишет.
+
 Самостоятельный документационный срез. SoT алгоритма, единственный перечень новых
 методов, POJO/error correspondence и lifetime —
 [ТЗ Artifacts](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией).
@@ -25,9 +38,9 @@ Borrowed-only empty finish допустим только при пустом own
 не заменяет CLOSED; нарушенный precondition сохраняет typed lease refusal по SoT.
 Единственный текущий roster — ТЗ; historical causal findings ниже не возвращают
 отозванный object parameter или production-caller blocker в current delivery.
-Physical pin/foreign acquisition — owning recommendation с независимой Source/Pack
-admissibility, не user accepted policy. Phase mapping подтверждён Publication owner
-(источник в ТЗ); это не общий freeze/implementation-go.
+Physical pin/foreign acquisition и phase mapping приняты пользователем в scoped
+freeze выше; независимая Source/Pack admissibility сохраняется. C1–C6 code-go дан,
+runtime доказательства и production route остаются отдельными gates.
 
 Owning G1 уточнение 2026-12-09: roster ТЗ синхронизирован с precise
 IArtifactWriteAdmission (annotation-only reuse, без нового protocol), exact graph
@@ -242,9 +255,10 @@ trace/impact по поручению координатора; полный repo
 зафиксированы выше. В нём есть typing FAIL нового object proposal и producer/provenance
 OPEN; полный contract PASS не выдан. Runtime этой фиксацией не меняется.
 
-OPEN текущего scope: consumer transport предъявленного admission/error mapping;
-координаторская приёмка public IO/Error и provenance; review предъявленного
-local composition/reuse proposal из A2; Snapshot consumer cutover; runtime evidence.
+OPEN текущего scope после freeze: реализация принятого admission/error transport,
+local composition/reuse, Snapshot consumer cutover, runtime/type/race/counter evidence
+и независимая приёмка реализации. Policy/public IO/Error повторно согласовывать не нужно
+без нового конкретного расхождения с accepted target.
 Production generator/preparation wiring — отдельный последующий OPEN, не local gate.
 Process death, SQL schema, новый lifecycle/registry, общий handoff refactor, registry P3,
 общий GC/CRUD, production registration и Engine OUT. Они не становятся blockers
@@ -255,12 +269,12 @@ Process death, SQL schema, новый lifecycle/registry, общий handoff ref
 | Критерий единого checklist / результат | Evidence и точный остаток |
 |---|---|
 | Scope/SoT/reuse — документально синхронизировано | Current раздел + SoT protection; historical producer/object findings не execution gates. Общий staging backlog ниже вне этой приёмки |
-| Ответственности, методы, IO/Error, UID/logging — proposal предъявлен | Единый roster SoT; existing precise protocol, phase-return, event writer/guard без дублей. Runtime/type evidence новых методов отсутствует |
+| Ответственности, методы, IO/Error, UID/logging — accepted target | Единый roster SoT; existing precise protocol, phase-return, event writer/guard без дублей. Runtime/type evidence новых методов остаётся gate реализации |
 | Порядок и DAG — OPEN общей приёмки | Prepared→claim/replay→verification→publication сохранён; отдельный chain аналитик сверяет actual consumer route и три запрета. Этот план не выдаёт nested trace за новый принятый DAG |
 | Generic/POJO/diagnostics — reuse определён, runtime OPEN | R/поля/IDs сохранены, ошибка admission не availability; positive/negative typing и exact consumer transport ещё gate |
 | Mutation/GC/release/unknown — архитектура предъявлена, runtime OPEN | Real SQL tests/counters C6; scoped release до Busy, late mutable checks обязательны; new feature PASS из existing24 не следует |
 | CRUD/settings — вне узкого изменения | Этот срез не принимает общий CRUD домена/настроек и не создаёт новых settings методов |
-| Final freeze / code-go — не заявлены | Нужны координаторская цепочка, пользовательская приёмка policy/exact границ и разрешение исполнителям. Generator wiring не возвращается в local prerequisite |
+| Final freeze / code-go — принято пользователем 2026-12-09 | Scoped C1–C6 разрешены новым исполнителям. Не runtime PASS/N5; generator wiring не local prerequisite |
 
 Это preflight owning retention-раздела и его нормативных зависимостей; не полная
 повторная приёмка исторического prepare/stage/ARCH-0 backlog документа.

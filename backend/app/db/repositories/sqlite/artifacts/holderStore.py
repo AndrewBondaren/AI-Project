@@ -1,9 +1,19 @@
 """Typed live-set and atomic holder handoff; never owns a publication commit."""
 
 from sqlite3 import Error as SqliteError
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, NoReturn
 from pydantic import TypeAdapter
+from app.application.artifacts.storage.artifactCatalog import IArtifactCatalog
+if TYPE_CHECKING:
+    from app.application.artifacts.staging.artifactStageWriter import IArtifactWriteAdmission
 
-from app.application.publication.errors import PublicationInfrastructureError
+from app.application.publication.errors import OperationBusyError, PublicationInfrastructureError
+from app.application.artifacts.verificationErrors import ArtifactVerificationUnavailable
+from app.dataModel.artifacts.verification import ArtifactVerificationCode, ArtifactVerificationFailure
+from app.dataModel.artifacts.lifecycle.gc import ArtifactStorageEventKind
+from app.db.models.artifacts.catalogRows import ArtifactCatalogRow
 from app.application.artifacts.lifecycle.leaseErrors import ArtifactLeaseRefused
 from app.application.artifacts.storage.stageAttemptStore import IStageExecutionDrain
 from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
@@ -16,11 +26,12 @@ from app.dataModel.artifacts.lifecycle.holders import (
 )
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationPhase
 from app.dataModel.identity.uid import EntityUid
-from app.dataModel.worldSnapshot.identity.refs import SnapshotRef, SnapshotChainKind, WorldSnapshotRef
+from app.dataModel.worldSnapshot.identity.refs import SnapshotRef, WorldSnapshotRef
 from app.db.models.artifacts.holderRows import ArtifactHolderEventRow
 from app.db.repositories.sqlite.artifacts.access.artifactScope import SqliteArtifactScope
 from app.db.repositories.sqlite.artifacts.catalogStore import SqliteArtifactCatalog
 from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHolderEvents
+from app.db.repositories.sqlite.artifacts.holderOwners import hydrate_holder
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
 from app.db.repositories.sqlite.snapshotCore.operations.operationStore import SqliteOperationStore
 from app.db.repositories.sqlite.snapshotCore.history.snapshotHistoryStore import SqliteSnapshotHistoryStore
@@ -51,33 +62,82 @@ class SqliteArtifactHolders:
         self._scopes, self._operations, self._artifacts, self._history = scopes, operations, artifacts, history
         self._access = scopes.access
 
+    def assert_publication_binding(self, catalog: IArtifactCatalog, admission: "IArtifactWriteAdmission") -> None:
+        if not isinstance(catalog, SqliteArtifactCatalog):
+            raise PublicationInfrastructureError("publication requires SQLite artifact catalog")
+        catalog.assert_write_admission(admission)
+        if not all((
+            catalog._scopes is self._scopes,
+            catalog._operations is self._operations,
+            catalog._artifacts is self._artifacts,
+            catalog._access is self._access,
+            self._catalog._scopes is self._scopes,
+            self._catalog._operations is self._operations,
+            self._catalog._artifacts is self._artifacts,
+            self._catalog._access is self._access,
+            self._history._commits is self._scopes.commits,
+            self._history._access is self._access,
+            self._access.registry is self._scopes.commits.registry,
+        )):
+            raise PublicationInfrastructureError("publication holders use another storage graph")
+
+    @asynccontextmanager
+    async def protect_for_publication(self, ref: ArtifactRef, lease: OperationLeaseRef) -> AsyncIterator[OperationHolder | SnapshotHolder]:
+        ref = ArtifactRef.model_validate(ref, strict=True)
+        lease = OperationLeaseRef.model_validate(lease, strict=True)
+        requested = OperationHolder(lease=lease)
+
+        def unavailable(code: ArtifactVerificationCode) -> NoReturn:
+            raise ArtifactVerificationUnavailable(ArtifactVerificationFailure(ref=ref, holder=requested, code=code))
+
+        async with self._catalog.guard(ref):
+            async with self._scopes.transaction(lease.operation_id) as scope:
+                phase = await self._catalog._lease(scope, lease, writable=False)
+                if phase is not OperationPhase.APPLYING:
+                    raise PublicationInfrastructureError("publication protection requires a claimed operation")
+                artifact = await self._catalog._find(scope, ref)
+                storage = None if artifact is None else await self._catalog._storage(scope, artifact.artifact_id)
+                if artifact is None or storage is None or storage.kind != ArtifactStorageEventKind.SEALED.value:
+                    unavailable(ArtifactVerificationCode.NOT_SEALED)
+                rows = await SqliteArtifactHolderEvents.chain(self._access, scope, artifact.artifact_id)
+                live: list[ArtifactHolderRef] = []
+                for row in rows:
+                    if row.holder_kind == ArtifactHolderKind.OPERATION.value and row.operation_id == lease.operation_id:
+                        if row.fence is None or row.fence > lease.fence:
+                            raise PublicationInfrastructureError("invalid historical holder fence")
+                        holder: ArtifactHolderRef = OperationHolder(lease=OperationLeaseRef(
+                            operation_id=lease.operation_id, world_uid=lease.world_uid, kind=lease.kind,
+                            preparation_fingerprint=lease.preparation_fingerprint, fence=row.fence))
+                    elif row.holder_kind == ArtifactHolderKind.ARTIFACT.value:
+                        owner = artifact if row.retained_artifact_id == artifact.artifact_id else await self._access.one_row(
+                            scope, ArtifactCatalogRow, "SELECT * FROM artifact_catalog WHERE artifact_id=?", (row.retained_artifact_id,))
+                        if owner is None or owner.artifact_id != row.retained_artifact_id:
+                            raise PublicationInfrastructureError("missing or mismatched retention owner")
+                        owner_ref = ref if owner is artifact else self._catalog._descriptor(owner)
+                        holder = ArtifactRetentionHolder(artifact=owner_ref)
+                        if row.event_kind is ArtifactHolderEventKind.ACQUIRE:
+                            owner_storage = storage if owner is artifact else await self._catalog._storage(scope, owner.artifact_id)
+                            if owner_storage is None or owner_storage.kind != ArtifactStorageEventKind.SEALED.value:
+                                raise PublicationInfrastructureError("retention owner must be sealed")
+                    else:
+                        holder = await self._hydrate(scope, row)
+                    if row.event_kind is ArtifactHolderEventKind.ACQUIRE:
+                        live.append(holder)
+                selected: OperationHolder | SnapshotHolder = requested
+                if requested not in live:
+                    snapshot = next((holder for holder in live if isinstance(holder, SnapshotHolder)), None)
+                    if snapshot is not None:
+                        selected = snapshot
+                    elif live:
+                        template = await self._template(scope, artifact.artifact_id, requested)
+                        await SqliteArtifactHolderEvents._append_validated(
+                            self._access, scope, template, ArtifactHolderEventKind.ACQUIRE, rows)
+                    else:
+                        unavailable(ArtifactVerificationCode.NOT_HELD)
+                yield selected
+
     async def _hydrate(self, scope: CommitReadScope | CommitScope, row: ArtifactHolderEventRow) -> ArtifactHolderRef:
-        if row.holder_kind == ArtifactHolderKind.OPERATION.value:
-            if row.operation_id is None:
-                raise PublicationInfrastructureError("missing operation holder owner")
-            try:
-                record = await self._operations._load(row.operation_id, scope)
-            except (ValueError, TypeError) as error:
-                raise PublicationInfrastructureError("invalid persisted holder operation") from error
-            if record is None or row.fence is None or row.fence > record.fence:
-                raise PublicationInfrastructureError("missing operation holder owner or invalid historical fence")
-            return OperationHolder(lease=OperationLeaseRef(operation_id=record.operation_id, world_uid=record.world_uid,
-                kind=record.kind, preparation_fingerprint=record.preparation_fingerprint, fence=row.fence))
-        if row.holder_kind == ArtifactHolderKind.ARTIFACT.value:
-            if row.retained_artifact_id is None:
-                raise PublicationInfrastructureError("missing retention owner")
-            return ArtifactRetentionHolder(artifact=await self._catalog._by_id(scope, row.retained_artifact_id))
-        if row.pin_id is not None:
-            return PinHolder(pin_id=row.pin_id)
-        snapshot_id = row.world_snapshot_id if row.world_snapshot_id is not None else row.player_snapshot_id
-        if snapshot_id is None:
-            raise PublicationInfrastructureError("missing snapshot holder owner")
-        ref = await self._history.resolve_ref(snapshot_id,
-            SnapshotChainKind.WORLD if row.world_snapshot_id is not None else SnapshotChainKind.PLAYER,
-            scope=scope.read_scope if isinstance(scope, CommitScope) else scope)
-        if ref is None:
-            raise PublicationInfrastructureError("missing snapshot holder owner")
-        return SnapshotHolder(snapshot=ref)
+        return await hydrate_holder(scope, row, self._operations, self._catalog, self._history)
 
     async def _template(self, scope: CommitReadScope | CommitScope,
                         artifact_id: EntityUid, holder: ArtifactHolderRef) -> ArtifactHolderEventRow:
@@ -180,6 +240,13 @@ class SqliteArtifactHolders:
         template = await self._template(scope, artifact_id, holder)
         await SqliteArtifactHolderEvents.append(self._access, scope, template, ArtifactHolderEventKind.RELEASE)
 
+    async def _release_validated(self, scope: CommitScope, ref: ArtifactRef, holder: OperationHolder) -> None:
+        artifact = await self._catalog._find(scope, ref)
+        if artifact is None:
+            raise ValueError("unknown held artifact")
+        await SqliteArtifactHolderEvents.append(self._access, scope,
+            await self._template(scope, artifact.artifact_id, holder), ArtifactHolderEventKind.RELEASE)
+
     async def release(self, ref: ArtifactRef, holder: ArtifactHolderRef) -> None:
         ref = ArtifactRef.model_validate(ref, strict=True)
         holder = TypeAdapter(ArtifactHolderRef).validate_python(holder, strict=True)
@@ -190,7 +257,9 @@ class SqliteArtifactHolders:
             if artifact is None:
                 raise ValueError("unknown held artifact")
             if isinstance(holder, OperationHolder):
-                await self._catalog._lease(scope, holder.lease, writable=False)
+                phase = await self._catalog._lease(scope, holder.lease, writable=False)
+                if phase in (OperationPhase.APPLYING, OperationPhase.RECOVERY_REQUIRED):
+                    raise OperationBusyError("publication owner quiescence is unproven")
                 if await self._catalog._writers(scope, operation_id=holder.lease.operation_id):
                     raise ValueError("operation writers must drain before release")
                 await self._stage_drain.assert_drained(scope, holder.lease.operation_id)
@@ -250,4 +319,4 @@ class SqliteArtifactHolders:
                 for holder in snapshot_holders:
                     await self.acquire(ref, holder)
             for ref in retained_refs:
-                await self.release(ref, operation_holder)
+                await self._release_validated(scope, ref, operation_holder)

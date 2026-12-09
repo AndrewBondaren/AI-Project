@@ -12,7 +12,6 @@ from app.application.worldSnapshot.storage.commitStore import IPublicationCommit
 from app.application.worldSnapshot.logging.snapshotLog import SnapshotLifecycleLog
 from app.dataModel.worldSnapshot.events import SnapshotLogActivity, SnapshotLogRecord
 from app.dataModel.artifacts.lifecycle.operation.claim import PublicationOwner
-from app.dataModel.artifacts.lifecycle.holders import OperationHolder, SnapshotHolder
 from app.dataModel.patch.request.patchSet import PatchSet
 from app.dataModel.patch.sections.section import DomainSection
 from app.dataModel.worldSnapshot.results.apply import SnapshotApplyResult, SnapshotCommitRefs
@@ -50,14 +49,8 @@ class WorldSnapshotService[S: DomainSection, D: BaseModel, T: SnapshotApplyResul
                                        for item in section.patches for ref in item.header.artifacts))
             verification_errors = ValidatorAggregationHelper((SnapshotApplyRelationIssue,))
             for ref in refs:
-                held = await self._holders.holders(ref)
-                operation = OperationHolder(lease=claim.lease)
-                holder = operation if operation in held else next(
-                    (candidate for candidate in held if isinstance(candidate, SnapshotHolder)), None)
-                if holder is None and held:
-                    raise PublicationInfrastructureError("artifact protection is outside the registered composition")
                 try:
-                    await self._verification.verify(ref, operation if holder is None else holder)
+                    await self._verification.verify(ref, claim.lease)
                 except _SnapshotValidationRefused as error:
                     for issue in error.diagnostics:
                         if not isinstance(issue, SnapshotApplyRelationIssue):
