@@ -20,8 +20,8 @@ class SnapshotSectionApplication[D: BaseModel]:
                  receipts: SnapshotReceiptValidator) -> None:
         self._registry, self._contexts, self._receipts = registry, contexts, receipts
 
-    async def apply[S: DomainSection](self, section: DomainSection, section_index: int,
-                                      context: SnapshotApplyContext,
+    async def apply[S: DomainSection](self, section: S, section_index: int,
+                                      context: SnapshotApplyContext[S],
                                       bases: Mapping[SnapshotRef, SnapshotEnvelope],
                                       request: PatchSet[S]) -> SectionApplyReceipt:
         self._contexts.assert_bound(context.validation, request=request, scope=context.scope.read_scope)

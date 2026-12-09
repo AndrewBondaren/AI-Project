@@ -18,7 +18,7 @@ from app.dataModel.validation.diagnostics.validatorAggregationHelper import Vali
 
 
 class ILifecycleEvidenceBinding[L: BaseModel, F: SectionRefused[LifecycleApplyIssue]](Protocol):
-    def validate(self, section: L, context: SnapshotValidationContext) -> SectionAccepted | F: ...
+    def validate[AttemptSection: DomainSection](self, section: L, context: SnapshotValidationContext[AttemptSection]) -> SectionAccepted | F: ...
 
 
 class LifecycleSectionHandler[
@@ -45,7 +45,7 @@ class LifecycleSectionHandler[
     def refusal_model(self) -> type[F]:
         return self._refusal_model
 
-    async def validate(self, section: L, context: SnapshotValidationContext) -> SectionAccepted | F:
+    async def validate[AttemptSection: DomainSection](self, section: L, context: SnapshotValidationContext[AttemptSection]) -> SectionAccepted | F:
         context.read_scope.assert_active()
         native = cast(Native, section)
         base = context.expected_world
@@ -69,7 +69,7 @@ class LifecycleSectionHandler[
         return (self._refusal_model(category=SnapshotApplyOutcomeKind.CONFLICT, diagnostics=issues)
                 if issues else SectionAccepted())
 
-    async def apply(self, section: L, context: SnapshotApplyContext) -> SectionApplyReceipt | F:
+    async def apply[AttemptSection: DomainSection](self, section: L, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | F:
         context.scope.assert_active()
         evidence = self._evidence_binding.validate(section, context.validation)
         if isinstance(evidence, SectionRefused):

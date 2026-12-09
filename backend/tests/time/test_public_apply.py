@@ -25,16 +25,16 @@ from tests.time.publicApplyFixture import make_time_apply, TIME_TEST_BINDING
 from tests.time.test_snapshot_handler import ForbiddenWrite
 
 
-def batch(publication: WorldPublicationRef) -> TimePatchSet:
-    start = TimePoint(world_uid=publication.world_uid, timeline_id="t1", seconds=0, nanoseconds=5)
-    end = TimePoint(world_uid=publication.world_uid, timeline_id="t1", seconds=1, nanoseconds=5)
-    patch = TimeAdvancePatch(header=PatchHeader(ref=PatchRef(operation_id="op", section_key=CLOCK_SECTION,
+def batch(publication: WorldPublicationRef, *, operation: str = "op", seconds: int = 0, turn: int = 1) -> TimePatchSet:
+    start = TimePoint(world_uid=publication.world_uid, timeline_id="t1", seconds=seconds, nanoseconds=5)
+    end = TimePoint(world_uid=publication.world_uid, timeline_id="t1", seconds=seconds + 1, nanoseconds=5)
+    patch = TimeAdvancePatch(header=PatchHeader(ref=PatchRef(operation_id=operation, section_key=CLOCK_SECTION,
         ordinal=0), format_version=1, depends_on=(), artifacts=()),
-        proposal=TimeAdvanceProposal(operation_id="op", base=TimeCapture(publication=publication, point=start),
+        proposal=TimeAdvanceProposal(operation_id=operation, base=TimeCapture(publication=publication, point=start),
             interval=TimeInterval(start=start, end=end)))
     section = TimeAdvanceSection(header=SectionHeader(key=CLOCK_SECTION, format_version=1, depends_on=()), patches=(patch,))
-    return TimePatchSet(format_version=1, operation_id="op", preparation_fingerprint="a" * 64,
-        world_uid=publication.world_uid, timeline_id="t1", turn_id=1, expected_world=publication,
+    return TimePatchSet(format_version=1, operation_id=operation, preparation_fingerprint="a" * 64,
+        world_uid=publication.world_uid, timeline_id="t1", turn_id=turn, expected_world=publication,
         expected_players=(), sections=(section,))
 
 
@@ -44,7 +44,7 @@ class TimePublicApplyTests(unittest.TestCase):
             async with live_database() as bundle:
                 db, commits, world, players, history, _ = bundle
                 initial = await live_started(bundle)
-                service, operations = make_time_apply(commits, world, players, history, ForbiddenWrite())
+                service, operations = make_time_apply(commits, world, players, history)
                 request = batch(initial)
                 observed = request.sections[0].patches[0].proposal.interval.end
                 stored = PublicationTimeState(publication=initial, state=TimeClockState(point=observed))

@@ -73,7 +73,7 @@ class WorldSnapshotService[S: DomainSection, D: BaseModel, T: SnapshotApplyResul
                     sources = await steps._resolve_section_sources(request, scope=scope.read_scope, metadata=metadata)
                     validation = await steps._validation.validate(request, scope=scope.read_scope,
                         resolved_dependencies=dependencies, section_sources=sources)
-                    bases = await steps._bases.load(validation, scope=scope.read_scope, source_bases=metadata.bases)
+                    bases = await steps._bases.load(validation, reader=metadata)
                     async with steps._apply_to_target(scope, validation, request.sections,
                             target.world_snapshot, target.player_snapshots, bases=bases, request=request) as (context, receipts):
                         await steps._append_metadata_and_handoff(context, request.turn_id, target.created_at,

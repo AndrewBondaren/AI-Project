@@ -1,5 +1,6 @@
 """Time transaction participant; Snapshot owns ordering and publication."""
 
+from app.dataModel.patch.sections.section import DomainSection
 from app.application.patch.contracts.sectionHandler import DomainSectionHandler, SectionContract
 from app.application.publication.errors import PublicationInfrastructureError
 from app.application.time.integration.errors import TimeCommitInfrastructureError
@@ -37,7 +38,7 @@ class TimeSectionHandler(DomainSectionHandler[TimeAdvanceSection, TimeCommitRela
         return TimeSectionRefused
 
     @staticmethod
-    def _source(context: SnapshotValidationContext) -> SectionSourceBinding:
+    def _source[AttemptSection: DomainSection](context: SnapshotValidationContext[AttemptSection]) -> SectionSourceBinding:
         sources = tuple(source for source in context.section_sources
             if (source.state_ref.section_key if isinstance(source, SnapshotSectionSource) else source.section_key) == CLOCK_SECTION)
         if len(sources) != 1:
@@ -45,7 +46,7 @@ class TimeSectionHandler(DomainSectionHandler[TimeAdvanceSection, TimeCommitRela
         return sources[0]
 
     @staticmethod
-    def _request(section: TimeAdvanceSection, context: SnapshotValidationContext) -> PrepareTimeAdvanceSection:
+    def _request[AttemptSection: DomainSection](section: TimeAdvanceSection, context: SnapshotValidationContext[AttemptSection]) -> PrepareTimeAdvanceSection:
         if type(section) is not TimeAdvanceSection:
             raise TypeError("expected concrete TimeAdvanceSection")
         TimeAdvanceSection.model_validate(section, strict=True)
@@ -59,8 +60,8 @@ class TimeSectionHandler(DomainSectionHandler[TimeAdvanceSection, TimeCommitRela
         self._refusals.validate(result, request)
         return result
 
-    async def validate(self, section: TimeAdvanceSection,
-                       context: SnapshotValidationContext) -> SectionAccepted | TimeSectionRefused:
+    async def validate[AttemptSection: DomainSection](self, section: TimeAdvanceSection,
+                       context: SnapshotValidationContext[AttemptSection]) -> SectionAccepted | TimeSectionRefused:
         context.read_scope.assert_active()
         request = self._request(section, context)
         proposal = request.proposal
@@ -83,8 +84,8 @@ class TimeSectionHandler(DomainSectionHandler[TimeAdvanceSection, TimeCommitRela
         issues = errors.snapshot()
         return self._refusal(request, issues) if issues else SectionAccepted()
 
-    async def apply(self, section: TimeAdvanceSection,
-                    context: SnapshotApplyContext) -> SectionApplyReceipt | TimeSectionRefused:
+    async def apply[AttemptSection: DomainSection](self, section: TimeAdvanceSection,
+                    context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | TimeSectionRefused:
         context.scope.assert_active()
         validation = await self.validate(section, context.validation)
         if isinstance(validation, TimeSectionRefused):

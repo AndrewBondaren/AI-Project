@@ -5,6 +5,7 @@ from app.application.patch.registry.sectionRegistry import SectionRegistry
 from app.application.publication.errors import PublicationInfrastructureError
 from app.application.worldSnapshot.service.attemptContextBuilder import SnapshotAttemptContextBuilder
 from app.application.worldSnapshot.service.snapshotAttemptErrors import _SnapshotValidationRefused
+from app.application.worldSnapshot.service.attemptMetadataReader import SnapshotAttemptMetadataReader
 from app.application.worldSnapshot.service.snapshotPinnedBaseReader import SnapshotPinnedBaseReader
 from app.dataModel.worldSnapshot.identity.publication import PlayerHeadExpectation
 from app.dataModel.worldSnapshot.identity.refs import PlayerSnapshotRef
@@ -52,13 +53,13 @@ class ExpectedContextTests(unittest.TestCase):
                     players=(PlayerHeadExpectation(player_uid="p1", expected_head=player),))
                 with patch.object(history, "read", wraps=history.read) as read:
                     async with commits.transaction("candidate") as scope:
-                        target = await SqliteSnapshotExpectedContext(world, players, history).assign(
-                            candidate, scope=scope.read_scope)
+                        reader = SnapshotAttemptMetadataReader(history, scope.read_scope)
+                        await SqliteSnapshotExpectedContext(world, players, history).assign(
+                            candidate, scope=scope.read_scope, metadata_reader=reader)
                         self.assertEqual(read.await_count, 1)
                         context = SnapshotAttemptContextBuilder(registry=SectionRegistry(FakeSectionRefused)).build(
                             candidate, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await SnapshotPinnedBaseReader(history).load(context,
-                            scope=scope.read_scope, source_bases=target.bases)
+                        bases = await SnapshotPinnedBaseReader.load(context, reader=reader)
                         # The player adapter independently validates its world row.
                         # The base reader itself reuses the guard's world envelope.
                         self.assertEqual(read.await_count, 3)
@@ -67,8 +68,8 @@ class ExpectedContextTests(unittest.TestCase):
                         self.assertEqual(read.await_args_list[1].args, (player,))
                         self.assertEqual(read.await_args_list[2].args, (expected.snapshot_head,))
                         read.reset_mock()
-                        await SnapshotPinnedBaseReader(history).load(context,
-                            scope=scope.read_scope, source_bases=bases)
+                        self.assertIs(reader.bases[player], bases[player])
+                        await SnapshotPinnedBaseReader.load(context, reader=reader)
                         self.assertEqual(read.await_count, 0)
         run_async(check())
 

@@ -5,8 +5,9 @@ from copy import deepcopy
 from unittest.mock import patch
 from app.application.publication.errors import PublicationInfrastructureError, UnknownCommitOutcome
 from app.application.worldSnapshot.errors import SnapshotPublicError, SnapshotSourceResolutionError
+from app.application.worldSnapshot.service.publishedDependencyResolver import SnapshotPublishedDependencyResolver
 from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind as Outcome
-from tests.snapshotCore.support.publicApply import compose
+from tests.snapshotCore.support.publicApply import HandlerMode, compose
 from tests.snapshotCore.support.fixtures import live_database, live_started, run_async
 from tests.snapshotCore.support.artifactFixtures import descriptor
 
@@ -77,7 +78,19 @@ class PublicApplyTests(unittest.TestCase):
             async with live_database() as bundle:
                 initial = await live_started(bundle)
                 service, request, handlers = await compose(bundle, initial, source_required=True)
-                result = await service.apply(request)
+                steps = service._steps
+                with (
+                    patch.object(service._expected, "assign", wraps=service._expected.assign) as assign,
+                    patch("app.application.worldSnapshot.service.worldSnapshotService.SnapshotPublishedDependencyResolver",
+                          wraps=SnapshotPublishedDependencyResolver) as dependencies,
+                    patch.object(steps, "_resolve_section_sources", wraps=steps._resolve_section_sources) as sources,
+                    patch.object(steps._bases, "load", wraps=steps._bases.load) as bases,
+                ):
+                    result = await service.apply(request)
+                    reader = assign.await_args.kwargs["metadata_reader"]
+                    self.assertIs(dependencies.call_args.args[0], reader)
+                    self.assertIs(sources.await_args.kwargs["metadata"], reader)
+                    self.assertIs(bases.await_args.kwargs["reader"], reader)
                 self.assertEqual(handlers[0].sources[0].query_publication, initial)
                 self.assertIs(result.category, Outcome.COMMITTED)
                 self.assertEqual(await bundle[2].read("w1"), result.committed.publication)
@@ -121,21 +134,24 @@ class PublicApplyTests(unittest.TestCase):
                 async def record(claim, outcome):
                     self.assertFalse(bundle[0].main_conn.in_transaction)
                     await original(claim, outcome)
-                with patch.object(bundle[5], "record_refusal", side_effect=record) as persist:
-                    if mode == "receipt_fault":
+                with patch.object(bundle[5], "record_refusal", side_effect=record) as persist, \
+                     patch.object(service._steps._bases, "load", wraps=service._steps._bases.load) as bases:
+                    if mode is HandlerMode.RECEIPT_FAULT:
                         with self.assertRaises(PublicationInfrastructureError):
                             await service.apply(request)
                         persist.assert_not_awaited()
                     else:
                         result = await service.apply(request)
-                        self.assertIs(result.category, Outcome.REJECTED if mode == "validate_refuse" else Outcome.CONFLICT)
+                        self.assertIs(result.category, Outcome.REJECTED if mode is HandlerMode.VALIDATE_REFUSE else Outcome.CONFLICT)
                         persist.assert_awaited_once()
+                    if mode is HandlerMode.VALIDATE_REFUSE:
+                        bases.assert_not_awaited()
                 self.assertEqual(await bundle[2].read("w1"), initial)
                 self.assertNotIn("apply", handlers[1].calls)
                 async with bundle[1].read_scope() as scope:
                     rows = await bundle[2]._access.all(scope, "SELECT operation_id FROM publication_operations WHERE operation_id LIKE 'effect-%'", ())
                     self.assertEqual(rows, [])
-        for mode in ("validate_refuse", "apply_refuse", "receipt_fault"):
+        for mode in (HandlerMode.VALIDATE_REFUSE, HandlerMode.APPLY_REFUSE, HandlerMode.RECEIPT_FAULT):
             with self.subTest(mode=mode):
                 run_async(check(mode))
 

@@ -1,5 +1,112 @@
 # Snapshot public apply — S3 atomic trace и contract gates
 
+## Retention protection: impact на consumer — 2026-12-09
+
+Текущий адресный остаток, не пересмотр принятого Snapshot/H3 и не новый алгоритм:
+`WorldSnapshotService.apply` предварительно читает holders и отвергает retention-only;
+`SnapshotArtifactVerifier` проверяет correspondence owning failure. После принятия
+exact границы обязателен cutover этих consumers на atomic Artifacts protection/
+verification: ref и claimed lease на входе, actual holder в success, requested
+operation holder в failure. Только owning unavailable переводится в diagnostic
+после rollback; IO/unknown/cancel сохраняются. Claim/terminal replay предшествует
+verification, publication UOW следует после неё. Unused API не завершает этот шаг.
+
+Owner правок — Snapshot; подробные причины, файлы fixtures, acceptance и порядок —
+[единственный delivery Artifacts](artifacts-public-staging-dag.md#причинная-карта-независимого-trace--2026-12-09).
+Prepared CLOSED operation — принятое пользователем предусловие локального среза;
+successful PublicationOwner сам CLOSED не доказывает. Generator/production preparation
+wiring выполняется позже и не блокирует этот срез. No automatic staging в Snapshot.
+Exact API/consumer error transport и pin/foreign-operation policy не объявляются
+принятыми: их текущий статус задаёт owning ТЗ. Требуются оставшаяся междоменная
+сверка и отдельный code-go; runtime и N5 этим статусом не принимаются.
+Исторические PROPOSED сведения ниже не переоткрывают уже принятый scoped 01A.
+
+### Owning consumer уточнение — 2026-12-09
+
+Это требования Snapshot к proposal из `docs/tz_world_snapshot.md` §«Artifacts:
+protection и verification перед публикацией», не отдельный roster API и не
+принятие чужого контракта. Runtime не изменён. Actual public `apply` существует;
+ниже исторические сообщения об отсутствии public orchestration не описывают
+текущее состояние. Единственный delivery/cross-domain G1 остаётся в плане Artifacts.
+
+**Source → producer → consumer:** admitted named PatchSet → обход
+`request.sections`, затем `section.patches`, затем `patch.header.artifacts` →
+stable unique полных ArtifactRef по первому появлению → SnapshotArtifactVerifier →
+owning `IArtifactStaging[T].verify_for_publication(ref, claim.lease)`. Lease берётся
+только из PublicationOwner того же admitted request. Уникальность по полному ref,
+не только hash; producer order не сортируется. На unique ref один owning вызов.
+Snapshot удаляет preliminary `holders(ref)` и самостоятельный выбор snapshot/
+operation/retention holder; не открывает внешний guard и не вызывает public verify
+в дополнение к новому методу. Один guard/reuse остаётся обязанностью Artifacts.
+
+**Correspondence:** success — existing VerifiedArtifactRef с exact исходным ref.
+Если actual holder — OperationHolder, его lease обязан полностью совпадать с
+claimed lease; SnapshotHolder допускается как owning-selected protected holder,
+а не как заранее угаданный Snapshot operand. Foreign operation holder либо иной
+undeclared success branch — contract infrastructure fault. Проверку физической
+валидности snapshot holder выполняет Artifacts; Snapshot не повторяет lookup.
+Unavailable — existing ArtifactVerificationUnavailable с validated failure.ref,
+равным исходному ref, и failure.holder == OperationHolder(claim.lease), даже если
+внутри guard выбирался snapshot holder. Чужая correlation — infrastructure fault
+с cause, не ARTIFACT_UNAVAILABLE. Новых DTO/enum/error-wrapper не вводится.
+
+**Порядок/эффекты:** claim/exact terminal replay → protection/verification каждого
+unique ref → publication UOW с прежним expected/H3/Time порядком. Success появляется
+только после confirmed exit owning protection; вновь приобретённый operation hold
+не освобождается Snapshot сразу после verification. Его lifetime до публикации
+должен обеспечивать owning release policy; одного success POJO недостаточно.
+Только owning unavailable агрегируется existing collector в producer order как
+ARTIFACT_UNAVAILABLE. Отказ verification UOW должен завершиться confirmed rollback
+до передачи unavailable; собранный отказ затем прерывает publication UOW до
+expected/source/handler effects, и record_refusal вызывается только после confirmed
+rollback. Успешные protection UOW предыдущих refs не объявляются откатившимися
+вместе с последующей неудачей. IO/corruption/unknown/cancellation не агрегируются
+как unavailable, не запускают retry и не вызывают ручной release/compensation.
+Exact terminal replay не выполняет protection IO. Empty refs не создают фиктивный
+protection вызов и не отменяют поздние scoped handoff prerequisites.
+
+**Prepared CLOSED / локальный G1:** входом служит уже подготовленная operation:
+existing finish_preparation завершена до claim. Это принятое предусловие, не OPEN
+выбор production producer. Real SQLite composition должна доказать persisted CLOSED;
+claim только выдаёт current owner и сам этого не доказывает. Условие сохраняется
+для borrowed/retention refs без новых staged bytes. finish(lease, ()) допустим лишь
+при действительно пустом operation-held наборе; empty refs не разрешают поздний
+admission-less scoped read. Snapshot не вызывает open_operation/finish_preparation/
+stage для восполнения подготовки. Generator/production preparation wiring — позже,
+вне локального среза и не gate его приёмки; fixture не доказывает production wiring.
+
+**Admission/phase Error boundary:** clean missing/binding/fence/open сохраняют
+existing ArtifactLeaseRefused с исходным lease, requirement=CLOSED и owning code
+по таблице ТЗ; это не ARTIFACT_UNAVAILABLE/REJECTED и не разрешение retry. Corrupt
+persisted state остаётся infrastructure. Для CLOSED, но phase != APPLYING, ТЗ
+содержит подтверждённую Publication owner рекомендацию PublicationInfrastructureError;
+это не пользовательская приёмка полного API. Snapshot не создаёт terminal,
+record_refusal или cleanup вследствие этих ошибок и не отменяет ранее committed
+protection UOW; уже записанный terminal сохраняется. Unknown/cancellation сохраняют
+owning transport/priority. Actual verifier не перехватывает ArtifactLeaseRefused;
+exact объявленный внешний transport этого refusal остаётся на общей сверке
+Snapshot/Publication, без нового wrapper или blanket lease→infra mapping.
+
+**Адресные требования для общей сверки:** Artifacts подтверждает success/failure
+correspondence, rollback-before-unavailable, lifetime после confirmed acquire,
+standalone release против APPLYING и отдельную pin-only/foreign-operation policy;
+Publication подтверждает оставшийся внешний admission error transport и сохранение
+claim/replay/terminal ordering. Snapshot сохраняет S/D/T, typed diagnostics,
+H3/Time, поздний same-envelopes intersection и scoped handoff release. No refs не
+служит основанием молча расширить accepted 01A на admission-less операции.
+
+Критерии consumer cutover: retention-only проходит реальный owning API без
+prelookup; два независимых unavailable дают два diagnostics в исходном порядке;
+wrong ref/lease и undeclared success holder дают infrastructure fault; unknown
+rollback не записывает refusal; replay не вызывает verification; confirmed acquire
+сохраняет protection до разрешённого handoff. Actual tests/runtime/typing этого
+cutover не предъявлены: OPEN. По review checklist scope/reuse/порядок описаны;
+Документальная синхронизация scope/предусловия с ТЗ выполнена; accepted CLOSED не
+переоткрывается. Exact API/consumer transport, pin/foreign policy и lifetime/runtime
+evidence остаются соответствующими gates общей приёмки, не production-caller gate.
+Новые DAG-маршруты, изменение S/D/T и H3/Time не входят в правку; новые тесты и wire
+модели не добавлены (N/A для документальной дельты). Общая приёмка не заявлена.
+
 ## Текущий delivery apply — решение пользователя 2026-11-24
 
 ### Уточнение пользователя 2026-11-25: причина PROPOSED и условие подключения

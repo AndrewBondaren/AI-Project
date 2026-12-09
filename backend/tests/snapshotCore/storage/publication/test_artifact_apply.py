@@ -12,6 +12,7 @@ from app.application.artifacts.registry.artifactRegistry import ArtifactFormatRe
 from app.dataModel.artifacts.lifecycle.holders import OperationHolder, SnapshotHolder
 from app.dataModel.worldSnapshot.results.outcomeKind import SnapshotApplyOutcomeKind as Outcome
 from app.dataModel.worldSnapshot.results.applyIssues import SnapshotApplyCode
+from tests.snapshotCore.support.publicApply import HandlerMode
 from tests.snapshotCore.support.artifactApply import compose_artifacts
 from tests.snapshotCore.support.fixtures import live_database, live_started, run_async
 from tests.snapshotCore.support.publicationBinding import SnapshotTestResult
@@ -111,7 +112,8 @@ class ArtifactApplyTests(unittest.TestCase):
         async def check(mode):
             async with live_database() as bundle:
                 initial = await live_started(bundle)
-                service, request, handler, artifacts, lease = await compose_artifacts(bundle, initial, mode=mode)
+                service, request, handler, artifacts, lease = await compose_artifacts(bundle, initial,
+                    mode=HandlerMode.SUCCESS if mode == "cas_conflict" else HandlerMode(mode))
                 ref = request.sections[0].patches[0].header.artifacts[0]
                 compare = bundle[2].compare_append
                 async def compare_or_conflict(scope, expected, target):

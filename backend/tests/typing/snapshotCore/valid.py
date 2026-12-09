@@ -381,3 +381,41 @@ def metadata_diagnostic_types(history: SectionHistoryRef, state: SectionStateRef
     assert_type(SnapshotMetadataRelationIssue(details=details, message="bad").code, SnapshotMetadataCode)
     assert_type(state_provenance_codes(admitted, assigned=world, base=None,
         changed_empty=False, replaces_same_owner_section=False), tuple[StateProvenanceCode, ...])
+
+
+from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
+from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
+from tests.snapshotCore.support.artifactApply import compose_artifacts
+from tests.snapshotCore.support.fakeSection import FakeSection, FakeTargetIssue
+from tests.snapshotCore.support.fixtures import SnapshotTestBundle
+from tests.snapshotCore.support.publicApply import ArtifactFreePatchSet, HandlerStage, PublicTestSections, compose
+from tests.snapshotCore.support.publicationBinding import SnapshotTestResult
+
+
+async def composed_attempts(bundle: SnapshotTestBundle, expected: WorldPublicationRef,
+                            context: SnapshotValidationContext[FakeSection], key: SectionKey) -> None:
+    service, request, handlers = await compose(bundle, expected)
+    assert_type(service, WorldSnapshotService[PublicTestSections, FakeTargetIssue, SnapshotTestResult])
+    assert_type(request, ArtifactFreePatchSet)
+    assert_type(handlers[0].calls, list[HandlerStage])
+    artifact_service, artifact_request, _, _, _ = await compose_artifacts(bundle, expected)
+    assert_type(artifact_service, WorldSnapshotService[FakeSection, FakeTargetIssue, SnapshotTestResult])
+    assert_type(artifact_request, FakePatchSet)
+    assert_type(await artifact_service.apply(artifact_request), SnapshotTestResult)
+    assert_type(context.admitted_sections.require(key, model=FakeSection), FakeSection)
+
+
+from app.application.patch.registry.sectionRegistry import BoundSectionHandler
+from tests.snapshotCore.support.publicApply import ArtifactFreeSection
+from app.application.worldSnapshot.contracts.context import SnapshotApplyContext
+from app.dataModel.patch.results.sectionResult import SectionValidation
+
+
+async def mixed_dispatch(bound: BoundSectionHandler[FakeTargetIssue],
+                         handler: DomainSectionHandler[ArtifactFreeSection, FakeTargetIssue],
+                         section: ArtifactFreeSection, validation: SnapshotValidationContext[PublicTestSections],
+                         apply: SnapshotApplyContext[PublicTestSections]) -> None:
+    assert_type(await bound.validate(section, validation), SectionValidation[FakeTargetIssue])
+    assert_type(await bound.apply(section, apply), SectionApplyReceipt | SectionRefused[FakeTargetIssue])
+    assert_type(await handler.validate(section, validation), SectionValidation[FakeTargetIssue])
+    assert_type(await handler.apply(section, apply), SectionApplyReceipt | SectionRefused[FakeTargetIssue])

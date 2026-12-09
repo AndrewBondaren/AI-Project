@@ -77,12 +77,13 @@ class DomainSectionHandler[S: DomainSection, D: BaseModel](ABC):
     @abstractmethod
     def refusal_model(self) -> type[SectionRefused[D]]: ...
 
+    # A handler owns one model; the context covers every section in the admitted request.
     @abstractmethod
-    async def validate(self, section: S, context: SnapshotValidationContext) -> SectionValidation[D]:
+    async def validate[AttemptSection: DomainSection](self, section: S, context: SnapshotValidationContext[AttemptSection]) -> SectionValidation[D]:
         """Read-only semantic/precondition checks on the captured base."""
         ...
 
     @abstractmethod
-    async def apply(self, section: S, context: SnapshotApplyContext) -> SectionApplyReceipt | SectionRefused[D]:
+    async def apply[AttemptSection: DomainSection](self, section: S, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | SectionRefused[D]:
         """Append prepared changes using bound storage; never materialize or commit."""
         ...

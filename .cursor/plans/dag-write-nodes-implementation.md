@@ -1,5 +1,535 @@
 # Реализация нод записи: Time, настройки Time, Lifecycle
 
+## Единая локальная цепочка и handoff — 2026-12-09
+
+### Проверка необходимости решений и отсутствия дублей — 2026-12-09
+
+По запросу пользователя проверены actual ports, staging verify, holder acquire/
+release/handoff, GC guard, lease errors и Snapshot/node propagation. Вывод:
+**нужна недостающая атомарная композиция existing механизмов, а не новая система
+удержаний, ошибок, UID или логирования**. Прежняя формулировка трёх самостоятельных
+«архитектурных решений» ниже слишком широка: phase/error transport — применение
+и сохранение existing контрактов, не проектирование новых механизмов.
+
+| Проверенный пункт | Actual evidence и необходимая дельта |
+|---|---|
+| Atomic protection + verification | `backend/app/application/artifacts/staging/artifactStaging.py::verify` проверяет предъявленный holder под guard, но не приобретает current-operation hold. `backend/app/db/repositories/sqlite/artifacts/holderStore.py::acquire` пишет existing hold, но не выполняет весь publication admission/physical verification. Раздельные вызовы не дают гарантии единой UOW. Proposed методы соединяют existing guard, проверки, event writer и registry/backend verify; не копируют их алгоритмы |
+| Protection lifetime | Existing `holderStore.py::release` проверяет CLOSED/drain, но не запрещает release в APPLYING. Поэтому одного atomic acquire недостаточно: scoped handoff release выделяется прежде standalone Busy. Это узкая необходимая дельта, не новый lifecycle или общий handoff refactor |
+| Phase fault | Existing `read_operation_held` уже требует APPLYING и использует PublicationInfrastructureError. CLOSED сам phase не доказывает; existing `_lease` и OperationPhase переиспользуются. Нужен такой же guard precondition с согласованным смыслом invalid invocation, без нового enum/carrier; это не утверждение persisted corruption |
+| Error transport | `SnapshotArtifactVerifier` ловит только ArtifactVerificationUnavailable, outer apply re-raises прочие execution failures; mock ApplySnapshotNode оборачивает только SnapshotPublicError/SnapshotOperationCancelledError. Сохранение этого поведения не требует новой системы transport, wrapper или declared business Error |
+| Pin/foreign protection | PinHolder/OperationHolder и event writer уже существуют. Единственный содержательный policy выбор — допустить existing live pin/foreign hold как физическое основание acquisition current hold, не снимая original. Source admission и Pack provenance из hold не выводятся |
+
+Раздельные existing verify/acquire не запрещены вообще: они просто не обещают
+новую combined гарантию. Proposed API оправдан различием гарантии; реализация
+должна переиспользовать underlying primitives, не вызывать второй public verify
+внутри guard и не создавать второй writer/registry/cache. Existing full refs,
+lease, VerifiedArtifactRef, failure POJO, EntityUid/runtime_uid и logging facade
+сохраняются. Добавление зеркальных типов или параллельного механизма не обосновано.
+
+Disposition G1 уточнён: не просить заново выбирать error framework/phase enum/
+transport. Проверенная рекомендация — reuse existing поведения; оставшийся
+policy выбор касается physical pin/foreign inputs. Exact freeze фиксирует этот
+выбор и границы атомарной гарантии. Поручение «Запиши» сохраняет результат проверки,
+не означает автоматического принятия policy либо runtime-go.
+
+Evidence: статическое чтение actual кода/owning roster и existing scoped-held/
+drain tests; поиск proposed методов в backend/app не нашёл реализации. По checklist
+необходимость/reuse/ответственности/error transport проверены в указанном scope;
+runtime, wire и negative typing нового пути OPEN до C1–C6. Новых тестов/кода нет,
+тесты при этой проверке не запускались. Sole нормативный roster остаётся в ТЗ.
+
+### Implement-plan preflight: NOT READY для runtime
+
+Повторная проверка по `.agents/skills/implement-plan/SKILL.md`: предыдущий
+checked recommendation — пакет для решения, НЕ accepted exact contract/code-go.
+Разрешена документальная синхронизация; оба runtime исполнителя пока выполняют
+только independent preparation. Наличие implementation handoff ниже не поручает
+начать C1–C6. Owning normative edits выполняют владельцы, общий план их не заменяет.
+
+| Gate / deliverable | Owner, файлы и проверяемое закрытие | Текущий статус |
+|---|---|---|
+| User scope | Prepared CLOSED operation, real SQLite composition; borrowed-only finish(empty) только при пустых own holds; generator caller позднее | ACCEPTED scope; не вопрос для повторного согласования |
+| G0 document sync | Artifacts: protection § в `docs/tz_world_snapshot.md` и retention delivery; Snapshot: `snapshot-public-apply-atomic-trace.md`; Publication: `publication-preparation-completion-contract.md`; Pack/Source: owning policy plans. Убрать blanket producer blocker, отличить invocation fault от corruption, owner-confirmed от user-accepted | DONE для текущих local retention sections: результаты пяти owners и actual тексты перечитаны после sync 2026-12-09; не полная приёмка исторического ARCH-0 |
+| G1 exact freeze | Координатор/пользователь: существующий roster, physical pin/foreign acquisition, correlation/lifetime и phase/error transport из checked recommendation | OWNER-CONFIRMED RECOMMENDATION; принятие пользователем exact пакета не предъявлено |
+| G2 runtime scope | Явное разрешение реализации перечисленных C1–C6 после G0/G1 и applicable plan acceptance | NOT GRANTED этим поручением; independent preparation разрешена |
+| C1 | Artifacts runtime: stagingPort/holderPort, precise IArtifactWriteAdmission; ArtifactRef + OperationLeaseRef → VerifiedArtifactRef; typed port/import/foreign-graph negative checks | NOT IMPLEMENTED в данном trace; ждёт G2 |
+| C2–C4 | Artifacts runtime: catalogStore/holderStore/holderEvents/artifactStaging; scoped release до standalone Busy; owning `tests/snapshotCore/storage/artifacts/` | NOT IMPLEMENTED; guard/counts/rollback/races/RELEASE hydration evidence требуется |
+| C5 | Snapshot consumer: worldSnapshotService/snapshotArtifactVerifier; exact request/success/failure correspondence и existing carriers | NOT IMPLEMENTED; зависит от C1 interface и C2–C4 capability, не generator |
+| C6 | Snapshot consumer — shared fixtures/typing/joint tests из handoff; Artifacts — owning tests. Exact diagnostics, SQLite, replay, multiple unavailable, unknown/cancel, H3/Time | EVIDENCE OPEN; существующие тесты не feature PASS |
+| Full route / N5 | Generator/initial/branch production caller и полный доменный CRUD | OUT локального среза; отдельные дальнейшие gates, не prerequisites C1–C6 |
+
+**DAG acceptance checklist (план, не тестовый отчёт):**
+
+| Обязательный критерий | Disposition и evidence / отказ |
+|---|---|
+| Запрет ветвящейся domain orchestration | Proposed protection — одна атомарная capability, не выбор следующей доменной операции; public generator orchestration OUT. Новый dispatcher/retry в service означает FAIL |
+| Запрет скрытого запуска | Никаких новых workers/events/callback callers; существующий apply path сохранён. Полный production DAG route OPEN отдельно, без выдуманной ноды |
+| Запрет прямых междоменных операций | Artifacts nested calls ограничены storage capability; Source/Pack public calls запрещены. Междоменное принятие этой exact границы — G1, не автоматический PASS от DI |
+| 1. Каждый класс: ответственность/deps/effects/refusal | Local roster ниже дополняет protection roster существующими consumer/registry/backend/scope dependencies. При изменении конкретного binding исполнитель предъявляет его C6 evidence; весь исторический ARCH-0 не prerequisite. Изменение обязанности или неперечисленный новый effect — отказ до расширения scope |
+| 2. Public/implementation и IO/Error | Public ref/lease/result/error без scope; protection context только внутри Artifacts, SQL row tuple private. Exact roster SoT + typed table ниже; freeze OPEN G1. Выдача scope/cache/token DAG — FAIL |
+| 3. Неизменность порядка | Actual apply/steps trace ниже: claim/replay → verification → expected/dependencies/sources → all validate → bases → apply/C2 → metadata/held/handoff → CAS/terminal/commit. Scoped release extraction до Busy. Изменение H3/Time порядка — FAIL |
+| 4. CRUD данных и настроек | Verify/read и physical acquire/update hold затронуты; content create/update/delete/settings CRUD не изменяются. Full Artifacts CRUD не принят и не приписывается срезу. Нельзя вводить fake no-op CRUD либо считать immutable исключением без решения |
+| 5. Foreign dependencies по протоколу | Owners и Output→Input в таблице boundaries; Source/Pack semantic admission отдельно. Prepared operation локальный input; production supplier позже. Полный foreign route OPEN; конкретная local storage composition требует G1 и real SQLite C6 |
+| 6. POJO/field/logic errors, отсутствие дублей | Reuse inventory ниже и нормативные imports; ArtifactRef, lease, holder/result/failure, PatchSet[S], SnapshotApplyResult[T] не зеркалируются. Field error path не создаётся для phase relation; full wire/forged-instance и generic evidence C1/C6 OPEN |
+
+**Единый review checklist:** scope/источники — частичная локальная граница явно
+ограничена; tests placement — owning подпапки, новых tests здесь нет; ответственность/
+маршруты — по local roster, full-domain closure OUT; reuse/contract — exact freeze OPEN;
+typing всей цепочки — S/D/T/R сохраняются в proposal, diagnostics OPEN;
+ошибки/адреса — existing owning carriers, без synthetic field path;
+агрегация — только независимые unavailable в producer order, execution faults
+прерывают вызов; runtime/wire — C1/C6 OPEN; поведение/performance — checked causal
+trace, новый путь не выполнен; доказательства — статические ссылки и прочитанные
+existing tests, не самостоятельный runtime PASS. Примеры A–D checklist задают
+критерии, но не подменяют новые tests. Любой OPEN обязательного local критерия
+означает NOT READY к приёмке соответствующего среза по implement-plan.
+
+Один точный пакет для eventual пользовательского решения после owning sync:
+принять listed exact API/physical pin+foreign policy/context-error semantics при
+неизменном Source admission, без production-caller prerequisite. Это не просьба
+заново выбрать уже принятый scope и не автоматическое разрешение runtime.
+
+**Итог после owning sync:** противоречий между current local sections по CLOSED,
+physical-vs-semantic protection, exact holder correspondence и phase fault не
+обнаружено. Прежние технические вопросы имеют проверенную рекомендацию; новых
+POJO/owners или blanket research requests не требуется. Local contract package
+готов к предъявлению на exact freeze; runtime NOT READY до G1/G2, реализация и
+evidence C1–C6 отсутствуют. Full ARCH-0/read/completion/Source integration не приняты.
+
+Consumer transport не требует нового механизма: сохраняется actual
+`ArtifactLeaseRefused`/`PublicationInfrastructureError` как general invocation
+failure через Snapshot и mock node, без расширения declared business Error, нового
+wrapper и business terminal. Владельцы описали именно такую фактическую propagation;
+в exact freeze фиксируется эта existing граница без обещания typed node payload.
+Если нужен новый declared payload, это отдельная
+публичная дельта OUT текущего пакета, а не скрытая часть C5.
+
+Пакет координатору для одного вопроса пользователю: «Принимаем exact локальную
+границу из protection roster: physical pin/foreign acquire без release originals,
+existing phase invocation fault и неизменный general-failure transport, сохраняя
+независимый Source admission и prepared CLOSED precondition?» Рекомендация — да.
+Это решение требуется потому, что owning ТЗ прямо сохраняет exact policy PROPOSED,
+а implement-plan запрещает реализовывать непринятую границу; повторного согласования
+generator scope не требуется. G2 остаётся отдельным разрешением исполнителям.
+
+#### Local class/dependency closure для этого изменения
+
+Пути относительно backend/app. Это disposition существующих dependencies, не
+поручение переписать их. Applicable implementation acceptance — C1–C6; full
+inventory старого prepare/read/completion/ARCH-0 этим срезом не принимается.
+
+| Класс / module | Разрешённая ответственность/deps/effects | Приёмка / признак отказа |
+|---|---|---|
+| ArtifactStagingService / application/artifacts/staging/artifactStaging.py | Новый метод соединяет holder context и existing registry.verify, strict ref/lease/result, confirmed exit | Один guard/backend verify, existing verify неизменен; nested public verify или lifecycle orchestration — FAIL |
+| SqliteArtifactHolders / db/repositories/sqlite/artifacts/holderStore.py | Catalog/admission/owner chain, conditional acquire, validated scoped release; SQL только через existing access/events | Exact graph; owner validation до live filter; foreign public calls или release original — FAIL |
+| SqliteArtifactCatalog / artifacts/catalogStore.py | Exact descriptor/storage/admission, phase return; existing checks сохраняются | Same-UOW row reuse; новый public token либо пропуск persisted validation — FAIL |
+| SqliteArtifactHolderEvents / artifacts/holderEvents.py | Один event writer и chain validation; private append после validated latest | Sequence/predecessor/idempotency unchanged; stale chain после mutation или второй insert path — FAIL |
+| ArtifactFormatRegistryBinding / application/artifacts/registry/artifactRegistry.py | Existing format/version admission и registered backend verify; не меняется | Unsupported и wrong ref сохраняют owning mapping; semantic Source/Pack orchestration — FAIL |
+| ContentAddressedBlobBackend / storage/artifacts/blobBackend.py; existing ArtifactBackend binding | Existing физическая hash/size verification и bounded IO lifetime, без acquisition | Один physical pass; не подменять тестовым no-op. Новый format/SQL_ROWS registration OUT; каждый реально используемый binding покрывается C6 |
+| SqliteArtifactScope / artifacts/access/artifactScope.py | Task-local guard/bind, borrowed scope без собственного второго commit | Non-reentrant, same graph; второй guard/BEGIN или scope в worker — FAIL |
+| SqlitePublicationCommitStore / snapshotCore/commitScope.py; SqliteTransactionDriver / shared/transactions/transactionDriver.py | Existing serialized UOW, ACK commit/rollback, quarantine unknown; не меняются | Success после ACK; unknown не REJECTED. Scope correlation не lease authority |
+| SqliteOperationStore / snapshotCore/operations/operationStore.py | Existing immutable claim/terminal/evidence authority; не меняется | Phase/error trace выше, no synthetic terminal/reclaim; изменение lifecycle ради guard — FAIL |
+| SqliteArtifactAdmission, SqliteArtifactLeases, SqliteArtifactCancellation / artifacts/leaseAdmission.py, leaseStore.py, leaseCancellation.py | Existing preparation/lease/drain/cancel; preparation fixture выполняет их публичный путь | Empty finish только exact empty own set; обе cancel guards сохранены; hidden auto-finish — FAIL |
+| SqliteOperationArtifacts / artifacts/operationArtifacts.py; SqliteSnapshotHistoryStore / snapshotCore/history/snapshotHistoryStore.py; ScopedSqliteAccess / shared/access/scopedAccess.py | Existing persisted refs/history/typed SQL для catalog/holder graph | Exact shared coordinator/registry; raw foreign repository или новый cache — FAIL |
+| SnapshotArtifactVerifier / application/worldSnapshot/service/snapshotArtifactVerifier.py | Ref/lease→owning call; strict success/failure correspondence; only unavailable→existing diagnostic | Не держит guard/не выбирает holder; чужой ref/lease или wrong holder branch не business refusal |
+| WorldSnapshotService / worldSnapshot/service/worldSnapshotService.py | Existing admission/claim/stable unique refs/collector/publication boundary | Удалить preliminary holders lookup; сохранить partial effects, replay и no synthetic retry |
+| SnapshotAttemptSteps и existing expected/source/dependency/validation/base/section/metadata/CAS helpers / worldSnapshot/service и validation | Неизменные accepted responsibilities после verification, scoped held/handoff | Порядок из typed boundary table; C2 all-validate-before-apply; H3/Time unchanged. Вынос protected IO в handler — FAIL |
+| SnapshotLifecycleLog, ArtifactLifecycleLog / owning logging modules | Existing facade/events, outcome после подтверждения; pure helpers не логируют | No new sink/event/false seal; UID/log audit выше |
+| LifecycleFixture/SqliteBlobFixture, shared publicApply/artifactApply/Time fixture | Только tests composition existing real adapters и compatible doubles | Graph equality не ослабляется ради fixture; producer fixture не production caller |
+
+POJO closure изменяемой границы — `ArtifactRef` (kind/format/version/hash/size/count),
+`OperationLeaseRef` (operation/world/kind/preparation/fence), existing holder union,
+`VerifiedArtifactRef` (ref/holder), `ArtifactVerificationFailure` (ref/holder/code),
+`ArtifactLeaseFailure` (lease/requirement/code); exact modules в нормативном roster.
+Snapshot reuse — PatchSet[S]/PublicationOwner/SnapshotApplyRelationIssue/result T;
+новых полей, wire IDs, field-error schemas или семантических DTO не предлагается.
+Unchanged late helpers не расширяются этой таблицей; новый effect потребует отдельной
+проверки, а не молчаливой обязанности владельца чужого домена.
+
+### Уточнённый recommended freeze: race, provenance, UID/logging
+
+Дополнение после повторного чтения actual owners; заменяет технический OPEN
+phase reasoning ниже конкретным предложением. Финальное принятие остаётся у
+координатора/пользователя. Запрет дублирования не является абсолютным запретом
+новой обоснованной ответственности; в этом срезе новых POJO/механизмов не требуется.
+
+**Physical policy:** использовать existing `ArtifactHolderRef` union. При exact
+current CLOSED/APPLYING lease, SEALED target и валидной live chain допускаются
+retention, PinHolder и foreign OperationHolder как основание acquisition current
+OperationHolder. Original hold не снимается. `holderEvents.chain` валидирует всю
+последовательность и выдаёт latest per identity; `_hydrate` проверяет owners этих
+latest rows, включая RELEASE, до фильтра live. Foreign operation требует `_load`,
+проверки immutable binding и `0 < historical fence <= current owner fence`;
+current lease нельзя использовать вместо foreign load. Pin hydration сейчас
+создаёт PinHolder из validated pin_id: physical contract не обещает здесь проверку
+Pack publication/provenance. Не добавлять Pack calls или зеркальный pin registry.
+Pack-owned pin close/cleanup и holder release сериализованы writer transaction.
+Release-first без иной protection даёт NOT_HELD; acquire-first сохраняет новый
+current hold после cleanup original. Это причинное доказательство при existing
+guard/BEGIN IMMEDIATE, не результат тестирования ещё отсутствующего метода.
+Exact refs/proof/capture/revision неизменны; required closure непрерывно защищён
+до и во время acquisition. Manifest pin не защищает автоматически every dependency.
+Source admission не выводится из нового hold; full production route остаётся OUT.
+
+**Reachable phase trace:** `snapshotCore/operations/operationStore.py::_event`
+и SQL trigger `0001_initial.sql:2040` согласованно разрешают следующее:
+
+| Состояние после committed claim | Достижимость и actual writer | Решение protection |
+|---|---|---|
+| APPLYING, тот же fence | Нет последующего lifecycle write; повторный claim отдаёт Busy, не нового owner | Продолжить после полного CLOSED admission |
+| TERMINAL, тот же fence | `_save` через `record_terminal` или `record_refusal` может завершить claimed operation; refusal проверяет exact lease. Другой caller с тем же claim не исключён storage-контрактом | Отказать как утратившему применимость claimed-context, не как corruption и не повторять terminal |
+| RECOVERY_REQUIRED, тот же fence | Допустимый переход `_event`/DDL; production writer этого перехода в Snapshot operation store поиском `backend/app` не найден. BakeStatus recovery — другой домен | Тот же отказ context; не считать допустимое persisted состояние corruption |
+| READY/APPLYING с большим fence | Resume разрешён только через READY с fence+1; production resume writer здесь не найден | Existing `_lease` FENCE_MISMATCH раньше phase check, unchanged ArtifactLeaseRefused |
+| PREPARING/READY с прежним fence после claim | Обратного перехода из APPLYING нет. При переданном вручную lease READY возможно без claim: новый API принимает lease, не claim receipt | Отказ context; malformed persisted chain отдельно infrastructure из `_load`, не выводить corruption из одного phase |
+
+Actual cancel `leaseCancellation.py:41,61` отвергает APPLYING/RECOVERY_REQUIRED
+до закрытия и после drain. Unknown commit в `snapshotCore/commitScope.py` quarantine
+и UnknownCommitOutcome, не автоматический recovery-phase write. Guard держит
+`conn.unit_of_work` и SQLite BEGIN IMMEDIATE (`shared/transactions/transactionDriver.py`)
+до verify и confirmed exit: concurrent writer может выиграть ДО guard или ПОСЛЕ
+него, но не менять phase в середине guarded проверки. Поздняя publication UOW
+повторяет mutable checks; early successful hold не гарантирует будущий phase.
+
+**Выбранный carrier:** existing `PublicationInfrastructureError` с узким смыслом
+«publication protection requires an active claimed APPLYING context» после
+успешного CLOSED admission. Он обозначает failure выполнения этого вызова,
+не повреждение БД: законный concurrent terminal/recovery совместим с таким отказом.
+`OperationBusyError` здесь не выбран: terminal уже не busy; `ArtifactLeaseRefused`
+не имеет CLOSED phase code, а WRITABLE-only PHASE_NOT_WRITABLE неприменим.
+Новое enum/phase-error DTO не требуется. Это адресная смысловая фиксация existing
+owning proposal; race больше не основание откладывать выбор carrier.
+
+Publication подтвердил это решение в owning ответе от 2026-12-09 (чат
+`01a1ea8d-2bdb-7152-bb40-925c86c041d8`, turn `01a25bec-0158-77a1-83e1-81292ee0b1d2`):
+обязательный concurrency outcome не найден; прежний вариант Busy для TERMINAL
+отозван. Same-owner concurrent refusal технически возможен, но такой workflow
+не найден и не принят. Поддержан existing PublicationInfrastructureError именно
+как invalid claimed-context invocation, без нового carrier/runtime изменения.
+Свежий Artifacts proof в owning плане §«Owning proof acquisition и phase»
+сверен: pin hydration не authenticated Pack binding, original holds untouched,
+same graph и standalone Busy обязательны. Owning ответы совместимы; осталось
+принятие конкретного пакета координатором/пользователем, не ещё один запрос
+исследовать error category.
+
+Transport: protection rollback ACK → staging не переименовывает carrier →
+SnapshotArtifactVerifier ловит только ArtifactVerificationUnavailable → outer
+apply emit APPLY_FAILED и bare raise → actual mock ApplySnapshotNode ловит только
+SnapshotPublicError/SnapshotOperationCancelledError → general invocation failure,
+не declared node business Error. Ни synthetic terminal/refusal/retry, ни release.
+Unknown rollback заменяет исходную ошибку UnknownCommitOutcome → APPLY_OUTCOME_UNKNOWN.
+CancelledError сохраняет cancellation; его нельзя обещать как APPLY_FAILED через
+`except Exception`. Already committed claim/previous acquired holds остаются.
+Existing `test_claim_mapping.py` проверяет Busy, durable refusal и exact terminal
+replay; `test_transition_drain.py`, `test_publication_drain_boundary.py` проверяют
+writers/drain; это прочитанные тесты, не новый feature PASS или выполненный прогон.
+
+**UID audit touched chain:** EntityUid из `dataModel/identity/uid.py` — strict
+непустая строка без краевых пробелов, не UUID-only. OperationLeaseRef использует
+его для operation/world, existing OperationKind, RevisionHex и positive strict
+fence. ArtifactRef сохраняет kind/ArtifactFormatKey/FormatVersion/RevisionHex,
+nbytes/row_count; uniqueness по полному ref. Holder/event IDs создаёт existing
+`app.ids.deterministicIds.runtime_uid`, SQL admission — `_UID/_values`, сериализация
+existing row adapters/POJO. Guard runtime UID — correlation, не operation authority;
+его нельзя логировать как lease.operation_id. Новый alias/generator/serializer не нужен.
+
+**Logging audit:** actual `SnapshotLifecycleLog` использует
+`get_consumer_logger(LogConsumer.RUNTIME_SNAPSHOT_LOG)`; `core/logging/routes.py:152`
+ведёт в `world_snapshot/snapshotLifecycle`, ARTIFACTS route:13 — в
+`artifacts/artifactLifecycle`. Историческая отметка ТЗ об отсутствии Snapshot route
+не описывает actual. Общий context/formatter добавляет request_id. Existing
+SnapshotLogRecord несёт operation/world/request_fingerprint и optional target
+context; ArtifactLogRecord — operation/world/preparation/request fingerprints/hash.
+FENCE и full ref уже сохраняются в lease/ref/error operands; lifecycle POJO их
+не содержит. Не выдавать это за полную field-level logging coverage: обязательный
+fence/recovery trace в tz_logging относится к recovery delivery, который OUT.
+В текущем verify-срезе новое событие/поле не обосновано: success verification не
+является SEALED либо APPLY_COMMITTED. Сохраняются existing aggregate apply events,
+COMMITTED только после commit ACK, replay — OPERATION_RECOVERED; лог не authority.
+Pure validation/append helpers не получают IO emitter, новый sink/getLogger/event
+на каждый ref не добавляется. Failure correlation доступна в existing typed carrier,
+не обещается автоматический dump carrier в лог.
+
+| Proposed responsibility | Existing reuse / отсутствие дубля |
+|---|---|
+| verify_for_publication | existing staging service + registry/backend verify; новый способ атомарной композиции, не второй verifier |
+| protect_for_publication | existing holder adapter/union/catalog guard/lease/chain; не отдельная pin/provenance система |
+| assert_publication_binding | existing IArtifactWriteAdmission и storage graph; нет нового admission protocol |
+| phase return / validated append / scoped release | existing `_lease`, single holder event writer и handoff; только сохранение проверенного результата в lexical same-UOW lifetime, без cache/token |
+| failure/success | existing VerifiedArtifactRef, ArtifactVerificationFailure, ArtifactLeaseRefused и PublicationInfrastructureError; нет зеркального result или error framework |
+| UID/logging | existing EntityUid/RevisionHex/runtime_uid и owning log records/facade; нет альтернативного стандарта |
+
+Checklist disposition: scope/reuse/типизированные operands/error separation/order —
+статически проверены указанными symbols; race сценарии доказаны транзакционными
+границами и разрешёнными transitions. Runtime/negative typing нового API ещё OPEN
+до C1–C6; никаких заявлений wire/feature/full DAG PASS. Единственное пользовательское
+решение для freeze — принять этот конкретный physical policy + context-error пакет;
+исследовательского выбора между новыми механизмами больше не требуется.
+
+Интеграционный trace по последним owning ответам Artifacts, Snapshot, Publication,
+Pack и Source. Это предложение координатору/пользователю, не blanket acceptance,
+не новое ТЗ и не разрешение изменения нод. Подробный delivery/roster остаётся в
+[Artifacts](artifacts-public-staging-dag.md#retention-only-verification--delivery-2026-12-09).
+Эта scope-коррекция имеет приоритет над историческим producer blocker ниже:
+**локальная реализация принимает подготовленную operation с persisted CLOSED**.
+Production generator caller — следующий технический пласт DAG, не prerequisite
+protection/записи и не зависимость, замыкающая их в круг. Real SQLite composition
+обязательна. Full production route, initial/branch/generator и N5 этим не принимаются.
+
+### Последовательность и typed boundaries
+
+Existing порядок проверен в `WorldSnapshotService.apply` и `SnapshotAttemptSteps`;
+меняется только owning protection вызов вместо preliminary holders lookup.
+
+```text
+prepared CLOSED operation → PatchSet/header artifacts → admission/fingerprint
+→ immutable claim / exact terminal replay → stable unique full refs
+→ owning atomic protection + verification (каждый ref, confirmed exit)
+→ publication UOW → expected → published dependencies → section sources (H3)
+→ all validate → remaining bases → apply/C2 → metadata
+→ read held → same-envelopes intersection → scoped handoff
+→ CAS → terminal → confirmed commit → typed result
+```
+
+| Граница / actual owner и метод | Input → Output / ошибка | Authority, lifetime и effects |
+|---|---|---|
+| Preparation; existing `ArtifactStagingService.open_operation`, `finish_preparation` / `leaseAdmission.py` | `OperationLeaseRef`, `tuple[ArtifactRef,...]` → `OperationRecord[R]`; existing lease refusal/infra/unknown | CLOSED до claim; exact own held set. Borrowed-only `finish(lease, ())` лишь при действительно пустых own holds. Claim не обязан auto-open/finish. |
+| Snapshot `snapshotRequestValidator.py::admit`, `snapshotPublicationAdmission.py::claim` | `PatchSet[S]` → checked request/fingerprint → `PublicationOwner \| T` | Immutable request binding; exact terminal replay возвращает T до protection IO. Claim не доказывает persisted admission или будущий phase/fence. |
+| Snapshot `worldSnapshotService.py::apply`, `snapshotArtifactVerifier.py::verify` (cutover proposed) | Header `ArtifactRef` + claimed `OperationLeaseRef` → `VerifiedArtifactRef` | Stable uniqueness по полному ref в producer order. Success: exact ref + exact current OperationHolder либо owning SnapshotHolder; иной holder/correlation — infrastructure. Generic S/D/T/R не стираются. |
+| Artifacts proposed `IArtifactStaging[R].verify_for_publication` → holder `protect_for_publication` | `ArtifactRef, OperationLeaseRef` → `VerifiedArtifactRef`; `ArtifactVerificationUnavailable`, `ArtifactLeaseRefused`, `PublicationInfrastructureError`, `UnknownCommitOutcome` | Один guard, CLOSED/current fence/phase, SEALED/catalog/storage/holder chains, acquisition при необходимости, registry.verify внутри context. Failure operand: exact ref + requested OperationHolder(input lease), а не внутренний выбранный holder. |
+| Publication UOW; Snapshot expected/dependencies/source/validation/bases helpers | checked `PatchSet[S]`, `CommitReadScope` → `SnapshotValidationContext[S]`, `SectionSourceBinding`, bases `Mapping[SnapshotRef,SnapshotEnvelope]` | Scope correlation не authority. Expected → dependencies → sources → all validate → remaining bases сохраняется; H3/Time accepted order не меняется. Ошибки owning validators идут existing carriers, без нового error framework. |
+| `SnapshotAttemptSteps._apply_to_target`, `_append_metadata_and_handoff` | `SnapshotValidationContext[S]`, sections → `SnapshotApplyContext[S]`, `tuple[SectionApplyReceipt,...]`, `tuple[SnapshotEnvelope,...]` | Apply/C2 прежде metadata; held read в том же writer scope; intersection именно опубликованных envelopes. Late mutable checks authoritative, ранний VerifiedArtifactRef их не заменяет. |
+| `SnapshotPublicationCas.publish`, operation `record_terminal` | context → publication CAS; `T` terminal → confirmed result `T` | CAS после handoff, terminal до commit. Conflict/refusal записывается отдельной owning boundary только после confirmed rollback. Unknown outcome не выдаётся за rollback или REJECTED. |
+
+Все application paths в таблице относительно `backend/app/application`;
+SQLite — `backend/app/db/repositories/sqlite/artifacts`. Точные POJO/API объявления
+остаются в owning roster, таблица не вводит новые сигнатуры или types.
+
+**Negative paths и durable partial effects.** Только owning unavailable агрегируется
+в producer order в `SnapshotApplyRelationIssue(ARTIFACT_UNAVAILABLE)` и REJECTED
+после confirmed rollback. Wrong failure ref/holder — infrastructure с cause.
+Clean lease missing/binding/fence/open сохраняет `ArtifactLeaseRefused` неизменным:
+verification loop прекращается, publication handlers/refusal/terminal не вызываются.
+Actual outer apply re-raises; mock node declared Error этот carrier не содержит:
+сохранение general invocation failure не является расширением declared Error.
+Claim уже durable, успешные protection UOW предыдущих refs тоже не откатываются
+последующим отказом. Не обещать APPLYING при concurrent writer. Unknown rollback
+перекрывает обычный refusal; IO/corruption/cancel не агрегируются, не запускают retry,
+cleanup либо компенсацию. Empty refs не разрешают admission-less late 01A.
+
+### Совместимые решения и оставшиеся точные решения
+
+| Вопрос | Совместимое правило / рекомендация | Статус и владелец |
+|---|---|---|
+| CLOSED producer | Подготовленная operation — local precondition, real SQLite open/finish fixture доказывает composition. Production caller отдельно после capability | Scope resolved пользовательским уточнением; Publication runtime delta не доказана |
+| Pin/foreign-only | Разрешить physical acquire current hold из valid live protection без release original. Exact refs/proof/capture/revision сохраняются; required dependencies непрерывно защищены; current authority и input correlation проверяются отдельно. Manifest pin не proof closure | Совместимый recommended G1 вариант; координатор/пользователь подтверждает policy. Pack/Source runtime не требуется только ради acquire |
+| Foreign operation | Hydrate owner/history/fence всей chain, включая RELEASE до live filter; current lease не authority чужого owner | Обязательный Artifacts acceptance; нельзя оптимизировать пропуском hydration |
+| Lease Error | Preserve actual raw refusal/general invocation failure; не вводить wrapper или новый declared node Error | Рекомендуемый current-slice disposition Snapshot; если требуется typed node payload, это отдельная согласуемая дельта |
+| CLOSED, phase != APPLYING | Existing PublicationInfrastructureError как invalid claimed-context invocation; persisted corruption не выводится из phase | OWNER-CONFIRMED recommendation Publication/Artifacts; exact user freeze pending, не новый race research OPEN. WRITABLE-only PHASE_NOT_WRITABLE запрещён |
+| Graph/reuse | Existing `IArtifactWriteAdmission`, graph dependencies identity, не catalog object identity; `_lease` возвращает phase при прежнем error order | Совместимое owning proposal; C1 typing/import/composition checks обязательны |
+
+В scope не вводится Source workflow. Production pin→Source→Snapshot остаётся
+непроверенным маршрутом, но не блокирует local capability. Нормативная дельта,
+которую нужно согласовать адресно: phase classification и physical pin/foreign
+policy в existing protection roster; остальные owning документы массово не менять.
+
+### Исполнители, файлы и порядок без пересечения
+
+1. **Artifacts runtime `01a25b82-956c-7c21-b49b-a8a3df566b5d`:** C1–C4;
+   `application/artifacts/contracts/{stagingPort,holderPort}.py`,
+   `staging/artifactStaging.py`, SQLite `{catalogStore,holderStore,holderEvents}.py`;
+   owning tests `tests/snapshotCore/storage/artifacts/`, включая test_staging
+   LifecycleFixture/SqliteBlobFixture. Existing append сохраняет самостоятельную
+   integrity; private validated append только в lexical same-UOW lifetime до mutation.
+   Сначала извлечь scoped handoff release, затем standalone Busy для
+   APPLYING/RECOVERY_REQUIRED: иначе existing self.release ломает handoff.
+   Обе existing cancel guards сохранить. Не выполнять широкий handoff refactor.
+2. **Snapshot consumer `01a25b82-b529-7e31-bdc4-304a7c84db3b`:** C5 после C1
+   interface freeze, C6 после owning capability; `worldSnapshot/service/`
+   `{worldSnapshotService,snapshotArtifactVerifier}.py`. Единственный редактор shared
+   fixtures `tests/snapshotCore/support/{artifactApply,publicApply}.py`,
+   `tests/time/publicApplyFixture.py`, `tests/snapshotCore/contracts/test_receipt_facts.py`
+   и `tests/typing/snapshotCore/{valid,invalid,currentResultBounds}.py` — этот исполнитель.
+   Это назначение редактора Time fixture для данной интеграции, не перенос Time ownership.
+   Он же владеет joint Snapshot/Time composition tests; Artifacts передаёт ожидаемый
+   graph/port contract, но не правит эти файлы параллельно.
+3. Acceptance: реальная SQLite retention/pin/foreign acquisition; release-first и
+   acquire-first; invalid foreign historical fence/RELEASE; graph mismatch до IO;
+   one physical verify/unique ref; counts logical reads/SQL отдельно; no duplicate
+   `_find/_load` без mutation; affected refresh после mutation; late publication
+   reread не удалять. Two unavailable в стабильном порядке, wrong correlation,
+   raw lease propagation, unknown rollback, cancel, exact replay без IO, nonempty
+   handoff и unchanged H3/Time. Positive/negative typing с exact diagnostics.
+   Publication/Pack/Source runtime edits только по доказанной новой необходимости.
+
+### Checklist и пределы evidence
+
+Scope/reuse/order — статически сверены с owning ответами и actual apply/steps/verifier;
+новых POJO, нод, публичного pipeline или второго event writer не предлагается.
+Два первых запрета DAG не расширяются: генератор wiring OUT; третий требует сохранения
+accepted storage capability boundary, не нового domain orchestration через callback.
+Full DAG/CRUD/class-closure acceptance — OPEN, этот trace её не заменяет.
+Error/typing/wire/aggregation/runtime/performance — требования и negative scenarios
+выше, feature PASS до исполнения C1–C6 не заявляется. Tests placement: только owning
+подпапки; новых тестов этим документом не создано. Проверенные checklist примеры
+A–D не заменяют проверки нового cutover. Runtime tests в этом проходе не запускались.
+Independent trace по переданному ID недоступен (`Invalid conversation`); его causal
+map прочитана в owning плане, reported 24 tests не выдаются за собственный прогон.
+Next: G0 current-section sync завершён; local class/contract closure предъявлен →
+G1 exact freeze пользователем → отдельный G2 runtime-go → handoff и evidence.
+Race carrier уже owner-confirmed recommendation, не повторный research OPEN.
+Production wiring следует отдельно. Snapshot/Time scoped PASS сохраняется, N5 OPEN.
+
+## Retention-only: история первой сверки — 2026-12-09
+
+HISTORICAL STATUS RECORD. Текущий gate определяется implement-plan preflight выше.
+Ниже сохранены evidence/impact references; прежние producer/object blockers
+уточнены, не используются для остановки независимой local preparation.
+
+Направление atomic protection+verification принято; exact API и consumer mapping
+остаются на междоменной приёмке. SoT —
+[Artifacts protection/verification](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией),
+actual таблица повторов и delivery —
+[owning план](artifacts-public-staging-dag.md#retention-only-verification--delivery-2026-12-09).
+Там разделены устранимые повторные reads/validation в одной UOW и необходимые
+проверки после mutation или перехода в publication UOW. Повторный bytes/hash pass
+на unique ref в actual trace не обнаружен; новый путь не должен его добавлять.
+Public signatures здесь не дублируются. Exact policy и correspondence предъявлены
+как owner-confirmed recommendation; user freeze и implementation evidence OPEN.
+Полный independent trace получен: [причины, владельцы и порядок исправлений](artifacts-public-staging-dag.md#причинная-карта-независимого-trace--2026-12-09).
+Successful claim не доказывает CLOSED; prepared CLOSED принят как local precondition,
+production generator caller отложен. Historical object proposal заменён precise
+IArtifactWriteAdmission в owning roster; повторно проектировать protocol не нужно.
+Сначала решения этих границ и отдельный implementation-go; unused API не заменяет
+обязательный Snapshot cutover. Existing regression 24 tests не означает feature PASS.
+Runtime не менялся; Snapshot/Time scoped PASS и N5 gates этим update не меняются.
+
+Domain impact зафиксирован адресно, API roster не дублируется:
+
+| Домен | Owning место / требуемое действие |
+|---|---|
+| Artifacts | [Причинная карта и единственный delivery](artifacts-public-staging-dag.md#причинная-карта-независимого-trace--2026-12-09): protection/verification/reuse, scoped release прежде standalone Busy; нормативный алгоритм остаётся в ТЗ |
+| Snapshot | [Consumer impact](snapshot-public-apply-atomic-trace.md#retention-protection-impact-на-consumer--2026-12-09): обязательный cutover и result/error correspondence после принятия границ |
+| Publication | [Producer admission OPEN](publication-preparation-completion-contract.md#artifact-bearing-apply-producer-admission-open--2026-12-09): определить гарантию CLOSED; необходимость runtime изменения пока не доказана |
+| Pack | [Pin policy OPEN](pack-pin-identity-mapping.md#retention-verification-provenance-impact-open--2026-12-09): real executionPins producer, physical protection не разрешение публикации |
+| Source | [Proof boundary](source-technical-debt.md#retention-verification-независимость-proof--2026-12-09): независимая provenance/admissibility; fields/codecs/IDs не меняются |
+| Time | [Fixture compatibility](time-domain.md#retention-dependency-compatibility--2026-12-09): publicApplyFixture и dependency checks, без нового Time behavior |
+| Lifecycle | `LifecycleFixture` в Artifacts test_staging — compatibility consumer holder/staging ports по owning inventory, не доказательство изменения Entity Lifecycle. Для Entity Lifecycle семантическая дельта не выявлена; existing scoped/mock acceptance не переоткрывается |
+| PatchSet / Physics | В данном retention trace изменение не доказано. Полного no-impact evidence нет: статус не исследовано в этом срезе, не задание на правки или новый общий аудит |
+
+G1 exact freeze и applicable local review closure предшествуют отдельному code-go;
+production producer не prerequisite локальной capability.
+Эта карта не добавляет доменные features, новые ноды или production readiness.
+
+## Model architecture gate correction — 2026-12-09
+
+Два P2 false positives исправлены в existing `test_models.py`: разрешены только
+именованные pure imports Mapping, fields/is_dataclass и deepcopy; package init
+может содержать единственный leading module docstring. IO dependencies, прочие
+символы новых modules, wildcard/bare imports и executable package bodies не
+разрешены. AST positive/negative examples проверяют обе стороны этой границы.
+`tests.snapshotCore.contracts.test_models` + `test_registry`: **55 tests PASS**
+(0.364s), команда из backend `.venv/Scripts/python.exe -m unittest tests.snapshotCore.contracts.test_models tests.snapshotCore.contracts.test_registry`.
+Прежние пять failures по pure imports/docstring больше не являются текущим
+baseline; исторические отчёты ниже не переименованы в успешные прогоны.
+Runtime/ТЗ не менялись; это не общая repository приёмка.
+
+## Time write-route принят; следующий gate — совместная проверка, 2026-12-09
+
+Owning источник: [Time §44.1.1](time-domain.md#4411-остаток-полного-contract-trace--2026-12-09).
+Пользователь принял Time write-срез. Прочитан финальный независимый отчёт
+[ревью Time](codex://threads/01a25ab0-6f47-7542-92b0-ed3e00342230),
+turn `01a25acc-caf2-78a0-bff3-ca07e78dd364`: **Scoped PASS — Time write-route и
+SQL history row correction**, предыдущие OPEN этого ревью закрыты.
+Actual сверены: `application/time/storage/commitBinding.py` (bound writer),
+`application/time/encoding/historyCodec.py`, `db/repositories/sqlite/time/stateStore.py`,
+`db/models/time/historyRows.py` и `db/migrations/0001_initial.sql` (deferred
+state/history→snapshot FK, history table и immutable triggers). Все пути относительно
+`backend/app`. Блокер отсутствия Time writer/history снят; повторная реализация не нужна.
+
+Независимое evidence отчёта: **23 Time tests PASS** — public COMMITTED/reopen replay,
+original patch/state, inherited source, rollback первой INSERT при отказе второй,
+refusal/CAS injection, cancellation после commit acknowledgement, unknown и
+scope revocation. Отдельно **58 checklist tests PASS**; два explicit Pyright
+прогона Time runtime/composition и Snapshot service/validation/contracts —
+**0 errors, 0 warnings**. Это отдельные прогоны, не суммарный счётчик и не новый
+запуск автора данного status update.
+
+Границы PASS: CAS injection и cancellation acknowledgement не доказывают полную
+concurrency/drain race. Initial/retained/closed-lease данные предоставлены fixtures,
+не production producers. Future read_history, initial/branch producer и
+generator→Engine/N5 OUT. Retention-only protection, Time logging и Pack typing
+ведутся отдельно и этим статусом не закрываются.
+
+| Gate | Актуальный статус / следующий шаг |
+|---|---|
+| Локальный Snapshot/H3 | User-confirmed completion цикла ревью, источник ниже |
+| Time writer/history/SQL row | User accepted + независимый scoped PASS указанного write-среза |
+| Совместная Snapshot→Time→Publication проверка | Следующий отдельный gate: независимое ревью фактической общей composition, public apply/replay и границ atomicity evidence; поручение ревьюверу координируется отдельно |
+| Retention-only / production producers / N5 | Не включены в PASS выше; прежние отдельные gates сохраняются |
+
+Этот статус заменяет прежний blocker отсутствующего Time writer/history ниже,
+но не объявляет отдельную совместную проверку уже завершённой.
+
+## Snapshot P2 и H3 — принято к исправлению, 2026-12-08
+
+Основание — [контракт Snapshot](../../docs/tz_world_snapshot.md#типизация-попытки-и-чтение-bases) и [граница admission PatchSet](../../docs/tz_patch_system.md#типизация-admission-patchset).
+
+Статус 2026-12-09: завершение цикла ревью подтверждено пользователем в
+[чате Snapshot/H3](codex://threads/01a24ce3-3b38-7853-9f42-996911bc14a0):
+«Snapshot/H3 — цикл ревью — прошло ревью, остались шаги по плану?».
+Это user-confirmed completion локального среза ниже. Точный финальный отчёт
+независимого reviewer в этой сверке не получен; новый независимый PASS и его
+test evidence не приписываются. Actual S-typed view/context и shared attempt
+metadata reader в remaining bases проверены по коду; имеющееся component/public
+evidence приведено ниже. Time positive joint commit, retention-only protect,
+initial/branch producer и generator→Engine/N5 этим статусом не закрываются.
+
+1. В SnapshotRequestValidator сузить owning reason для collector с сохранением точной проверки класса и порядка diagnostics.
+2. Проследить S от PatchSet через AdmittedSectionView, context builder и attempt steps до dispatch. Сохранить identity и проверку модели при чтении секции. В двух тестовых композициях явно связать S/D/T и заменить открытые строки режима и стадии на enum.
+3. Передать существующий SnapshotAttemptMetadataReader в загрузку оставшихся bases. Проверить повторное использование envelope, scope, порядок world/player, остановку после отказа validation и немедленную проверку receipt.
+4. Запустить targeted runtime и explicit Pyright для implementation и composition, positive и адресные negative typing probes. Отдельно проверить реальное построение ArtifactStageWriter через authorized_stage_route и stage_attempt_store после исправления lease facade. Девять известных optional diagnostics catalog проверяются отдельно.
+5. Передать diff и результаты на независимое ревью. Time writer/history/joint commit, retention-only atomic protect, CAS field identity и Generator→Engine/N5 ведутся отдельно.
+
+## LeaseStore decomposition — actual 2026-12-08
+
+External review P1 исправлен: facade снова сохраняет exact `_operations` и
+`_access` refs для existing catalog.assert_write_admission / stage binding checks.
+Удаление этих refs ломало ArtifactStageWriter construction; прежний gate48 не
+покрывал authorized stage route. Existing authorized_stage_route +
+stage_attempt_store:9 tests PASS13.463s. Explicit Pyright leaseStore,
+stageAttemptStore, ArtifactStageWriter:0 errors. Включение catalogStore больше
+не даёт missing facade attributes, но показывает 9 отдельных optional-narrowing
+ошибок в `_lease` (136–158); общий green catalog typing не заявляется.
+
+По прямому поручению пользователя SqliteArtifactLeases[R] сохранён как публичный
+adapter/composition с прежним API и exact record_model. Внутренние владельцы:
+`leaseAdmission.py::SqliteArtifactAdmission[R]` — open/close, writable admission,
+finish_preparation и read-only recovery; `leaseWriter.py::SqliteArtifactWriter` —
+локальный claim acquisition/release и shielded cleanup; `leaseCancellation.py::
+SqliteArtifactCancellation[R]` — close transaction, drain вне transaction и
+финальная release→terminal transaction. Catalog/writerClaims/stageExecutionDrain/
+holderEvents переиспользуются; новые SQL, public ports и lifecycle transitions
+не добавлены. Один catalog/scopes/access/operations/binding/full-stage drain
+сохраняется. Оба APPLYING/RECOVERY_REQUIRED cancel guards и terminal-first replay
+перенесены без изменения порядка. Writer использует AsyncGenerator[None,None].
+
+Existing tests перенесли private hooks к admission/writer owners в
+test_publication_drain_boundary, test_artifact_apply и test_transition_drain.
+Baseline leases: 15 PASS18.746s. Первый combined gate выявил оставшиеся старые
+test hooks `_admission`; исправлены, affected drain/transition:13 PASS77.790s.
+Explicit Pyright четырёх runtime модулей:0 errors/0 warnings. Итоговый combined
+gate:48 tests PASS185.779s (leases, publication_drain_boundary,
+stage_attempt_cancellation, public artifact_apply, claim_mapping, transition_drain,
+typing). Запуск из backend: `.venv/Scripts/python.exe -m unittest tests.snapshotCore.storage.artifacts.test_leases tests.snapshotCore.storage.artifacts.test_publication_drain_boundary tests.snapshotCore.storage.artifacts.test_stage_attempt_cancellation tests.snapshotCore.storage.publication.test_artifact_apply tests.snapshotCore.storage.publication.test_claim_mapping tests.snapshotCore.storage.publication.test_transition_drain tests.snapshotCore.contracts.test_typing`.
+Эти данные не независимая приёмка декомпозиции.
+
+Snapshot/H3 accepted source/context/order реализация остаётся готовой в прежнем
+scope. Actual Time handler/accepted reader, closed composition и writer/history
+реализованы; Time write-route принят в ограниченном scope, evidence и следующий
+совместный gate указаны в сводке 2026-12-09 выше. Пользователь 2026-12-08 согласился с направлением
+retention-only atomic protect+verify для финальной сверки точного контракта
+координатором; новые API/standalone release semantics ещё не приняты этим ответом.
+
 ## Продолжение: artifact-bearing public apply и joint Time, 2026-12-07
 
 Новое прямое поручение пользователя: «Нужно закрыть Time-интеграция и

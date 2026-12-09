@@ -1,4 +1,7 @@
-"""Assigned append input and transaction-local acknowledgements."""
+"""Assigned append input and transaction-local acknowledgements.
+
+Contract: docs/tz_time.md#граница-writer-и-storage.
+"""
 
 from typing import Self
 

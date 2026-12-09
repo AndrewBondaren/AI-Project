@@ -11,11 +11,17 @@ import asyncio
 import selectors
 import tempfile
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.db.repositories.sqlite.snapshotCore.commitScope import SqlitePublicationCommitStore
+from app.db.repositories.sqlite.snapshotCore.publications.worldPublicationStore import SqliteWorldPublicationStore
+from app.db.repositories.sqlite.snapshotCore.publications.playerPublicationStore import SqlitePlayerPublicationStore
+from app.db.repositories.sqlite.snapshotCore.history.snapshotHistoryStore import SqliteSnapshotHistoryStore
+from app.db.repositories.sqlite.snapshotCore.operations.operationStore import SqliteOperationStore
 from app.db.database import Database
 from app.db.models.snapshotCore.publicationRows import WorldPublicationRow, PlayerPublicationRow
 from app.db.models.snapshotCore.operationRows import PublicationOperationRow, PublicationRequestRow, PublicationOperationEventRow, PublicationOutcomeRow
@@ -23,6 +29,10 @@ from app.db.models.snapshotCore.historyRows import WorldSnapshotRow, PlayerSnaps
 from app.db.models.artifacts.catalogRows import ArtifactCatalogRow, ArtifactStorageEventRow
 from app.db.models.artifacts.holderRows import ArtifactHolderEventRow
 from app.db.models.artifacts.leaseRows import ArtifactLeaseEventRow, ArtifactWriterClaimRow
+
+type SnapshotTestBundle = tuple[Database, SqlitePublicationCommitStore, SqliteWorldPublicationStore,
+    SqlitePlayerPublicationStore, SqliteSnapshotHistoryStore, SqliteOperationStore[SnapshotTestResult]]
+
 
 CORE_MODELS = (WorldPublicationRow, PlayerPublicationRow, PublicationOperationRow, PublicationRequestRow, PublicationOperationEventRow, PublicationOutcomeRow, WorldSnapshotRow, PlayerSnapshotRow, ArtifactCatalogRow, ArtifactStorageEventRow, ArtifactHolderEventRow, ArtifactLeaseEventRow, ArtifactWriterClaimRow)
 STAMP = "2026-10-30T00:00:00.000000Z"
@@ -189,12 +199,7 @@ def run_async(coroutine):
 
 
 @asynccontextmanager
-async def live_database(path=None, seed=True):
-    from app.db.repositories.sqlite.snapshotCore.commitScope import SqlitePublicationCommitStore
-    from app.db.repositories.sqlite.snapshotCore.publications.worldPublicationStore import SqliteWorldPublicationStore
-    from app.db.repositories.sqlite.snapshotCore.publications.playerPublicationStore import SqlitePlayerPublicationStore
-    from app.db.repositories.sqlite.snapshotCore.history.snapshotHistoryStore import SqliteSnapshotHistoryStore
-    from app.db.repositories.sqlite.snapshotCore.operations.operationStore import SqliteOperationStore
+async def live_database(path: str | Path | None = None, seed: bool = True) -> AsyncIterator[SnapshotTestBundle]:
     from app.db.repositories.sqlite.shared.capabilities.scopeRegistry import SqliteScopeRegistry
     from app.db.repositories.sqlite.shared.transactions.transactionDriver import SqliteTransactionDriver
     from app.db.repositories.sqlite.shared.access.scopedAccess import ScopedSqliteAccess
@@ -202,9 +207,11 @@ async def live_database(path=None, seed=True):
     root = (workspace / "backend/tests/.tmp_snapshot_core").resolve()
     assert root.is_relative_to(workspace)
     root.mkdir(exist_ok=True)
-    temporary = tempfile.TemporaryDirectory(dir=root) if path is None else None
-    filename = str(Path(temporary.name) / "test.db") if temporary is not None else path
-    db = Database(filename)
+    temporary = None
+    if path is None:
+        temporary = tempfile.TemporaryDirectory(dir=root)
+        path = Path(temporary.name) / "test.db"
+    db = Database(str(path))
     try:
         await db.connect()
         # Schema setup only; runtime publication tests restore FULL durability.

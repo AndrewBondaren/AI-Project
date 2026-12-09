@@ -87,11 +87,11 @@ class FakeSectionHandler(DomainSectionHandler[FakeSection, FakeTargetIssue]):
     def refusal_model(self) -> type[FakeSectionRefused]:
         return FakeSectionRefused
 
-    async def validate(self, section: FakeSection, context: SnapshotValidationContext) -> SectionValidation[FakeTargetIssue]:
+    async def validate[AttemptSection: DomainSection](self, section: FakeSection, context: SnapshotValidationContext[AttemptSection]) -> SectionValidation[FakeTargetIssue]:
         self.calls.append("validate")
         return SectionAccepted()
 
-    async def apply(self, section: FakeSection, context: SnapshotApplyContext) -> SectionApplyReceipt:
+    async def apply[AttemptSection: DomainSection](self, section: FakeSection, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt:
         self.calls.append("apply")
         return SectionApplyReceipt(section_key=section.header.key, states=(), history=(),
                                    changed=())

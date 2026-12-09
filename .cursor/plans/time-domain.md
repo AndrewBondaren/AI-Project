@@ -1,5 +1,15 @@
 # Time — owning architectural proposal
 
+## Retention dependency compatibility — 2026-12-09
+
+Impact ограничен `backend/tests/time/publicApplyFixture.py`: общая Snapshot/Artifacts
+composition должна соответствовать уточнённым port/constructor checks после их
+приёмки. Owner fixture — Time; типизация и реальный public apply regression входят
+в C6 [owning retention delivery](artifacts-public-staging-dag.md#обязательная-совместимость-consumers-и-доказательства).
+Ослаблять production graph checks ради doubles нельзя. Семантическая правка Time
+runtime этим trace не выявлена и не поручена; существующий Time scoped PASS не
+переоткрывается, N5 не закрывается. Producer/provenance G1 и code-go остаются отдельно.
+
 **Actual Time integration, 2026-12-07:** owning trace предъявлен в чате исполнителя
 до runtime-правок. Добавлены `results/commit.py` (relation issues/state faults),
 `results/refusal.py` (concrete carrier), `storage/append.py` (H4 request/results);
@@ -2006,6 +2016,70 @@ Existing shared WorldPublicationRef/WorldSnapshotRef/SectionHeader and their dep
 
 ## 44. Storage design candidate — без DDL реализации
 
+### Адресное завершение контракта, 2026-12-09
+
+Пользователь поручил сначала закрыть вопросы existing плана, затем реализовать
+Time integration. Actual: handler/required reader/closed composition существуют;
+handler сохраняет новые generic методы с SnapshotValidationContext[AttemptSection]
+и SnapshotApplyContext[AttemptSection]. Concrete writer/history codec/history row
+не обнаружены. Ниже фиксируется пакет перед runtime, а не ложная отметка реализации.
+
+**Уже сверено владельцем Snapshot и координатором:** state snapshot FK и history
+composite (world_uid,snapshot_id) FK становятся DEFERRABLE INITIALLY DEFERRED;
+operation FK остаётся immediate. Сохраняется порядок domain state/history →
+Snapshot metadata → CAS → terminal → общий commit. Нет глобального PRAGMA,
+новой transaction, перестановки стадий или отдельного commit. Actual driver при
+ошибке COMMIT выдаёт UnknownCommitOutcome, quarantine/revoke; это не доказанный
+rollback. Initial/branch producer, logging и retention вне этого изменения.
+
+**Точная оставшаяся дельта для окончательного решения пользователя:**
+
+- `application/time/encoding/historyCodec.py::TimeHistoryCodec(limits:DecodeLimits)`:
+  `encode(patch:TimeAdvancePatch)->bytes`, `decode(payload:bytes)->TimeAdvancePatch`.
+  Reuse TIME_SECTION_SCHEMA/root31107, encode/content_digest, decode_bounded и
+  validate_decode_limits. Encode проверяет обратное bounded чтение. Limits задаёт
+  composition явно; production default не назначается. Формат history1 уже выбран.
+- `read_history(ref:SectionHistoryRef, expected_operation_id:EntityUid,
+  scope:CommitReadScope)->TimeAdvancePatch` — Time storage read, без own scope.
+  Expected operation означает origin exact history.snapshot из authoritative
+  WorldSnapshotMetadata.operation_id, не операцию читающей транзакции/текущего head.
+- `results/history.py::TimeHistoryFaultCode`: REQUIRED_HISTORY_MISSING,
+  UNSUPPORTED_HISTORY_VERSION, HISTORY_CHECKSUM_MISMATCH, STORED_HISTORY_CORRUPT;
+  wire соответственно time.history.required_history_missing,
+  time.history.unsupported_history_version, time.history.checksum_mismatch,
+  time.history.stored_history_corrupt.
+  `TimeHistoryFault(TimeRecord){code,history_ref:SectionHistoryRef,
+  expected_operation_id:EntityUid}` — required world history address.
+- Отдельный `TimeHistoryProvenanceMismatch(TimeRecord){history_ref:SectionHistoryRef,
+  expected_operation_id:EntityUid,stored_operation_id:EntityUid,
+  stored_world_uid:EntityUid,patch:TimeAdvancePatch}` сохраняет actual operands.
+  Требует хотя бы одного несовпадения row operation/world либо patch operation/end
+  world/timeline с ожидаемыми origin/ref; не копирует поля proposal, не field error.
+- `TimeHistoryInfrastructureError(PublicationInfrastructureError)` принимает
+  непустой exact tuple двух owning diagnostic classes через existing collector;
+  runtime-only, без новых IDs. Version → checksum exact bytes → bounded decode —
+  зависимые проверки: после отказа следующая не запускается. После decode все
+  независимые provenance отношения представлены одним полным mismatch record.
+  Только CanonicalEncodingError в exact decode site оборачивается как corruption;
+  IO/scope/cancel/unknown распространяются. Занятый assigned target остаётся
+  TimeCommitFaultCode.TARGET_COLLISION, без upsert/retry.
+
+После решения: TimeCommitBinding.bind(scope) → BoundTimeStateWriter.append(request)
+повторно читает source/base через existing required reader; несовпадение возвращает
+TimeAppendConflict до записей. SqliteTimeStateStore пишет existing JSON state и
+canonical original patch history в supplied scope; TimeStateAppended только после
+обеих записей. Handler проверяет assigned refs и возвращает existing receipt.
+Codec владеет representation, adapter — row/version/checksum/provenance, writer —
+Time precondition/append, Snapshot — transaction/CAS/terminal. Чужие публичные
+операции/SQL и самостоятельная оркестрация запрещены; generic context сохраняется.
+
+Критерии реализации: positive PUBLIC apply/reopen replay без append, initial и
+inherited source, failure второй записи с rollback первой, collision/CAS/refusal,
+checksum/version/provenance, commit failure unknown без ложного terminal,
+cancel/drain/revocation и точные typing cases. Component PASS не заменяет joint
+evidence и независимую приёмку. Пакет codec/fault signatures выше ещё не отмечен
+принятым: общего implementation go недостаточно для неизвестных exact contracts.
+
 Проверены existing WorldPublicationRow/WorldSnapshotRow и composite owner FKs в 0001_initial.sql. Domain storage использует immutable записи и ссылки, а не UPDATE worlds.calendar/current_tick. Ниже **предлагаемые таблицы**, код SQL не создаётся.
 
 Предлагаемый layout history rows (`time_snapshot_history`, `world_time_settings_snapshot_history`): ключ snapshot_id TEXT PK; world_uid TEXT; operation_id TEXT; format_version INTEGER>0; payload BLOB canonical; checksum TEXT 64 lowercase hex. Composite FK (world_uid,snapshot_id)→world_snapshots, (world_uid,operation_id)→publication_operations; NOT NULL везде. Clock history payload — **TimeAdvancePatch**, согласно решению H4 от 2026-12-07; settings history payload — WorldTimeSettingsSection (прежний candidate, этим решением не принимается). Snapshot+operation ownership сверяется с metadata row; append в едином CommitScope. Для clock state действует существующий JSON row формат StoredTimeState из H4, без попутной миграции в canonical BLOB. World settings state candidate — WorldTimeSettings и отдельный versions BLOB (canonical tuple[CalendarVersionRef,...]); его physical layout и codec согласуются отдельно.
@@ -2040,6 +2114,123 @@ Clock state row-модели остаются существующими `db/mod
 Зависимости допуска к реализации history: (1) Time фиксирует codec API/root TimeAdvancePatch, version/checksum и negative admission; (2) Time фиксирует точный history fault carrier/code mapping, не переиспользуя state-specific коды по сходству названий; (3) Snapshot storage owner подтверждает порядок FK и удержание обеих rows в общей transaction; (4) DAG-координатор сверяет output→input и общую цепочку. После этого проверяются round-trip исходного patch, wrong owner/version/checksum, отказ второй записи с rollback первой, cancellation/drain и отсутствие повторного append при operation replay. Это будущие проверки, не выполненный PASS.
 
 H2 state faults и TimeAppendConflict сохраняют свои смыслы: missing/corrupt required state — infrastructure fault, различие проверенного base — typed conflict. Missing/corrupt/unsupported history не превращаются в business refusal, пустую history или успешный retry; exact history diagnostics пока OPEN. No-op настроек и headless settings continuity относятся к S2–S4 и не являются prerequisite positive clock history append. Initial/branch producer нужен для соответствующего source-сценария, а не для локального append на уже корректных pinned данных.
+
+#### 44.1.1. Остаток полного contract trace — 2026-12-09
+
+**Уточнение после ответов TIME IMPL и междоменного координатора:** по поручению
+пользователя контракт закреплён в
+[Time ТЗ](../../docs/tz_time.md#контракт-записи-clock-state-и-history).
+Нормативное уточнение ТЗ имеет приоритет над предварительным пакетом и OPEN
+ниже: writer/store boundary, collision, bounded decode и provenance operands
+закрыты на уровне контракта, не реализации. В частности, blanket decode→corruption
+заменён HISTORY_DECODE_REJECTED, добавлен stored_snapshot_id. Внешний consumer
+read_history не найден; его подключение и exact input-address error carrier
+остаются отдельными OPEN, не блокируют writer/positive public apply.
+Deferred FK/order уже подтверждены. Author implementation/evidence приведены ниже;
+независимая приёмка этим статусом не объявляется.
+
+##### Реализация write-участка и авторские проверки — 2026-12-09
+
+**Приёмка write-среза, 2026-12-09:** пользователь принял код. Независимый
+ревьювер в чате `01a25ab0-6f47-7542-92b0-ed3e00342230` завершил оставшиеся
+архитектурные OPEN и выдал scoped PASS для Time write-route и SQL history row
+correction: подтверждённых дефектов/блокеров нет. Независимо выполнены 23 Time
+tests; дополнительно 58 tests примеров checklist B–D; explicit Pyright Time
+runtime/composition и Snapshot service/validation/contracts — оба 0 errors,
+0 warnings. Это отдельные прогоны, не сводный счётчик. Порядок, вложенные
+helpers/callbacks, typing, ошибки/aggregation и границы ответственности проверены.
+CAS injection и cancellation acknowledgement не доказывают полную concurrency/
+drain race. Initial/retained/closed-lease данные — fixtures; future read_history,
+production initial/branch producer и generator→Engine/N5 остаются вне PASS.
+Предыдущие формулировки «author only/следующий gate — независимая приёмка» ниже
+сохранены как история этапов; для данного write-среза этот gate теперь закрыт.
+
+**Correction SQL row typing, 2026-12-09:** TimeSnapshotHistoryRow теперь strict/frozen
+Pydantic dataclass: IDs EntityUid, version FormatVersion (positive, не Literal[1]),
+payload bytes, checksum RevisionHex. Reuse checksum обоснован existing
+`content_digest` (SHA-256) и `shared/validation/blobIntegrity._checked_blob`,
+который уже принимает RevisionHex для checksum тех же bytes. Новый digest type,
+mapper или raw/typed row-дубль не введены; SQL layout/bytes неизменны.
+Producer создаёт проверенную row; to_row/_serialize передают обычные str/int/bytes
+в SQLite. from_row/_deserialize вызывают strict constructor; ScopedSqliteAccess
+сохраняет ValidationError как cause PublicationInfrastructureError для invalid
+row shape. Payload checksum equality, supported version и provenance не являются
+структурными checks row: version=2 и well-formed чужой digest сохраняются.
+Будущий history reader должен выполнить owning version/checksum/provenance mapping;
+он по-прежнему не реализован и этим исправлением не считается принятым.
+Collision проверяет наличие history key через SELECT 1, без admission чужого
+payload, поэтому занятый target не превращается в ошибку декодирования строки.
+
+Проверки correction из backend: `.venv/Scripts/python.exe -B -m unittest tests.time.test_history_row tests.time.test_public_writer tests.time.test_writer_scope tests.time.test_integration_typing -v` — 6 PASS. После добавления exact row field assert_type и двух negative constructor cases harness `tests.time.test_integration_typing` отдельно PASS (7 exact diagnostics). Explicit Pyright historyRows/stateStore — 0 errors. Runtime negatives включают invalid IDs/type/version/checksum; реальные SQLite SELECT проверяют admission/cause; public writer проверяет actual INSERT/reopen/DDL model sync. Это авторская проверка локальной correction, не независимая приёмка общего read_history.
+
+Реализованы `storage/commitBinding.py::TimeCommitBinding/BoundTimeStateWriter`,
+внутренний `ITimeStateStore`, `encoding/historyCodec.py::TimeHistoryCodec`,
+`sqlite/time/stateStore.py::SqliteTimeStateStore`, `models/time/historyRows.py`
+и DDL `time_snapshot_history` в 0001. Existing state FK deferred; history snapshot
+FK deferred, operation FK immediate, immutable triggers. Нового initial producer,
+read_history consumer или отдельной транзакции Time нет.
+
+Ответственность проверена по actual: binding только связывает scope/dependencies;
+writer revalidate/re-read/base conflict; codec original patch representation и
+bounded round-trip; store operation authority, target collision, две INSERT;
+Snapshot сохраняет C2/metadata/handoff/CAS/terminal/commit. Handler/порядок
+Snapshot не переписаны. `HISTORY_DECODE_REJECTED` переносится с history ref,
+expected origin и cause через `TimeHistoryInfrastructureError`, без объявления
+любого decode failure corruption. Read-specific version/checksum/provenance
+diagnostics и read_history API не реализованы: это отдельный отложенный read-срез.
+
+Author evidence (не independent acceptance):
+- Полная команда из backend: `.venv/Scripts/python.exe -B -m unittest tests.time.test_history_codec tests.time.test_writer_scope tests.time.test_commit_contracts tests.time.test_accepted_state_reader tests.time.test_snapshot_handler tests.time.test_public_apply tests.time.test_public_writer tests.time.test_public_writer_outcomes tests.time.test_integration_typing -v` — 20 PASS на момент запуска.
+- После добавления apply-refusal/CAS fault injection: `tests.time.test_public_writer_outcomes` — 3 PASS. После DDL/model sync и negative read-scope typing: `tests.time.test_public_writer tests.time.test_integration_typing` — 3 PASS. Это пересекающиеся проверки, числа не суммировать; полная команда после этих дополнений не повторялась.
+- Explicit project Pyright для statePort/commitBinding/historyErrors/historyCodec/history row/store/history diagnostic и concrete fixture/positive typing — 0 errors. Positive/negative harness проверяет точные 5 expected diagnostics, включая недопустимость CommitReadScope для append.
+- Real PUBLIC apply: COMMITTED, exact original patch history + checksum, state=end, reopen terminal replay без повторной INSERT, последующий snapshot source и inherited source != head. Prepared initial/retained metadata/closed-lease fixtures — не production producer и не generator→Engine/N5.
+- Реальная вторая INSERT abort откатывает первую; real deferred missing-parent COMMIT даёт UnknownCommitOutcome/quarantine/revocation. Fresh connection не видит partial Time rows. Operation mismatch, collision, budget fault и cancellation до commit отдельно проверены через borrowed writer.
+- Public fault injection: drift при append → typed refusal; CAS seam после обеих реальных INSERT → durable conflict без Time rows; rollback acknowledgement failure → unknown без terminal; cancellation acknowledgement после actual COMMIT → CancelledError, reopen/replay восстанавливает COMMITTED. Инъекции названы отдельно от положительного маршрута без spy COMMITTED.
+
+Следующий gate — независимая приёмка write-среза; future read_history checksum/
+version/provenance route и его внешний caller остаются OPEN по ТЗ. Logging hooks
+новых `BoundTimeStateWriter.append`/`SqliteTimeStateStore.append` относятся к
+отдельному logging owner, не добавлены попутно.
+
+По поручению пользователя сохранены результаты полного trace из чата Time.
+Ниже исторические OPEN до указанного уточнения, не повторный выбор
+уже согласованного порядка DAG/Snapshot и не отметка implementation acceptance.
+
+Прослеженный маршрут: admitted TimeAdvanceSection/P → Snapshot admission/claim
+или terminal replay → expected guards → exact Q/source → все validations →
+Time apply с назначенными S/Qnext/O → bind(scope), повторный required payload read
+→ state JSON + canonical original patch history → acknowledgement → exact receipt
+→ immediate C2 → metadata/handoff → CAS → terminal → confirmed completion.
+Snapshot определяет Q→source и ancestry; Time не вызывает foreign resolver.
+Inherited state ref может отличаться от head; history принадлежит exact snapshot.
+TimeStateAppended/receipt не означают commit. Generic AttemptSection в validation/
+apply contexts сохраняется. Initial fixtures не означают production producer.
+
+| OPEN | Что требуется предъявить для закрытия |
+|---|---|
+| Writer → storage adapter | Точные typed сигнатуры записи обеих rows и распределение precondition, collision check, encode и INSERT между BoundTimeStateWriter и SqliteTimeStateStore; один borrowed scope, отсутствие собственного commit/retry |
+| History read caller | Конкретный caller, получающий authoritative metadata exact history.snapshot и передающий её operation_id как expected origin в том же borrowed scope; не current head и не scope.operation_id. Time не добывает origin чужим публичным вызовом/SQL |
+| History address admission | Явные input/error правила для wrong section key, player snapshot, unsupported ref version и несовпадения ref/row version; порядок относительно IO/format/checksum/decode |
+| Decode budget failure | Точный mapping превышения budgets: existing decode_bounded выдаёт CanonicalEncodingError также для budget limits. Не объявлять любое такое исключение доказанным повреждением bytes; configuration error отделить от payload failure |
+| Полнота provenance operands | Дополнить mapping случая returned row.snapshot_id != requested ref.snapshot.snapshot_id: предложенный mismatch сейчас сохраняет row operation/world и patch, но не actual row snapshot_id. Не терять typed expected/actual identity |
+| Write failure classification | Exact site/условия TARGET_COLLISION против остальных SQL IntegrityError; blanket преобразование SQL failures в collision запрещено |
+
+Порядок отказов history: admission/scope → exact row → supported format → checksum
+exact bytes → bounded decode → provenance. Version/checksum/decode зависимы;
+после отказа следующая стадия не запускается. После decode все доступные
+независимые row/patch provenance отношения проверяются без потери operands.
+History read возвращает original TimeAdvancePatch, не вычисляет clock replay.
+
+Уже подтверждённые условия не переоткрывать: deferred state/history→snapshot FK,
+immediate operation FK, прежний порядок записи. Actual COMMIT error означает
+UnknownCommitOutcome/quarantine/revoke, не подтверждённый rollback. Отсутствие
+durable partials проверяется новым соединением, без подмены returned unknown.
+
+Порядок дальнейшей работы: закрыть шесть адресных пунктов в этом owning плане,
+предъявить реальные междоменные дельты координатору, реализовать согласованный
+writer/history, затем component и positive PUBLIC apply evidence. Текущие
+public tests доказывают refusal/replay, не successful advance/commit; независимая
+приёмка и generator→Engine/N5 этим trace не объявлены выполненными.
 
 ## 45. Межвладельческий handoff без новых DAG nodes
 

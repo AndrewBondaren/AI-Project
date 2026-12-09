@@ -49,7 +49,7 @@ class SnapshotAttemptContextBuilder[D: BaseModel]:
 
     def build[S: DomainSection](self, request: PatchSet[S], *, scope: CommitReadScope,
                                 resolved_dependencies: tuple[SectionDependency, ...],
-                                section_sources: tuple[SectionSourceBinding, ...] = ()) -> SnapshotValidationContext:
+                                section_sources: tuple[SectionSourceBinding, ...] = ()) -> SnapshotValidationContext[S]:
         scope.assert_active()
         type(request).model_validate(request, strict=True)
         if not _immutable(request):
@@ -66,7 +66,7 @@ class SnapshotAttemptContextBuilder[D: BaseModel]:
         view._bind_context(context, producer=self._producer)
         return context
 
-    def assert_bound[S: DomainSection](self, context: SnapshotValidationContext, *,
+    def assert_bound[S: DomainSection](self, context: SnapshotValidationContext[S], *,
                                        request: PatchSet[S], scope: CommitReadScope) -> None:
         context.admitted_sections.assert_bound(request, scope)
         context.admitted_sections._assert_context(context, producer=self._producer)
@@ -78,11 +78,11 @@ class SnapshotAttemptContextBuilder[D: BaseModel]:
             self._registry.resolve(section)
 
     def build_apply[S: DomainSection](
-        self, scope: CommitScope, validation: SnapshotValidationContext,
-        sections: tuple[DomainSection, ...], snapshot: WorldSnapshotRef,
+        self, scope: CommitScope, validation: SnapshotValidationContext[S],
+        sections: tuple[S, ...], snapshot: WorldSnapshotRef,
         players: tuple[PlayerSnapshotRef, ...], *, bases: Mapping[SnapshotRef, SnapshotEnvelope],
         request: PatchSet[S],
-    ) -> SnapshotApplyContext:
+    ) -> SnapshotApplyContext[S]:
         expected = validation.expected_world
         if sections is not request.sections:
             raise PublicationInfrastructureError("apply sections differ from admitted request")

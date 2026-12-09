@@ -16,6 +16,9 @@ from app.application.time.integration.refusalValidator import TimeRefusalValidat
 from app.application.time.integration.snapshotHandler import TimeSectionHandler
 from app.application.time.storage.acceptedStateReader import TimeAcceptedStateReader
 from app.application.time.storage.statePort import ITimeCommitBinding
+from app.application.time.storage.commitBinding import TimeCommitBinding
+from app.application.time.encoding.historyCodec import TimeHistoryCodec
+from app.db.repositories.sqlite.time.stateStore import SqliteTimeStateStore
 from app.application.worldSnapshot.service.snapshotArtifactVerifier import SnapshotArtifactVerifier
 from app.application.worldSnapshot.service.snapshotAttemptSteps import SnapshotAttemptSteps
 from app.application.worldSnapshot.service.worldSnapshotService import WorldSnapshotService
@@ -56,7 +59,7 @@ TIME_TEST_BINDING = build_time_snapshot_binding(publication_binding=PublicationR
 
 def make_time_apply(commits: SqlitePublicationCommitStore, world: SqliteWorldPublicationStore,
                     players: SqlitePlayerPublicationStore, history: SqliteSnapshotHistoryStore,
-                    time_binding: ITimeCommitBinding) -> tuple[
+                    time_binding: ITimeCommitBinding | None = None) -> tuple[
                         WorldSnapshotService[TimeAdvanceSection, TimeCommitRelationIssue, TimeSnapshotApplyResult],
                         SqliteOperationStore[TimeSnapshotApplyResult]]:
     access = world._access
@@ -75,8 +78,10 @@ def make_time_apply(commits: SqlitePublicationCommitStore, world: SqliteWorldPub
         verifier=ArtifactReservationVerifier(formats, leases))
     contract = SectionContract(key=CLOCK_SECTION, section_model=TimeAdvanceSection,
         supported_versions=frozenset({1}), manifest=TIME_SECTION_SCHEMA)
-    handler = TimeSectionHandler(contract, TimeAcceptedStateReader(SqliteTimeStateReader(access)),
-        time_binding, TimeRefusalValidator())
+    reader = TimeAcceptedStateReader(SqliteTimeStateReader(access))
+    if time_binding is None:
+        time_binding = TimeCommitBinding(reader, SqliteTimeStateStore(access, TimeHistoryCodec(TIME_TEST_BINDING.limits)))
+    handler = TimeSectionHandler(contract, reader, time_binding, TimeRefusalValidator())
     registry = SectionRegistry(TimeSectionRefused)
     registry.register(contract, handler, TimeSectionCodec(contract))
     steps = SnapshotAttemptSteps(registry, world, players, history,

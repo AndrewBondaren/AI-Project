@@ -1,5 +1,41 @@
 # Source — интеграционный техдолг
 
+## Retention verification: независимость proof — 2026-12-09
+
+Адресная граница [retention proposal Artifacts](artifacts-public-staging-dag.md#причинная-карта-независимого-trace--2026-12-09):
+PinHolder/foreign OperationHolder и приобретение current operation hold доказывают
+physical protection, не Source provenance/admissibility. Source остаётся владельцем
+независимых proof/closure semantics; Snapshot consumer не может вывести их из
+VerifiedArtifactRef. Pack executionPins — реальный pin producer, поэтому policy
+допустимости входа требует совместной G1-сверки Source/Pack/Snapshot, а не произвольного
+infrastructure refusal. Atomic acquisition без снятия original protection пока proposal.
+
+**Preflight синхронизации по implement-plan, 2026-12-09:** scope этой правки — только текущая retention-граница Source. Единственный нормативный roster physical protection, admission и ошибок остаётся в [ТЗ Snapshot, Artifacts protection](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией); delivery gates — в [плане Artifacts](artifacts-public-staging-dag.md). Source не дублирует этот roster и не принимает чужую реализацию. Локальная рекомендация — atomic acquisition из валидной physical protection без изменения provenance; окончательное принятие pin-only/foreign-operation-only policy здесь не заявляется.
+
+Разделение gates: **локальная capability protection/verification** проверяется по owning ТЗ и доказательствам Artifacts/Snapshot; отсутствие production generator/proof wiring не является её общим блокером. **Source-dependent publication integration** отдельно требует exact usage/proof admission, полного closure и producer→consumer correlation, перечисленных ниже. PASS локальной capability не закрывает эти Source-specific рёбра; их OPEN не означает, что локальную capability нельзя поставить. Один guard/reuse, поля Source, codecs и canonical IDs не меняются. Полная цепочка не получает READY только от этой документационной синхронизации.
+
+В этом impact изменение Source fields/codecs/canonical IDs не требуется; существующие
+proof контракты не заменяются и новый Source workflow не добавляется. Здесь фиксируется
+только boundary/OPEN; подробные delivery, API и acceptance принадлежат Artifacts.
+
+### Owning ответ Source для G1 — 2026-12-09
+
+Решение Source: приобретение current operation hold из валидной pin/foreign-operation protection **совместимо с неизменным Source provenance**, если full ArtifactRef и исходные proof/capture/revision bindings не меняются. Holder не является Source dependency atom; acquisition не создаёт новый capture, не переписывает proof, не доказывает usage и не разрешает publication само по себе. Это отсутствие Source-противоречия в предложении, не принятие foreign acquisition policy или готовности G1. Один guard/reuse не переоткрывается.
+
+| Источник → producer → consumer | Точный контракт и предел гарантии |
+|---|---|
+| Declared usages → Source proof operation → потребитель Source admission | Existing `SourceProofInput(world_uid, uses)` / `SourceProofReadInput(world_uid, proof)`; `SourceProofResult(proof, durable_refs)`. Owning semantics: exact capture dependencies и полный canonical closure, включая исторические зависимости. Конструктор actual result проверяет только shape/duplicates/empty consistency, не вычисляет closure и не приобретает holds; наличие POJO не доказательство выполненного admission |
+| Pack execution pin / foreign operation persisted holder → Artifacts protection producer → Snapshot verification | Proposed `verify_for_publication(ref: ArtifactRef, lease: OperationLeaseRef) -> VerifiedArtifactRef`, owning SoT — docs/tz_world_snapshot.md §Artifacts protection. Для каждого required ref producer подтверждает live source protection, current admitted operation и exact identity, затем atomic acquire/verify/confirmed exit без снятия исходного hold. Foreign holder не передаёт authority текущей операции |
+| SourceProofResult.durable_refs + consumer provenance → publication input producer → Snapshot consumer | Producer должен связать exact refs с разрешённым входом текущей operation; consumer сохраняет независимую проверку provenance/usage. VerifiedArtifactRef не заменяет SourceProofResult и наоборот. Полный Source closure не равен автоматически всему publication ref set: дополнительные Pack/Snapshot refs определяет их владелец. Имена конкретных producer Output/consumer Input fields не предъявлены — междоменное ребро OPEN, не новый Source DTO |
+
+До раскрытия closure producer обязан защитить исходный набор, покрывающий все допустимые зависимости; pin только на manifest не доказывает удержание каждой dependency. Поэлементный acquire после утраты предыдущей защиты не устраняет окно GC. После acquisition допустимо дальнейшее использование current hold без изменения provenance лишь при полном покрытии required refs и сохранении owning publication admission. Restart требует восстановленных authoritative bindings, не одного сохранённого списка refs.
+
+Ошибки сохраняют владельца: Source semantic failure остаётся SourceFailure; отсутствие materialized operand не доказывает MISSING_BODY. Для protection existing/proposed owning Artifacts unavailable NOT_HELD/NOT_SEALED и backend verification codes передаются по Snapshot mapping из SoT; malformed persisted chain/authority, infrastructure, unknown outcome и cancellation не превращаются в SourceFailure. Ref/lease correlation обязательна; failed acquisition/verification не даёт successful receipt. New Source codes/fields/codecs/IDs для holder-origin не требуются.
+
+Проверенные логические примеры: (1) одинаковые full refs/proof, валидный pin и полный guarded acquisition — Source provenance сохраняется; (2) live foreign hold при неверном capture usage — protection может быть валидной, publication Source admission нет; (3) manifest pinned, dependency уже RELEASE — manifest hold не закрывает dependency и closure не считается защищённым; (4) valid proof при отсутствии current admitted lease — proof не устраняет отказ Artifacts admission. Это статическая проверка контрактов, не runtime tests.
+
+По единому review-checklist: scope/reuse и разделение ответственности подтверждены указанными источниками; typing полей Source и независимость carrier сохранены. OPEN — exact producer→consumer correlation и принятое разрешение pin-only/foreign-operation-only policy; runtime/wire/aggregation/cancellation execution не проверялись, production PASS не заявлен. Тестовые файлы и код не меняются (размещение тестов N/A). Координатору требуется закрыть именно эти рёбра с Snapshot/Artifacts/Pack; Source workflow не расширяется. Actual AGENTS/coordination указывают координатора 01a218a4-bfc5-7012-b18b-8ed986cc786d, входящее поручение — 01a250e0-2661-7b62-b40e-c91e0ce46841: назначение не переопределяется этим owning ответом.
+
 Актуальная сводка для обязательного координатора: [пакет Source от 2026-11-19](source-interdomain-coordination-2026-11-19.md). Он разделяет принятые направления, existing типы, proposals и OPEN; не закрывает интеграции. Локальные ответы владельцев не заменяют сверку Between domain operations и решение пользователя.
 
 ## Решение пользователя и запрос Artifacts — 2026-11-18

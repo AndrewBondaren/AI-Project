@@ -1,6 +1,5 @@
 """The single checked heterogeneous section dispatch boundary."""
 
-from collections.abc import Awaitable, Callable
 from app.dataModel.patch.validation.admissionCode import PatchSetAdmissionCode
 from types import UnionType
 from typing import Union, cast, get_args, get_origin
@@ -105,16 +104,16 @@ class BoundSectionHandler[D: BaseModel]:
             except (TypeError, ValueError, AttributeError) as exc:
                 raise SectionHandlerContractError("section handler output contract violated") from exc
 
-        async def validate(section: DomainSection, context: SnapshotValidationContext) -> SectionValidation[D]:
+        async def validate[AttemptSection: DomainSection](section: AttemptSection, context: SnapshotValidationContext[AttemptSection]) -> SectionValidation[D]:
             result = await handler.validate(checked(section), context)
             return output(result, SectionAccepted)
 
-        async def apply(section: DomainSection, context: SnapshotApplyContext) -> SectionApplyReceipt | SectionRefused[D]:
+        async def apply[AttemptSection: DomainSection](section: AttemptSection, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | SectionRefused[D]:
             result = await handler.apply(checked(section), context)
             return output(result, SectionApplyReceipt)
 
-        self._validate: Callable[[DomainSection, SnapshotValidationContext], Awaitable[SectionValidation[D]]] = validate
-        self._apply: Callable[[DomainSection, SnapshotApplyContext], Awaitable[SectionApplyReceipt | SectionRefused[D]]] = apply
+        self._validate = validate
+        self._apply = apply
 
     @property
     def metadata(self) -> PatchSectionMetadata:
@@ -124,10 +123,10 @@ class BoundSectionHandler[D: BaseModel]:
     def section_model(self) -> type[DomainSection]:
         return self._model
 
-    async def validate(self, section: DomainSection, context: SnapshotValidationContext) -> SectionValidation[D]:
+    async def validate[AttemptSection: DomainSection](self, section: AttemptSection, context: SnapshotValidationContext[AttemptSection]) -> SectionValidation[D]:
         return await self._validate(section, context)
 
-    async def apply(self, section: DomainSection, context: SnapshotApplyContext) -> SectionApplyReceipt | SectionRefused[D]:
+    async def apply[AttemptSection: DomainSection](self, section: AttemptSection, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | SectionRefused[D]:
         return await self._apply(section, context)
 
 

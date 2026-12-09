@@ -1,3 +1,4 @@
+from app.application.worldSnapshot.service.attemptMetadataReader import SnapshotAttemptMetadataReader
 from tests.snapshotCore.support.mockRequestCodec import mock_request_codec
 from app.application.worldSnapshot.validation.retentionClosure import retention_closure
 from app.dataModel.worldSnapshot.sections.retention import SectionHistoryRetention
@@ -466,7 +467,7 @@ class AssignedPublicationTests(unittest.TestCase):
                     async with commits.transaction(op) as scope:
                         outer_scope = scope
                         validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
+                        bases = await service._bases.load(validation, reader=SnapshotAttemptMetadataReader(history, scope.read_scope))
                         async with service._apply_to_target(scope, validation, request.sections, assigned, player_refs,
                                 bases=bases, request=request) as (ctx, receipts):
                             await history.append(scope, WorldSnapshotMetadata(ref=assigned, parent=base.snapshot_head,
@@ -583,7 +584,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 with self.assertRaises(SnapshotCasConflict) as error:
                     async with commits.transaction(op) as scope:
                         validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
+                        bases = await service._bases.load(validation, reader=SnapshotAttemptMetadataReader(history, scope.read_scope))
                         async with service._apply_to_target(scope, validation, request.sections, snapshot, (target,),
                                 bases=bases, request=request) as (ctx, receipts):
                             # Only the tentative world CAS needs a persisted target.
@@ -667,7 +668,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 await operations.claim_publication(OperationKind.SNAPSHOT_APPLY, "next", "w1", "a"*64, "b"*64)
                 async with commits.transaction("next") as scope:
                     validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
-                    bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
+                    bases = await service._bases.load(validation, reader=SnapshotAttemptMetadataReader(history, scope.read_scope))
                     async with service._apply_to_target(scope, validation, request.sections, snapshot, (player,),
                             bases=bases, request=request) as (ctx, receipts):
                         await service._append_metadata(ctx, 2, STAMP, receipts, bases=bases)
@@ -711,7 +712,7 @@ class AssignedPublicationTests(unittest.TestCase):
                 async def publish():
                     async with commits.transaction(lease.operation_id) as scope:
                         validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
+                        bases = await service._bases.load(validation, reader=SnapshotAttemptMetadataReader(history, scope.read_scope))
                         async with service._apply_to_target(scope, validation, request.sections, snapshot, (player,),
                                 bases=bases, request=request) as (ctx, receipts):
                             receipts = (SectionApplyReceipt(section_key="test.holds", changed=(), states=(),
@@ -795,7 +796,7 @@ class AssignedPublicationTests(unittest.TestCase):
                     async with commits.transaction("candidate") as scope:
                         validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
                         with self.assertRaises(PublicationInfrastructureError) as caught:
-                            await service._bases.load(validation, scope=scope.read_scope, source_bases={})
+                            await service._bases.load(validation, reader=SnapshotAttemptMetadataReader(history, scope.read_scope))
                         self.assertEqual([(i.snapshot, i.player_index) for i in caught.exception.args[0]],
                             [(old, None)] + ([(player_parent, 0)] if player_parent else []))
                         context = SnapshotApplyContext(validation, new, (player,), scope, target)

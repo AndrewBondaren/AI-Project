@@ -1464,9 +1464,29 @@ CREATE TABLE IF NOT EXISTS time_publication_states (
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS time_snapshot_states (
-    snapshot_id TEXT NOT NULL PRIMARY KEY REFERENCES world_snapshots(snapshot_id),
+    snapshot_id TEXT NOT NULL PRIMARY KEY REFERENCES world_snapshots(snapshot_id) DEFERRABLE INITIALLY DEFERRED,
     payload TEXT NOT NULL
 ) WITHOUT ROWID;
+
+-- Contract: docs/tz_time.md, "Общая транзакция Snapshot".
+CREATE TABLE IF NOT EXISTS time_snapshot_history (
+    snapshot_id TEXT NOT NULL PRIMARY KEY,
+    world_uid TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    format_version INTEGER NOT NULL CHECK (format_version > 0),
+    payload BLOB NOT NULL,
+    checksum TEXT NOT NULL CHECK (length(checksum) = 64 AND checksum NOT GLOB '*[^0-9a-f]*'),
+    FOREIGN KEY (world_uid, snapshot_id) REFERENCES world_snapshots(world_uid, snapshot_id) DEFERRABLE INITIALLY DEFERRED,
+    FOREIGN KEY (world_uid, operation_id) REFERENCES publication_operations(world_uid, operation_id)
+) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS time_snapshot_history_no_update BEFORE UPDATE ON time_snapshot_history
+BEGIN SELECT RAISE(ABORT, 'immutable clock history'); END;
+CREATE TRIGGER IF NOT EXISTS time_snapshot_history_no_delete BEFORE DELETE ON time_snapshot_history
+BEGIN SELECT RAISE(ABORT, 'immutable clock history'); END;
+CREATE TRIGGER IF NOT EXISTS time_snapshot_history_no_replace BEFORE INSERT ON time_snapshot_history
+WHEN EXISTS (SELECT 1 FROM time_snapshot_history WHERE snapshot_id = NEW.snapshot_id)
+BEGIN SELECT RAISE(ABORT, 'immutable clock history'); END;
 
 CREATE TRIGGER IF NOT EXISTS time_publication_states_no_update BEFORE UPDATE ON time_publication_states
 BEGIN SELECT RAISE(ABORT, 'immutable publication clock'); END;

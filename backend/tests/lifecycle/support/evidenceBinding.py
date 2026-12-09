@@ -1,5 +1,6 @@
 """Own closed A/B projection of source-owned immutable public claims."""
 from typing import cast
+from app.dataModel.patch.sections.section import DomainSection
 from app.application.lifecycle.validation.evidenceValidator import LifecycleEvidenceValidator, SubjectSectionClaims
 from app.dataModel.identity.uid import EntityUid
 from app.dataModel.patch.results.sectionResult import SectionAccepted
@@ -28,7 +29,7 @@ class MockLifecycleEvidenceValidator:
 
 
 class MockLifecycleEvidenceBinding:
-    def validate(self, section: LifecycleSectionAB, context: SnapshotValidationContext) -> SectionAccepted | MockLifecycleSectionRefused:
+    def validate[AttemptSection: DomainSection](self, section: LifecycleSectionAB, context: SnapshotValidationContext[AttemptSection]) -> SectionAccepted | MockLifecycleSectionRefused:
         sources: list[TestDomainSectionA | TestDomainSectionB] = []
         seen: set[str] = set()
         for entry in section.domain_evidence:

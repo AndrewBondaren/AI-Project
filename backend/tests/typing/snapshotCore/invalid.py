@@ -1,4 +1,5 @@
 """Each marked line must be rejected without unrelated diagnostics."""
+# pyright: reportIncompatibleMethodOverride=error
 
 from pydantic import BaseModel
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
@@ -349,3 +350,37 @@ async def wrong_holder_event(access: ScopedSqliteAccess, scope: CommitScope, row
     await SqliteArtifactHolderEvents.append(access, scope, row, foreign)  # EXPECT: reportArgumentType
     ArtifactHolderEventRow("e", "a", "operation", "op", 1, None, None, None, None, 1, "acquire")  # EXPECT: reportArgumentType
     ArtifactHolderEventRow("e", "a", "operation", "op", 1, None, None, None, None, 1, foreign)  # EXPECT: reportArgumentType
+
+
+from app.application.worldSnapshot.contracts.context import SnapshotValidationContext
+from tests.snapshotCore.support.fixtures import SnapshotTestBundle
+from tests.snapshotCore.support.publicApply import HandlerMode, compose
+
+
+async def wrong_composition(bundle: SnapshotTestBundle, expected: WorldPublicationRef, foreign: FakePatchSet,
+                            context: SnapshotValidationContext[FakeSection]) -> None:
+    service, request, handlers = await compose(bundle, expected)
+    await service.apply(foreign)  # EXPECT: reportArgumentType
+    context.admitted_sections.assert_bound(request, context.read_scope)  # EXPECT: reportArgumentType
+    await compose(bundle, expected, mode="typo")  # EXPECT: reportArgumentType
+    handlers[0].calls.append(HandlerMode.SUCCESS)  # EXPECT: reportArgumentType
+
+from app.application.patch.registry.sectionRegistry import BoundSectionHandler
+from tests.snapshotCore.support.publicApply import PublicTestSections
+
+
+async def unrelated_dispatch_context(bound: BoundSectionHandler[FakeTargetIssue], foreign: FakeSection,
+                                     validation: SnapshotValidationContext[PublicTestSections],
+                                     apply: SnapshotApplyContext[PublicTestSections]) -> None:
+    await bound.validate(foreign, validation)  # EXPECT: reportArgumentType
+    await bound.apply(foreign, apply)  # EXPECT: reportArgumentType
+    await bound._validate(foreign, validation)  # EXPECT: reportArgumentType
+    await bound._apply(foreign, apply)  # EXPECT: reportArgumentType
+
+
+class SingleModelContextHandler(DomainSectionHandler[FakeSection, FakeTargetIssue]):
+    async def validate(self, section: FakeSection, context: SnapshotValidationContext[FakeSection]) -> FakeSectionRefused:  # EXPECT: reportIncompatibleMethodOverride
+        raise NotImplementedError
+
+    async def apply(self, section: FakeSection, context: SnapshotApplyContext[FakeSection]) -> SectionApplyReceipt:  # EXPECT: reportIncompatibleMethodOverride
+        raise NotImplementedError

@@ -26,7 +26,7 @@ class SnapshotSectionValidation[D: BaseModel]:
     async def validate[S: DomainSection](self, request: PatchSet[S], *, scope: CommitReadScope,
                                  resolved_dependencies: tuple[SectionDependency, ...],
                                  section_sources: tuple[SectionSourceBinding, ...] = ()
-                                 ) -> SnapshotValidationContext:
+                                 ) -> SnapshotValidationContext[S]:
         """New-attempt phase, after claim/replay and expected/source binding checks."""
         scope.assert_active()
         dependency_issues = self._dependencies.validate(request)

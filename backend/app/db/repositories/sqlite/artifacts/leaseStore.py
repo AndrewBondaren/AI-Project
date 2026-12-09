@@ -26,8 +26,11 @@ class SqliteArtifactLeases[R: SnapshotApplyResult[BaseModel]]:
                  artifacts: SqliteOperationArtifacts, *, stage_drain: IStageExecutionDrain) -> None:
         self._admission_store = SqliteArtifactAdmission(scopes, operations, artifacts, stage_drain=stage_drain)
         self._writer = SqliteArtifactWriter(scopes, self._admission_store._catalog)
-        self._cancellation = SqliteArtifactCancellation(self._admission_store)
+        self._cancellation = SqliteArtifactCancellation(self._admission_store, scopes,
+            self._admission_store._catalog, operations, stage_drain)
         self._scopes = scopes
+        self._operations: SqliteOperationStore[R] = operations
+        self._access = scopes.access
         self._catalog = self._admission_store._catalog
         self._stage_drain = stage_drain
 

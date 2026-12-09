@@ -63,6 +63,32 @@ from app.application.artifacts.logging.artifactLog import ArtifactLifecycleLog
 from app.core.logging.formatting import JsonLogFormatter
 from app.core.logging.context import request_id_var
 
+def _is_inert_package(module: ast.Module) -> bool:
+    body = module.body
+    if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)):
+        body = body[1:]
+    return not body
+
+
+def _is_pure_dependency(node: ast.Import | ast.ImportFrom) -> bool:
+    allowed = ("__future__", "enum", "typing", "datetime", "pydantic", "pydantic_core", "app.dataModel")
+    pure_symbols = {
+        "collections.abc": {"Mapping"},
+        "dataclasses": {"fields", "is_dataclass"},
+        "copy": {"deepcopy"},
+    }
+    if isinstance(node, ast.ImportFrom):
+        if node.level:
+            return False
+        if node.module in pure_symbols:
+            return {alias.name for alias in node.names} <= pure_symbols[node.module]
+        names = (node.module or "",)
+    else:
+        names = tuple(alias.name for alias in node.names)
+    return all(any(name == prefix or name.startswith(prefix + ".") for prefix in allowed) for name in names)
+
+
 class CoreModelTests(unittest.TestCase):
     def setUp(self) -> None:
         self.world = WorldSnapshotRef(world_uid="world", timeline_id="main", snapshot_id="tick-1")
@@ -357,7 +383,7 @@ class CoreModelTests(unittest.TestCase):
                 module = ast.parse(source.read_text(encoding="utf-8"))
                 with self.subTest(source=source):
                     if source.name == "__init__.py":
-                        self.assertEqual(module.body, [])
+                        self.assertTrue(_is_inert_package(module), source)
                     for node in ast.walk(module):
                         imports = ([node.module or ""] if isinstance(node, ast.ImportFrom) else
                                    [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
@@ -366,22 +392,42 @@ class CoreModelTests(unittest.TestCase):
 
     def test_core_dtos_only_import_data_and_pure_validation_dependencies(self) -> None:
         source_root = Path(__file__).resolve().parents[3] / "app" / "dataModel"
-        allowed = ("__future__", "enum", "typing", "datetime", "pydantic", "pydantic_core", "app.dataModel")
         for namespace in ("patch", "artifacts", "worldSnapshot"):
             for source in (source_root / namespace).rglob("*.py"):
                 module = ast.parse(source.read_text(encoding="utf-8"))
                 for node in ast.walk(module):
-                    imports = ([node.module or ""] if isinstance(node, ast.ImportFrom) else
-                               [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
-                    for name in imports:
-                        with self.subTest(source=source, imported=name):
-                            self.assertTrue(any(name == prefix or name.startswith(prefix + ".") for prefix in allowed))
+                    if isinstance(node, (ast.Import, ast.ImportFrom)):
+                        with self.subTest(source=source, imported=ast.unparse(node)):
+                            self.assertTrue(_is_pure_dependency(node))
                     if isinstance(node, ast.Call):
                         name = (node.func.attr if isinstance(node.func, ast.Attribute) else
                                 node.func.id if isinstance(node.func, ast.Name) else None)
                         with self.subTest(source=source, call=name):
                             self.assertNotIn(name, ("now", "utcnow", "today", "open", "read_text", "write_text",
                                                     "getLogger", "emit", "commit", "execute"))
+
+    def test_architecture_gate_accepts_only_docstring_and_named_pure_dependencies(self) -> None:
+        for source in ("", '"""Package documentation."""'):
+            with self.subTest(accepted_package=source):
+                self.assertTrue(_is_inert_package(ast.parse(source)))
+        for source in ('register()', '"doc"\nregister()', '"doc"\nimport enum',
+                       '"doc"\nREGISTRY = {}', '"doc"\n"second expression"', '42', 'pass'):
+            with self.subTest(rejected_package=source):
+                self.assertFalse(_is_inert_package(ast.parse(source)))
+        for source, accepted in (
+            ("from collections.abc import Mapping", True),
+            ("from dataclasses import fields, is_dataclass", True),
+            ("from copy import deepcopy as shadow_copy", True),
+            ("from copy import copy", False), ("from copy import *", False),
+            ("import copy", False), ("from dataclasses import make_dataclass", False),
+            ("from collections.abc import Mapping, Callable", False),
+            ("from pathlib import Path", False), ("import sqlite3", False),
+            ("from app.storage import backend", False),
+        ):
+            with self.subTest(imported=source):
+                node = ast.parse(source).body[0]
+                assert isinstance(node, (ast.Import, ast.ImportFrom))
+                self.assertEqual(_is_pure_dependency(node), accepted)
 
     def test_patch_records_are_frozen_and_revalidate_nested_instances(self) -> None:
         ref = PatchRef(operation_id="op", section_key=self.section_key, ordinal=0)

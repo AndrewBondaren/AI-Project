@@ -1,4 +1,4 @@
-"""Durable staging admission and writer ownership."""
+"""Two-phase cancellation: close admission, drain, then release and record terminal."""
 import asyncio
 
 from pydantic import BaseModel, TypeAdapter, PositiveInt
@@ -16,15 +16,18 @@ from app.db.repositories.sqlite.artifacts.holderEvents import SqliteArtifactHold
 
 
 from app.db.repositories.sqlite.artifacts.leaseAdmission import SqliteArtifactAdmission
+from app.db.repositories.sqlite.artifacts.access.artifactScope import SqliteArtifactScope
+from app.db.repositories.sqlite.artifacts.catalogStore import SqliteArtifactCatalog
+from app.db.repositories.sqlite.snapshotCore.operations.operationStore import SqliteOperationStore
+from app.application.artifacts.storage.stageAttemptStore import IStageExecutionDrain
 
 class SqliteArtifactCancellation[R: SnapshotApplyResult[BaseModel]]:
-    def __init__(self, admission: SqliteArtifactAdmission[R]) -> None:
+    def __init__(self, admission: SqliteArtifactAdmission[R], scopes: SqliteArtifactScope,
+                 catalog: SqliteArtifactCatalog, operations: SqliteOperationStore[R],
+                 stage_drain: IStageExecutionDrain) -> None:
         self._admission_store = admission
-        self._scopes = admission._scopes
-        self._catalog = admission._catalog
-        self._access = admission._access
-        self._operations = admission._operations
-        self._stage_drain = admission._stage_drain
+        self._scopes, self._catalog, self._access = scopes, catalog, scopes.access
+        self._operations, self._stage_drain = operations, stage_drain
 
     async def cancel(self, operation_id: EntityUid, fence: int) -> OperationRecord[R]:
         fence = TypeAdapter(PositiveInt).validate_python(fence, strict=True)

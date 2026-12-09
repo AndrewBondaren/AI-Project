@@ -1,5 +1,6 @@
 """Synthetic source owner: validates payload and accepted before-state."""
 from typing import overload
+from app.dataModel.patch.sections.section import DomainSection
 from app.application.patch.contracts.sectionHandler import DomainSectionHandler, SectionContract
 from app.application.worldSnapshot.contracts.commitScope import CommitScope, CommitReadScope
 from app.application.worldSnapshot.contracts.context import SnapshotValidationContext, SnapshotApplyContext
@@ -50,7 +51,7 @@ class MockSubjectParticipant:
                 value=self._values.get((mutation.entity, mutation.slot)))
             for patch in section.patches for mutation in patch.mutations))
 
-    async def validate(self, section: TestDomainSectionA | TestDomainSectionB, context: SnapshotValidationContext) -> SectionAccepted | MockSubjectSectionRefused:
+    async def validate[AttemptSection: DomainSection](self, section: TestDomainSectionA | TestDomainSectionB, context: SnapshotValidationContext[AttemptSection]) -> SectionAccepted | MockSubjectSectionRefused:
         semantic = (MockSubjectPayloadVerifierA().verify(section) if isinstance(section, TestDomainSectionA)
                     else MockSubjectPayloadVerifierB().verify(section))
         if isinstance(semantic, MockSubjectSectionRefused):
@@ -76,7 +77,7 @@ class MockSubjectParticipant:
         return (MockSubjectSectionRefused(category=SnapshotApplyOutcomeKind.CONFLICT, diagnostics=issues)
                 if issues else SectionAccepted())
 
-    async def apply(self, section: TestDomainSectionA | TestDomainSectionB, context: SnapshotApplyContext) -> SectionApplyReceipt | MockSubjectSectionRefused:
+    async def apply[AttemptSection: DomainSection](self, section: TestDomainSectionA | TestDomainSectionB, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | MockSubjectSectionRefused:
         context.scope.assert_active()
         if context.scope is not self.scope:
             raise ValueError("subject writer belongs to another transaction")
@@ -111,10 +112,10 @@ class _MockSubjectHandler[S: (TestDomainSectionA, TestDomainSectionB)](DomainSec
     def refusal_model(self) -> type[MockSubjectSectionRefused]:
         return MockSubjectSectionRefused
 
-    async def validate(self, section: S, context: SnapshotValidationContext) -> SectionAccepted | MockSubjectSectionRefused:
+    async def validate[AttemptSection: DomainSection](self, section: S, context: SnapshotValidationContext[AttemptSection]) -> SectionAccepted | MockSubjectSectionRefused:
         return await self._participant.validate(section, context)
 
-    async def apply(self, section: S, context: SnapshotApplyContext) -> SectionApplyReceipt | MockSubjectSectionRefused:
+    async def apply[AttemptSection: DomainSection](self, section: S, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | MockSubjectSectionRefused:
         return await self._participant.apply(section, context)
 
 

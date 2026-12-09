@@ -1,4 +1,5 @@
 """Synthetic participants through Snapshot seams and a real SQLite transaction owner."""
+from app.application.worldSnapshot.service.attemptMetadataReader import SnapshotAttemptMetadataReader
 from tests.snapshotCore.support.mockRequestCodec import mock_request_codec
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -93,7 +94,7 @@ class AttemptTransactionTests(unittest.TestCase):
                         scopes.append(scope)
                         self.assertIs(scope.read_scope, scope.read_scope)
                         validation = await service._validation.validate(request, scope=scope.read_scope, resolved_dependencies=())
-                        bases = await service._bases.load(validation, scope=scope.read_scope, source_bases={})
+                        bases = await service._bases.load(validation, reader=SnapshotAttemptMetadataReader(history, scope.read_scope))
                         async with service._apply_to_target(scope, validation, request.sections, assigned, (),
                                 bases=bases, request=request) as (context, receipts):
                             trace.append("metadata")

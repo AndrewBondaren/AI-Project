@@ -1,4 +1,7 @@
-"""Time storage capabilities borrowed from the Snapshot attempt."""
+"""Time storage capabilities borrowed from the Snapshot attempt.
+
+Contract: docs/tz_time.md#контракт-записи-clock-state-и-history.
+"""
 
 from typing import Protocol
 
@@ -26,3 +29,7 @@ class IBoundTimeStateWriter(Protocol):
 
 class ITimeCommitBinding(Protocol):
     def bind(self, scope: CommitScope) -> IBoundTimeStateWriter: ...
+
+
+class ITimeStateStore(Protocol):
+    async def append(self, request: TimeStateAppend, scope: CommitScope) -> TimeStateAppended: ...

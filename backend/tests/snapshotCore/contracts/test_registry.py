@@ -19,7 +19,9 @@ from app.application.worldSnapshot.contracts.context import SnapshotValidationCo
 from app.application.worldSnapshot.contracts.admittedSectionView import AdmittedSectionView
 from app.application.artifacts.contracts.formatBackend import ArtifactBackend, ArtifactFormatContract
 from app.application.artifacts.registry.artifactRegistry import ArtifactFormatRegistryBinding
+from app.application.artifacts.verificationErrors import ArtifactContentUnavailable
 from app.dataModel.artifacts.references import ArtifactFormatRegistry, ArtifactKind, ArtifactRef
+from app.dataModel.artifacts.verification import ArtifactVerificationCode
 from app.dataModel.encoding.schemaManifest import CanonicalSchemaManifest, CanonicalTypeKind, RegisteredTypeEntry
 from app.dataModel.patch.changes.header import PatchHeader, PatchRef
 from app.dataModel.patch.registry.sectionMetadata import PatchSectionRegistry
@@ -311,8 +313,11 @@ class SectionRegistryTests(unittest.TestCase):
             ref = ArtifactRef.model_validate(dict(kind=ArtifactKind.BLOB, format_key=contract.key,
                 format_version=1, content_hash="a" * 64, nbytes=3))
             ref = ref.model_copy(update=changes)
-            with self.assertRaises(ValueError):
-                self._complete(registry.verify(ref))
+            with self.subTest(changes=changes):
+                with self.assertRaises(ArtifactContentUnavailable) as caught:
+                    self._complete(registry.verify(ref))
+                self.assertIs(caught.exception.code, ArtifactVerificationCode.UNSUPPORTED_FORMAT)
+                self.assertEqual(caught.exception.ref, ref)
         backend.verify.assert_not_called()
 
     def test_artifact_rowset_model_binding_and_codec_output_validation(self) -> None:
@@ -345,7 +350,8 @@ class SectionRegistryTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3] / "app" / "application"
         logging_api = {
             "worldSnapshot/logging/snapshotLog.py": {
-                "app.core.logging.contracts": {"UnknownLogConsumerError"},
+                "app.core.logging.contracts": {"LogConsumer", "UnknownLogConsumerError"},
+                "app.core.logging.consumers": {"get_consumer_logger"},
             },
             "artifacts/logging/artifactLog.py": {
                 "app.core.logging.contracts": {"LogConsumer", "UnknownLogConsumerError"},
@@ -375,14 +381,18 @@ class SectionRegistryTests(unittest.TestCase):
                             continue
                         self.assertFalse(any(name == prefix or name.startswith(prefix + ".")
                             for prefix in ("app.db", "app.core", "app.storage", "sqlite3", "aiosqlite", "logging")), source)
-                        allowed_service_edge = (
-                            source.relative_to(root).as_posix() == "artifacts/staging/artifactStaging.py"
-                            and name == "app.application.publication.service.operationLedger")
-                        builder_edge = (source.relative_to(root).as_posix() == "worldSnapshot/service/worldSnapshotService.py"
-                                        and name in {"app.application.worldSnapshot.service.snapshotMetadataBuilder",
-                                                     "app.application.worldSnapshot.service.attemptContextBuilder"})
-                        if not (allowed_service_edge or builder_edge):
-                            self.assertNotIn(".service.", name, source)
+                        if ".service." not in name:
+                            continue
+                        if path.startswith("worldSnapshot/service/") and name.startswith("app.application.worldSnapshot.service."):
+                            continue
+                        allowed_service_imports = {
+                            "worldSnapshot/validation/snapshotSectionValidation.py": {
+                                "app.application.worldSnapshot.service.attemptContextBuilder",
+                                "app.application.worldSnapshot.service.snapshotAttemptErrors",
+                            },
+                            "artifacts/staging/artifactStaging.py": {"app.application.publication.service.operationLedger"},
+                        }
+                        self.assertIn(name, allowed_service_imports.get(path, set()), source)
 
     def test_metadata_builder_merges_pinned_state_and_partitions_tick_receipts(self):
         from app.application.worldSnapshot.service.snapshotMetadataBuilder import SnapshotMetadataBuilder, SnapshotMetadataFailure

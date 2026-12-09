@@ -1,4 +1,5 @@
 """Partial admission and caller-specific ordering of shared provenance checks."""
+from app.application.worldSnapshot.service.attemptMetadataReader import SnapshotAttemptMetadataReader
 from tests.snapshotCore.support.mockRequestCodec import mock_request_codec
 import unittest
 from dataclasses import replace
@@ -204,7 +205,11 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_base_reuse_is_immutable_and_metadata_does_not_reread(self):
         f = self.fixture
-        bases = await self.service._bases.load(f.context.validation, scope=self.scope, source_bases=f.bases)
+        reader = SnapshotAttemptMetadataReader(self.history, self.scope)
+        self.history.read.return_value = f.bases[f.old]
+        await reader.read(f.old)
+        self.history.read.reset_mock()
+        bases = await self.service._bases.load(f.context.validation, reader=reader)
         self.history.read.assert_not_awaited()
         with self.assertRaises(TypeError):
             bases[f.old] = f.bases[f.old]
@@ -308,7 +313,7 @@ class ReceiptWiringTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_base_stops_before_apply(self):
         self.history.read.return_value = None
         with self.assertRaises(PublicationInfrastructureError) as caught:
-            await self.service._bases.load(self.fixture.context.validation, scope=self.scope, source_bases={})
+            await self.service._bases.load(self.fixture.context.validation, reader=SnapshotAttemptMetadataReader(self.history, self.scope))
         self.assertEqual(caught.exception.args[0][0].snapshot, self.fixture.old)
         self.history.append.assert_not_awaited()
 

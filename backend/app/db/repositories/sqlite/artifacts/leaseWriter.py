@@ -1,4 +1,4 @@
-"""Durable staging admission and writer ownership."""
+"""Local writer acquisition and shielded release with cancellation/unknown precedence."""
 import asyncio
 import sys
 from contextlib import asynccontextmanager

@@ -37,6 +37,106 @@ POJO policy для missing/null и REF-W. Проекция и обратное �
 повтор с тем же `operation_id` и тем же содержимым возвращает сохранённый
 результат.
 
+## Контракт записи clock state и history
+
+Уточнение от 2026-12-09 по сверке TIME IMPL и междоменного координатора,
+зафиксированное по поручению пользователя. Это нормативный контракт;
+наличие реализации и результаты проверок учитываются отдельно в §44–44.1
+owning-плана. Новая публичная операция DAG этим разделом не вводится.
+
+### Граница writer и storage
+
+Сохраняются `ITimeCommitBinding.bind(scope:CommitScope)->IBoundTimeStateWriter`
+и `IBoundTimeStateWriter.append(request:TimeStateAppend)` с результатом
+`TimeStateAppended | TimeAppendConflict`. `TimeStateAppend` содержит
+`operation_id`, назначенный `snapshot`, исходный `patch:TimeAdvancePatch`,
+`next_publication` и `source:SectionSourceBinding` из того же Snapshot context.
+Source не добавляется в аргументы `bind`; Time не назначает target identities.
+
+`BoundTimeStateWriter` повторно читает accepted base через существующий
+required reader в borrowed scope. Несовпадение base возвращает
+`TimeAppendConflict` до записи. Application writer зависит от типизированного
+внутреннего storage-порта с методом
+`append(request:TimeStateAppend, scope:CommitScope)->TimeStateAppended`
+(async), реализуемого `SqliteTimeStateStore`. Store не возвращает base conflict:
+он отвечает за сериализацию, проверку занятых target keys и обе INSERT.
+Domain validation не дублируется в store. Собственные transaction, commit,
+retry, upsert и замена существующих rows запрещены.
+
+State хранит `StoredTimeState` в существующем JSON-формате; point равен
+`patch.proposal.interval.end`. History хранит исходный `TimeAdvancePatch`,
+включая header и proposal. `TimeStateAppended` содержит точные state/history
+refs назначенного snapshot и возвращается только после обеих записей.
+Acknowledgement и последующий `SectionApplyReceipt` не подтверждают commit.
+
+Занятый точный target key state либо history даёт
+`TimeCommitFaultCode.TARGET_COLLISION`, даже при равных bytes. Проверка выполняется
+до INSERT в borrowed transaction. Преобразование исключения INSERT в collision
+допустимо только при доказанном нарушении соответствующего unique constraint;
+общий `IntegrityError`, FK, CHECK и NOT NULL не классифицируются как collision.
+Прочие storage failures остаются infrastructure failures с сохранением причины.
+
+### Representation и диагностика history
+
+`TimeHistoryCodec(limits:DecodeLimits)` предоставляет
+`encode(patch:TimeAdvancePatch)->bytes` и `decode(payload:bytes)->TimeAdvancePatch`.
+Используются существующие `TIME_SECTION_SCHEMA`, root 31107, canonical encode,
+`content_digest`, `decode_bounded` и `validate_decode_limits`; новый wire root
+не вводится. History format равен 1; checksum вычисляется по точным сохранённым
+canonical bytes. Encode проверяет bounded round-trip. Limits явно передаёт
+composition; production default этим контрактом не назначается.
+
+Неверная конфигурация limits даёт `TypeError`/`ValueError` при construction.
+Отказ bounded decode обозначается `HISTORY_DECODE_REJECTED`
+(`time.history.decode_rejected`) с сохранением cause: он не доказывает
+повреждение bytes, поскольку `CanonicalEncodingError` включает budget failures.
+Разбор текста исключения для различения причин запрещён. Более точное разделение
+требует отдельного typed контракта владельца encoding.
+
+Codec отвечает за representation; adapter — за row/version/checksum/provenance.
+Version, checksum и decode проверяются последовательно как зависимые стадии.
+После успешного decode независимые provenance отношения проверяются вместе.
+`TimeHistoryProvenanceMismatch` сохраняет `history_ref:SectionHistoryRef`,
+`expected_operation_id:EntityUid`, `stored_snapshot_id:EntityUid`,
+`stored_world_uid:EntityUid`, `stored_operation_id:EntityUid` и
+`patch:TimeAdvancePatch`. Сверяются row snapshot/world/operation и patch
+operation/end world/timeline с ожидаемыми ref/origin. Неполные row-данные
+не превращаются в выдуманный полный `WorldSnapshotRef`.
+
+### Граница последующего чтения history
+
+Production consumer `read_history` в текущем срезе не найден. Его подключение
+не является prerequisite writer и positive public apply. History не служит
+fallback для clock state и не вычисляет clock replay.
+
+Для будущего `read_history(ref:SectionHistoryRef, expected_operation_id:EntityUid,
+scope:CommitReadScope)->TimeAdvancePatch` внешний caller получает metadata
+точного `ref.snapshot`, проверяет identity и передаёт её `operation_id` как
+origin. Current head и `scope.operation_id` читающей операции не заменяют origin.
+Time самостоятельно не читает чужую Snapshot metadata. При записи authoritative
+operation уже содержится в `TimeStateAppend`; storage tests используют явно
+проверенную fixture. Это не доказывает готовность внешнего history-read маршрута.
+
+Admission будущего read: wrong section key/player snapshot — input contract
+failure до SQL; unsupported ref version — `UNSUPPORTED_HISTORY_VERSION` до SQL;
+после exact lookup отсутствие — `REQUIRED_HISTORY_MISSING`; unsupported row
+version — version fault до checksum/decode. Несовпадение поддерживаемых ref/row
+versions — несогласованность адреса и строки, без выбора другого decoder.
+Exact carrier input-address failure остаётся OPEN до реализации read-маршрута;
+state-specific коды для него не переиспользуются.
+
+### Общая транзакция Snapshot
+
+Порядок сохраняется: Time state/history → immediate receipt C2 → Snapshot
+metadata/handoff → CAS → terminal → общий commit. State/history FK на snapshot
+используют `DEFERRABLE INITIALLY DEFERRED`, operation FK остаётся immediate.
+Нет глобального PRAGMA или отдельного commit ради FK. IO, cancellation,
+scope revocation и unknown outcome не превращаются в business refusal.
+Ошибка COMMIT означает `UnknownCommitOutcome` с quarantine/revoke, а не
+доказанный rollback. После подтверждённого commit cancellation не доказывает
+отсутствия durable записи. Replay принадлежит Snapshot operation ledger,
+повторного domain append при terminal replay нет.
+
 ## Размещение и зависимости
 
 Карта пакетов задана §31. Time values не зависят от World settings. Чистые

@@ -58,7 +58,7 @@ class SnapshotAttemptSteps[S: DomainSection, D: BaseModel, T: SnapshotApplyResul
         self._request_validator = SnapshotRequestValidator(request_codec)
         self._admission = SnapshotPublicationAdmission(publication_binding, operations)
         self._validation = SnapshotSectionValidation(registry, self._contexts, dependencies)
-        self._bases = SnapshotPinnedBaseReader(history)
+        self._bases = SnapshotPinnedBaseReader()
         self._sections = SnapshotSectionApplication(registry, self._contexts, SnapshotReceiptValidator())
         self._cas = SnapshotPublicationCas(world, players)
 
@@ -84,7 +84,7 @@ class SnapshotAttemptSteps[S: DomainSection, D: BaseModel, T: SnapshotApplyResul
             checked.preparation_fingerprint, fingerprint)
 
     async def _append_metadata_and_handoff(
-        self, context: SnapshotApplyContext, turn_id: int, created_at: CreatedAtUtc,
+        self, context: SnapshotApplyContext[S], turn_id: int, created_at: CreatedAtUtc,
         receipts: tuple[SectionApplyReceipt, ...],
         *, bases: Mapping[SnapshotRef, SnapshotEnvelope],
         holders: IArtifactHolders, lease: OperationLeaseRef,
@@ -95,7 +95,7 @@ class SnapshotAttemptSteps[S: DomainSection, D: BaseModel, T: SnapshotApplyResul
         transferred = operation_handoff_refs(envelopes, held)
         await holders.handoff(context.scope, lease, tuple(envelope.ref for envelope in envelopes), transferred)
 
-    async def _append_metadata(self, context: SnapshotApplyContext, turn_id: int, created_at: CreatedAtUtc,
+    async def _append_metadata(self, context: SnapshotApplyContext[S], turn_id: int, created_at: CreatedAtUtc,
                                receipts: tuple[SectionApplyReceipt, ...], *,
                                bases: Mapping[SnapshotRef, SnapshotEnvelope]) -> tuple[SnapshotEnvelope, ...]:
         envelopes = SnapshotMetadataBuilder.build(context, turn_id, created_at, receipts, bases)
@@ -104,11 +104,11 @@ class SnapshotAttemptSteps[S: DomainSection, D: BaseModel, T: SnapshotApplyResul
         return envelopes
 
     @asynccontextmanager
-    async def _apply_to_target(self, scope: CommitScope, validation: SnapshotValidationContext,
-                               sections: tuple[DomainSection, ...], snapshot: WorldSnapshotRef,
+    async def _apply_to_target(self, scope: CommitScope, validation: SnapshotValidationContext[S],
+                               sections: tuple[S, ...], snapshot: WorldSnapshotRef,
                                players: tuple[PlayerSnapshotRef, ...], *,
                                bases: Mapping[SnapshotRef, SnapshotEnvelope], request: PatchSet[S],
-                               ) -> AsyncGenerator[tuple[SnapshotApplyContext, tuple[SectionApplyReceipt, ...]], None]:
+                               ) -> AsyncGenerator[tuple[SnapshotApplyContext[S], tuple[SectionApplyReceipt, ...]], None]:
         """Apply validated sections, allow metadata and handoff, then CAS before outer commit."""
         context = self._contexts.build_apply(scope, validation, sections, snapshot, players,
             bases=bases, request=request)

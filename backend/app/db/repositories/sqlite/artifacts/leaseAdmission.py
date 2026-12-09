@@ -1,4 +1,4 @@
-"""Durable staging admission and writer ownership."""
+"""Staging admission, preparation completion and read-only recovery checks."""
 from dataclasses import replace
 
 from pydantic import BaseModel, TypeAdapter

@@ -1,5 +1,10 @@
 """Native mixed-section representation through the checked PatchSet registry."""
 import unittest
+from typing import Never
+from app.dataModel.patch.sections.section import DomainSection
+from app.dataModel.patch.registry.sectionMetadata import PatchSectionRegistry
+from app.dataModel.registryKey import RegistryKey
+from app.application.worldSnapshot.contracts.context import SnapshotApplyContext, SnapshotValidationContext
 
 from app.application.patch.contracts.sectionHandler import DomainSectionHandler
 from app.application.patch.registry.sectionRegistry import SectionRegistry
@@ -26,10 +31,10 @@ class RepresentationOnlyHandler(DomainSectionHandler[LifecycleSectionAB, Lifecyc
     def refusal_model(self):
         return MockLifecycleSectionRefused
 
-    async def validate(self, section, context):
+    async def validate[AttemptSection: DomainSection](self, section: LifecycleSectionAB, context: SnapshotValidationContext[AttemptSection]) -> Never:
         raise AssertionError("representation must not invoke semantics")
 
-    async def apply(self, section, context):
+    async def apply[AttemptSection: DomainSection](self, section: LifecycleSectionAB, context: SnapshotApplyContext[AttemptSection]) -> Never:
         raise AssertionError("representation must not apply")
 
 
@@ -50,7 +55,8 @@ class PatchTransportTests(unittest.TestCase):
             LifecycleApplyIssue(code=LifecycleApplyCode.EVIDENCE_MISMATCH, path=path, message="evidence"),
             MockSubjectIssue(code=MockSubjectCode.EFFECT_PAYLOAD_MISMATCH, path=path, message="effect"),
             SnapshotApplyRelationIssue(code=SnapshotApplyCode.DEPENDENCY_MISMATCH,
-                                      section_key="mock.lifecycle", player_uid=None, artifact=None),
+                                      section_key=RegistryKey[PatchSectionRegistry]("mock.lifecycle"),
+                                      player_uid=None, artifact=None),
         )
         result = MockSnapshotApplyResult(category=SnapshotApplyOutcomeKind.REJECTED,
             operation_id="publish", request_fingerprint="a" * 64, committed=None, diagnostics=issues)
@@ -68,11 +74,13 @@ class PatchTransportTests(unittest.TestCase):
         binding = section_binding()
         contract = binding.section_contract
         section = LifecycleSectionPipelineOpenPipeline(binding=binding).prepare_section(mixed_request())
+        assert isinstance(section, LifecycleSectionAB)
         registry = SectionRegistry(MockSectionRefused)
         registry.register(contract, RepresentationOnlyHandler(contract), LifecycleSectionCodec(contract))
         codec = registry.resolve_codec(section)
         payload = codec.encode(section)
         restored = codec.decode(payload, 2)
+        assert isinstance(restored, LifecycleSectionAB)
         self.assertEqual(restored, section)
         self.assertEqual(tuple(map(type, restored.patches)), tuple(map(type, section.patches)))
         self.assertEqual(restored.domain_evidence, section.domain_evidence)

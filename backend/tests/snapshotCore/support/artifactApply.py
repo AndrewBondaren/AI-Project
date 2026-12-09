@@ -9,7 +9,7 @@ from app.application.worldSnapshot.service.worldSnapshotService import WorldSnap
 from app.dataModel.artifacts.references import ArtifactRef
 from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
 from app.dataModel.patch.changes.header import PatchHeader, PatchRef
-from app.dataModel.patch.sections.section import SectionHeader
+from app.dataModel.patch.sections.section import DomainSection, SectionHeader
 from app.dataModel.patch.results.sectionResult import SectionApplyReceipt
 from app.dataModel.patch.registry.sectionMetadata import PatchSectionRegistry
 from app.dataModel.registryKey import RegistryKey
@@ -18,14 +18,18 @@ from app.dataModel.worldSnapshot.sections.retention import SectionHistoryRetenti
 from app.db.repositories.sqlite.snapshotCore.expectedContext import SqliteSnapshotExpectedContext
 from tests.snapshotCore.support.fakeSection import (
     FakeSection, FakePatch, FakePatchSet, FakeTarget, FakeChange, FakePrepared,
-    FakeSectionRefused, FakeSectionCodec, FAKE_SECTION_SCHEMA,
+    FakeTargetIssue, FakeSectionRefused, FakeSectionCodec, FAKE_SECTION_SCHEMA,
 )
-from tests.snapshotCore.support.publicApply import PublicTestHandler
+from tests.snapshotCore.support.publicApply import HandlerMode, PublicTestHandler
+from tests.snapshotCore.support.fixtures import SnapshotTestBundle
+from tests.snapshotCore.support.publicationBinding import SnapshotTestResult
+from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef
+from app.dataModel.worldSnapshot.identity.publication import WorldPublicationRef
 from tests.snapshotCore.storage.artifacts.test_staging import SqliteBlobFixture
 
 
 class ArtifactHandler(PublicTestHandler[FakeSection]):
-    async def apply(self, section: FakeSection, context: SnapshotApplyContext) -> SectionApplyReceipt | FakeSectionRefused:
+    async def apply[AttemptSection: DomainSection](self, section: FakeSection, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | FakeSectionRefused:
         result = await super().apply(section, context)
         if isinstance(result, FakeSectionRefused):
             return result
@@ -35,8 +39,11 @@ class ArtifactHandler(PublicTestHandler[FakeSection]):
                 section_key=section.header.key, format_version=1), artifacts=refs),))
 
 
-async def compose_artifacts(bundle, expected, *, operation="artifact-apply", turn=1,
-                            refs: tuple[ArtifactRef, ...] | None = None, mode="success"):
+async def compose_artifacts(bundle: SnapshotTestBundle, expected: WorldPublicationRef, *,
+                            operation: str = "artifact-apply", turn: int = 1,
+                            refs: tuple[ArtifactRef, ...] | None = None, mode: HandlerMode = HandlerMode.SUCCESS,
+                            ) -> tuple[WorldSnapshotService[FakeSection, FakeTargetIssue, SnapshotTestResult],
+                                       FakePatchSet, ArtifactHandler, SqliteBlobFixture, OperationLeaseRef]:
     _, commits, world, players, history, operations = bundle
     artifacts = SqliteBlobFixture(bundle)
     lease = await artifacts.service.open_operation(operation, "w1", OperationKind.SNAPSHOT_APPLY, "a" * 64)

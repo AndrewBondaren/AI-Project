@@ -99,7 +99,7 @@ def snapshot_chain(chain: Chain[SnapshotTestResult]) -> None:
 async def extracted_owners[S: DomainSection, D: BaseModel, R: SnapshotApplyResult[BaseModel]](
     service: WorldSnapshotService[S, D, R], admission: SnapshotPublicationAdmission[R],
     application: SnapshotSectionApplication[D], request: PatchSet[S],
-    context: SnapshotApplyContext, bases: Mapping[SnapshotRef, SnapshotEnvelope],
+    context: SnapshotApplyContext[S], bases: Mapping[SnapshotRef, SnapshotEnvelope],
     operation_id: EntityUid, world_uid: EntityUid, fingerprint: RevisionHex,
     refusal: _ApplyRefused[D], validation: _SnapshotValidationRefused[D],
 ) -> None:

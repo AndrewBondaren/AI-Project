@@ -1,5 +1,9 @@
 """Isolated artifact-free public apply composition, never a production binding."""
+from enum import StrEnum
 from typing import Self
+from app.dataModel.worldSnapshot.identity.publication import WorldPublicationRef
+from tests.snapshotCore.support.fixtures import SnapshotTestBundle
+from tests.snapshotCore.support.publicationBinding import SnapshotTestResult
 from pydantic import model_validator
 from app.application.patch.contracts.sectionHandler import SectionContract, DomainSectionHandler
 from app.application.patch.contracts.sectionCodec import SectionCodec
@@ -75,10 +79,22 @@ class PublicTestCodec[S: DomainSection](SectionCodec[S]):
         return decode(payload, self._contract.section_model, SCHEMA)
 
 
+class HandlerMode(StrEnum):
+    SUCCESS = "success"
+    VALIDATE_REFUSE = "validate_refuse"
+    APPLY_REFUSE = "apply_refuse"
+    RECEIPT_FAULT = "receipt_fault"
+
+
+class HandlerStage(StrEnum):
+    VALIDATE = "validate"
+    APPLY = "apply"
+
+
 class PublicTestHandler[S: DomainSection](DomainSectionHandler[S, FakeTargetIssue]):
-    def __init__(self, contract: SectionContract[S], access: ScopedSqliteAccess, mode: str) -> None:
-        self._contract, self.access, self.mode = contract, access, mode
-        self.calls: list[str] = []
+    def __init__(self, contract: SectionContract[S], access: ScopedSqliteAccess, mode: HandlerMode) -> None:
+        self._contract, self.access, self.mode = contract, access, HandlerMode(mode)
+        self.calls: list[HandlerStage] = []
         self.sources: tuple[SectionSourceBinding, ...] = ()
 
     @property
@@ -89,36 +105,40 @@ class PublicTestHandler[S: DomainSection](DomainSectionHandler[S, FakeTargetIssu
     def refusal_model(self) -> type[FakeSectionRefused]:
         return FakeSectionRefused
 
-    async def validate(self, section: S, context: SnapshotValidationContext) -> SectionValidation[FakeTargetIssue]:
-        self.calls.append("validate")
+    async def validate[AttemptSection: DomainSection](self, section: S, context: SnapshotValidationContext[AttemptSection]) -> SectionValidation[FakeTargetIssue]:
+        self.calls.append(HandlerStage.VALIDATE)
         self.sources = context.section_sources
-        if self.mode == "validate_refuse":
+        if self.mode is HandlerMode.VALIDATE_REFUSE:
             return FakeSectionRefused(category=SnapshotApplyOutcomeKind.REJECTED, diagnostics=(target_issue("refused"),))
         return SectionAccepted()
 
-    async def apply(self, section: S, context: SnapshotApplyContext) -> SectionApplyReceipt | FakeSectionRefused:
-        self.calls.append("apply")
+    async def apply[AttemptSection: DomainSection](self, section: S, context: SnapshotApplyContext[AttemptSection]) -> SectionApplyReceipt | FakeSectionRefused:
+        self.calls.append(HandlerStage.APPLY)
         await self.access.insert(context.scope, PublicationOperationRow(
             "effect-" + context.validation.operation_id + "-" + str(section.header.key),
             context.validation.expected_world.world_uid, "snapshot_apply", "a"*64))
-        if self.mode == "apply_refuse":
+        if self.mode is HandlerMode.APPLY_REFUSE:
             return FakeSectionRefused(category=SnapshotApplyOutcomeKind.CONFLICT, diagnostics=(target_issue("refused"),))
-        return SectionApplyReceipt(section_key=RegistryKey[PatchSectionRegistry]("wrong") if self.mode == "receipt_fault" else section.header.key,
+        return SectionApplyReceipt(section_key=RegistryKey[PatchSectionRegistry]("wrong") if self.mode is HandlerMode.RECEIPT_FAULT else section.header.key,
                                    states=(), history=(), changed=())
 
 
-async def compose(bundle, expected, *, operation="candidate", turn=1, mode="success", source_required=False):
+async def compose(bundle: SnapshotTestBundle, expected: WorldPublicationRef, *, operation: str = "candidate",
+                  turn: int = 1, mode: HandlerMode = HandlerMode.SUCCESS, source_required: bool = False,
+                  ) -> tuple[WorldSnapshotService[PublicTestSections, FakeTargetIssue, SnapshotTestResult],
+                             ArtifactFreePatchSet, list[PublicTestHandler[PublicTestSections]]]:
     _, commits, world, players, history, operations = bundle
     artifacts = SqliteBlobFixture(bundle)
     lease = await preparing(bundle, operation)
     await close_preparation(bundle, lease, ready=True)
     registry = SectionRegistry(FakeSectionRefused)
-    sections, handlers = [], []
+    sections: list[PublicTestSections] = []
+    handlers: list[PublicTestHandler[PublicTestSections]] = []
     for name, model in (("first", ArtifactFreeSection), ("second", SecondArtifactFreeSection)):
         key = RegistryKey[PatchSectionRegistry](name)
-        contract = SectionContract(key=key, section_model=model,
+        contract: SectionContract[PublicTestSections] = SectionContract(key=key, section_model=model,
                                   supported_versions=frozenset({1}), manifest=SCHEMA)
-        handler = PublicTestHandler(contract, world._access, mode if key == "first" else "success")
+        handler = PublicTestHandler(contract, world._access, mode if key == "first" else HandlerMode.SUCCESS)
         registry.register(contract, handler, PublicTestCodec(contract))
         handlers.append(handler)
         sections.append(model(header=SectionHeader(key=key, format_version=1, depends_on=()),
