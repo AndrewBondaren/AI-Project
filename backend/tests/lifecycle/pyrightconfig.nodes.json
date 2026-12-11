@@ -1,5 +1,7 @@
 {
   "include": [
+    "typing_prepared.py",
+    "../../app/dataModel/lifecycle/changes",
     "support/nodeContracts.py",
     "support/nodes",
     "support/writeNodeBindings.py",
@@ -12,7 +14,9 @@
     "support/acceptedContracts.py",
     "support/lifecycleParticipant.py",
     "support/subjectParticipant.py",
-    "support/subjectCodec.py"
+    "support/subjectCodec.py",
+    "support/sqliteParticipants.py",
+    "support/sqliteComposition.py"
   ],
   "extraPaths": ["../.."],
   "venvPath": "../..",

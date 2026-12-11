@@ -14,4 +14,5 @@ class PreparedLifecycleReplacement[T, R: BaseModel](BaseModel):
 
     @model_validator(mode="after")
     def coherent_transition(self) -> Self:
-        return validate_prepared(self)
+        validate_prepared(self)
+        return self

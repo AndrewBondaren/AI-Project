@@ -1,6 +1,9 @@
 """Synchronous driving of await-free CALL methods avoids Windows loop setup."""
 
 import unittest
+import json
+
+from pydantic import ValidationError
 
 from app.application.engine.contracts.invocation.resumeEvent import CallCancelled, CallFailure, CallResults, CallSuccess, ReturnedCall
 from app.application.engine.registration.nodeRegistry import NodeRegistry
@@ -14,8 +17,9 @@ from tests.lifecycle.support.nodeContracts import SectionNodeOutputAB
 from tests.lifecycle.support.nodes.writeChanges.prepareChangesNode import PrepareChangesNode, SECTION_KEY, SECTION_TARGET
 from tests.lifecycle.support.nodes.writeChanges.writeChangesNode import WriteChangesNode, PREPARE_KEY, PREPARE_TARGET, ASSEMBLE_KEY, ASSEMBLE_TARGET, APPLY_KEY, APPLY_TARGET
 from tests.lifecycle.support.nodes.writeChanges.registration import register_mock_write_orchestrators
-from tests.lifecycle.support.writeChangesContracts import MockAssemblyContext, MockPrepareChangesInput, MockWriteChangesInput, MockWriteChangesState
-from tests.lifecycle.support.writeNodeContracts import MockAssemblePatchSetOutput, SnapshotPublicNodeError, SnapshotOperationCancelledNodeError
+from tests.lifecycle.support.writeChangesContracts import MockPrepareChangesInput, MockWriteChangesInput, MockWriteChangesState
+from tests.lifecycle.support.writeNodeContracts import MockAssemblePatchSetOutput
+from app.dataModel.engine.nodes.snapshot.errors import SnapshotPublicNodeError, SnapshotOperationCancelledNodeError
 from tests.lifecycle.support.snapshotContracts import MockAssemblyInput, MockPatchSet
 from tests.lifecycle.test_snapshot_validation import scenario
 
@@ -41,7 +45,7 @@ class WriteChangesOrchestratorTests(unittest.TestCase):
         )
         self.preparation = MockPrepareChangesInput(
             section_request=request, subject_section=self.patch_set.sections[0],
-            assembly_context=MockAssemblyContext(**self.patch_set.model_dump(exclude={"sections"})),
+            assembly_input=MockAssemblyInput(**self.patch_set.model_dump(exclude={"sections"}), sections=()),
         )
 
     def test_success_trace_to_apply(self):
@@ -52,6 +56,8 @@ class WriteChangesOrchestratorTests(unittest.TestCase):
             SECTION_KEY, SECTION_TARGET, CallSuccess(SectionNodeOutputAB(value=self.native)),
         )))
         self.assertEqual(prepared.output.value.sections, self.patch_set.sections)
+        self.assertEqual(prepared.output.value.model_dump(exclude={"sections"}),
+                         self.preparation.assembly_input.model_dump(exclude={"sections"}))
         self.assertEqual(prepared.output.value.preparation_fingerprint, self.patch_set.preparation_fingerprint)
         write = WriteChangesNode()
         first = drive(write.start(MockWriteChangesInput(preparation=self.preparation)))
@@ -109,3 +115,37 @@ class WriteChangesOrchestratorTests(unittest.TestCase):
         self.assertEqual(len(registry.ids()), len(set(registry.ids())))
         with self.assertRaises(ValueError):
             register_mock_write_orchestrators(registry)
+
+    def test_initial_sections_rejected_in_python_and_json(self):
+        payload = self.preparation.model_dump()
+        payload["assembly_input"] = MockAssemblyInput(**self.patch_set.model_dump())
+        with self.assertRaises(ValidationError) as caught:
+            MockPrepareChangesInput.model_validate(payload)
+        self.assertEqual(caught.exception.errors()[0]["loc"], ("assembly_input",))
+        wire = json.loads(self.preparation.model_dump_json())
+        wire["assembly_input"] = json.loads(self.patch_set.model_dump_json())
+        with self.assertRaises(ValidationError) as caught:
+            MockPrepareChangesInput.model_validate_json(json.dumps(wire))
+        self.assertEqual(caught.exception.errors()[0]["loc"], ("assembly_input",))
+        self.assertEqual(self.preparation.assembly_input.sections, ())
+
+    def test_state_round_trip_preserves_original_operands(self):
+        self.assertEqual(MockPrepareChangesInput.model_validate_json(
+            self.preparation.model_dump_json()), self.preparation)
+        for stage in ("prepare", "assemble", "apply"):
+            state = MockWriteChangesState(stage=stage,
+                request=MockWriteChangesInput(preparation=self.preparation))
+            self.assertEqual(MockWriteChangesState.model_validate_json(state.model_dump_json()), state)
+
+    def test_relation_invalid_operands_reach_owning_assembler(self):
+        operands = self.preparation.assembly_input.model_dump()
+        operands.update(world_uid="other-world", operation_id="other-operation")
+        request = MockPrepareChangesInput(section_request=self.preparation.section_request,
+            subject_section=self.preparation.subject_section, assembly_input=MockAssemblyInput(**operands))
+        prepared = drive(PrepareChangesNode().resume(request, returned(
+            SECTION_KEY, SECTION_TARGET, CallSuccess(SectionNodeOutputAB(value=self.native)))))
+        expected = MockAssemblyInput(**{**operands, "sections": self.patch_set.sections})
+        assembler = PatchSetAssembler(MockAssemblyInput, MockPatchSet)
+        actual = assembler.assemble(prepared.output.value)
+        self.assertIsInstance(actual, PatchSetAssemblyRefused)
+        self.assertEqual(actual, assembler.assemble(expected))

@@ -2232,6 +2232,142 @@ writer/history, затем component и positive PUBLIC apply evidence. Теку
 public tests доказывают refusal/replay, не successful advance/commit; независимая
 приёмка и generator→Engine/N5 этим trace не объявлены выполненными.
 
+### Time caller/DAG binding — узкая proposal, 2026-12-11
+
+**Freeze 2026-12-11:** DAG owner подтвердил карточку; пользователь ответил «Ок»
+в координаторском чате. Две node cards, continuation и нижеследующий scope
+приняты к реализации. Исторические proposal/ожидание verdict ниже заменены этим
+решением. Checkpoint проверяет равенство registry snapshot, не его fingerprint.
+Existing registrations сохраняются; read_pinned/producer/assembly/apply OUT.
+
+**Author implementation 2026-12-11:** обе ноды, outputs/state/phase и регистрации
+реализованы по freeze. Existing section leaf и Engine core не менялись.
+register_time_nodes теперь14 registrations вместо12; settings-only11 сохранены.
+Responsibility: parent только dispatch/result routing/transport оболочки;
+prepare_advance/prepare_section остаются owning leaf public calls. Factory DI
+проверен в explicit test composition, production capture producer не добавлялся.
+Evidence из backend: `tests.time.test_advance_caller tests.time.test_contract_registration tests.time.test_settings_leaves` —5PASS; после добавления resume/operand tests `tests.time.test_advance_caller` —3PASS; `tests.time.test_integration_typing` —1PASS, exact8negative diagnostics. Прогоны пересекаются, числа не суммировать. Explicit Pyright четырёх runtime/model файлов —0errors.
+Real DAGExecutor/CALL доказаны для success/zero/overflow; refusal graph содержит
+parent+advance без section. JSON checkpoint restore проверен для ADVANCE/SECTION
+success path. Direct resume tests отдельно: wrong key/target/output, cancellation,
+runtime failure и чужой proposal operation/Q→existing owning section mismatch.
+Direct tests не выдаются за дополнительные executor/checkpoint сценарии.
+Независимая приёмка этого нового caller ещё не выполнена; checkpoint отказов и
+adversarial persisted graph здесь не заявлены дополнительно проверенными.
+
+**Evidence correction 2026-12-11:** замечание о pause/resume отказов закрыто
+авторским `test_refusals_continue_after_paused_checkpoint`. ADVANCE: checkpoint
+WAITING_CALLS без terminal → fresh store/executor → реальные zero/overflow
+отказы; section не вызван и отсутствует в graph. SECTION: foreign operation/Q
+proposal инъецирован advance leaf ДО pause; после restore реальный section owner
+производит mismatch. Проверены exact concrete type и полное значение refusal,
+единственный вызов ожидаемого child после restore, отсутствие повторного advance.
+`.venv/Scripts/python.exe -B -m unittest tests.time.test_advance_caller -v` —4PASS
+(в новом тесте4сценария). Runtime не менялся. Это закрывает прежнее ограничение
+checkpoint refusal evidence, но не заявляет adversarial checkpoint acceptance.
+
+**Transport preflight (proposal, не runtime freeze):** actual
+`runtime/invocations/invocationCoordinator.encode` сериализует model_dump_json
+с round_trip=True; CheckpointCodec сохраняет InvocationGraph JSON, затем
+проверяет exact registry contract/version, input_type, continuation.state_type
+и output_type через model_validate_json. Это не canonical manifest transport:
+новые numeric schema/root IDs не требуются. Proposed continuation ContractId
+`engine.time.prepare_time_changes.state`, version1; оба новых node contract v1,
+existing section contract v1 без изменений. Registry fingerprint изменится при
+добавлении нод: несовместимый checkpoint отклоняется existing RestoreFailure,
+не мигрируется и не удаляется. Новая closed explicit-input composition должна
+проверяться отдельно от registry уже сохранённых запусков.
+
+Existing аналог — PrepareWorldTimeSettingsChangesNode и его ContinuationContract
+в timeSettings/registration.py. Его input/state нельзя использовать: они содержат
+settings batch. Existing PrepareTimeSectionOutput нельзя расширять/inherit с
+более широким value union: это изменит чужой output contract. Reuse PrepareAdvance
+как input обоих новых nodes устраняет два лишних wrappers. TimeRecord даёт
+strict/frozen/extra-forbid/revalidate-always для двух новых outputs и state.
+Новый phase enum локален этому continuation; settings branch selection по типу
+command не обозначает стадии advance/section и не подходит для reuse.
+
+Exact runtime mapping: start возвращает Call(advance, ADVANCE_TARGET, input,
+state(request=input,phase=ADVANCE)); resume получает CallResults и использует
+get(key,target) по phase. get проверяет target/output/error type и отвергает
+чужой target через TypeError, отсутствующий key через KeyError. Coordinator
+формирует event только из children(parent,step_index-1); checkpoint проверяет
+caller invocation/step/key, duplicate dispatch и declared CALL. Эти checks
+переиспользуются, новые correlation heuristics не вводятся. Неверный ResumeEvent
+и unsupported result — runtime TypeError. CallCancelled → CancelledError;
+CallRuntimeFailure → RuntimeError по existing Time parent pattern (не owning
+business refusal). CallFailure недопустим при error_types=(): existing get
+отклоняет undeclared error. Never означает отсутствие declared NodeError,
+а не невозможность runtime failure. Business refusals живут в typed output.
+
+На success advance parent НЕ заменяет operation/publication значениями из
+proposal: PrepareTimeAdvanceSection(proposal=result.output.value,
+operation_id=state.request.operation_id,expected_world=state.request.base.publication).
+Сравнение этих operands принадлежит existing prepare_section: mismatch должен
+вернуться TimeSectionContextMismatch. Parent не создаёт mismatch и не исправляет
+proposal. SECTION resume переносит owning result в PrepareTimeChangesOutput.
+Тест обязан отдельно проверить чужой proposal operation/Q через section owner,
+не только happy path, и checkpoint restore на обеих phase с exact refusals.
+Внешняя дельта ограничена двумя node registrations, их I/O и continuation
+contract выше. Engine core, canonical manifests и domain методы не меняются.
+
+Статус: proposal для междоменной сверки, runtime не изменён. Исходная карта
+gen-dag-time-local-node-contracts исключала advance preparation; эта дельта
+добавляет только explicit-capture маршрут. Existing prepare_time_section с
+calls=() сохраняется. read_pinned/current/historical и новые producers OUT.
+
+Actual: PrepareAdvance(operation_id,base:TimeCapture,duration:TimeDuration),
+prepare_advance и factory make_time_advance_pipeline уже существуют. NodeId/
+ContractId — строковые owning NewType, не canonical numeric IDs. Поиск existing
+prepare_time_advance/prepare_time_changes не нашёл занятых имён; это не allocation
+approval. Existing register_time_nodes регистрирует section leaf и settings.
+
+Предлагаемые node cards:
+- PrepareTimeAdvanceNode: NodeId prepare_time_advance, ContractId
+  engine.time.prepare_time_advance, version1; Input=existing PrepareAdvance;
+  Output=PrepareTimeAdvanceOutput(value:TimeAdvanceProposal |
+  TimeAdvanceMustBePositive | TimeRangeOverflow), Error=Never, reads=(),calls=().
+  Один вызов injected ITimeAdvancePipelineOpenPipeline.prepare_advance, без IO.
+- PrepareTimeChangesNode: NodeId prepare_time_changes, ContractId
+  engine.time.prepare_time_changes, version1; Input=existing PrepareAdvance;
+  Output=PrepareTimeChangesOutput(value:TimeAdvanceSection |
+  TimeSectionContextMismatch | TimeAdvanceMustBePositive | TimeRangeOverflow).
+  Error=Never, reads=(), calls=(advance target, existing section target).
+  ResumablePythonNode: start CALL advance с исходным request; owning отказ
+  завершает parent без section CALL. Success связывает proposal с исходными
+  operation_id и base.publication в existing PrepareTimeAdvanceSection и
+  PrepareTimeSectionInput; следующий CALL existing prepare_time_section.
+  Section output переносится целиком. Никакой арифметики/валидности в parent.
+  Continuation=TimeAdvanceCallerState(request:PrepareAdvance,
+  phase:TimeAdvanceCallerPhase[ADVANCE,SECTION]); phase нужна для exact
+  CallKey/CallTarget correlation двух resume, не для domain decisions.
+  CallKeys advance/section; cancellation распространяется, runtime failure
+  остаётся runtime failure, не бизнес-отказ и не retry.
+
+Новые output wrappers нужны для engine BaseModel output с закрытыми owning
+union; domain inputs не дублируются. Новая parent-нода нужна для двух engine
+CALL, leaf — для одного публичного prepare_advance. PrepareTimeChangesOutput
+является результатом этого узкого caller, не общей mixed assembly моделью.
+DI: existing make_time_advance_pipeline внедряется в advance и section leaf;
+parent не получает domain services. register_python/register_resumable и
+PythonNodeExecutor переиспользуются; Engine core не меняется.
+
+Предлагаемый roster после approval: application/engine/nodes/time/
+prepareTimeAdvanceNode.py, prepareTimeChangesNode.py, registration.py;
+dataModel/engine/nodes/time/advanceCaller.py (outputs/phase/state);
+tests/time/test_advance_caller.py и owning typing fixtures; этот план для статуса.
+Нормативная карта/реестр обновляются только после согласования. Transport preflight
+завершён выше: checkpoint использует JSON, canonical numeric IDs и изменения
+manifest не требуются; exact error/correlation mapping описан по existing
+resumable pattern. Ожидается owning DAG verdict и междоменный freeze предложенных
+node/continuation contracts; до этого runtime не меняется.
+
+Evidence target: real executor/CALL advance→section, точное сохранение
+operation/capture/Q/duration; zero-duration и overflow дают owning refusal
+без section execution; section mismatch переносится без подмены; cancelled/
+runtime child outcomes не success. Direct preparation fixture не считается
+исполнением DAG. Snapshot apply, storage, N5, initial/branch, Physics OUT.
+
 ## 45. Межвладельческий handoff без новых DAG nodes
 
 Snapshot owner получает конкретный change request: next_publication в SnapshotApplyContext (§37), target validation и durable branch result/OperationKind extension (§34), FK ordering (§44). Time не определяет весь branch action protocol: player transfer/authorization/holders принадлежат внешним владельцам, и эти поля нельзя заменить пустым tuple ради закрытого union. До принятия external extension branch integration остаётся BLOCKED; pure rebind/core не блокируются.

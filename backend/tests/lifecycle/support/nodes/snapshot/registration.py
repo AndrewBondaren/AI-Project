@@ -6,8 +6,8 @@ from app.dataModel.engine.dag.identity import ContractId, ContractVersion
 from tests.lifecycle.support.nodes.snapshot.applySnapshotNode import ApplySnapshotNode
 from tests.lifecycle.support.writeNodeContracts import (
     MockApplySnapshotInput, MockApplySnapshotOutput,
-    SnapshotOperationCancelledNodeError, SnapshotPublicNodeError,
 )
+from app.dataModel.engine.nodes.snapshot.errors import SnapshotOperationCancelledNodeError, SnapshotPublicNodeError
 
 
 APPLY_SNAPSHOT_CONTRACT: NodeContract[

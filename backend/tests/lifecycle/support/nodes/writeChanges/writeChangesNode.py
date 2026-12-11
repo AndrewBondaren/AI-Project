@@ -15,14 +15,15 @@ from app.dataModel.lifecycle.results.errors import LifecycleSectionRefused
 from app.dataModel.patch.results.assembly import PatchSetAssemblyRefused
 from tests.lifecycle.support.snapshotContracts import MockAssemblyInput, MockPatchSet, MockSnapshotApplyResult
 from tests.lifecycle.support.writeChangesContracts import MockPrepareChangesInput, MockPrepareChangesOutput, MockWriteChangesInput, MockWriteChangesOutput, MockWriteChangesState
-from tests.lifecycle.support.writeNodeContracts import MockApplySnapshotInput, MockApplySnapshotOutput, MockAssemblePatchSetInput, MockAssemblePatchSetOutput, SnapshotOperationCancelledNodeError, SnapshotPublicNodeError
+from tests.lifecycle.support.writeNodeContracts import MockApplySnapshotInput, MockApplySnapshotOutput, MockAssemblePatchSetInput, MockAssemblePatchSetOutput
+from app.dataModel.engine.nodes.snapshot.errors import SnapshotOperationCancelledNodeError, SnapshotPublicNodeError
 
 PREPARE_KEY = CallKey("prepare_changes")
 ASSEMBLE_KEY = CallKey("assemble_patch_set")
 APPLY_KEY = CallKey("apply_snapshot")
 PREPARE_TARGET = CallTarget[MockPrepareChangesInput, MockPrepareChangesOutput, Never](
     NodeId("engine.write.mock_lifecycle.prepare_changes"), ContractId("engine.write.mock_lifecycle.prepare_changes"),
-    ContractVersion("1"), MockPrepareChangesInput, MockPrepareChangesOutput, (),
+    ContractVersion("2"), MockPrepareChangesInput, MockPrepareChangesOutput, (),
 )
 ASSEMBLE_TARGET = CallTarget[MockAssemblePatchSetInput, MockAssemblePatchSetOutput, Never](
     NodeId("engine.patch.mock_lifecycle.assemble_patch_set"), ContractId("engine.patch.mock_lifecycle.assemble_patch_set"),

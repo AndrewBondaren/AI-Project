@@ -1,4 +1,16 @@
 from typing import assert_type
+from app.application.engine.nodes.patchSet.assembleTimePatchSetNode import AssembleTimePatchSetNode
+from app.application.engine.nodes.snapshot.applyTimeSnapshotNode import ApplyTimeSnapshotNode
+from app.application.engine.nodes.time.writeTimeChangesNode import WriteTimeChangesNode
+from app.application.patch.assembly.patchSetAssembler import PatchSetAssembler
+from app.composition.snapshotTime.contracts import TimePatchSetAssemblyInput, TimePatchSet, TimeSnapshotApplyResult
+from app.composition.snapshotTime.nodeContracts import TimeWriteChangesInput, TimeWriteChangesOutput, TimeWriteChangesState, TimeAssemblePatchSetOutput
+from app.dataModel.patch.results.assembly import PatchSetAssemblyRefused
+from app.application.engine.nodes.time.prepareTimeAdvanceNode import PrepareTimeAdvanceNode
+from app.application.engine.nodes.time.prepareTimeChangesNode import PrepareTimeChangesNode
+from app.application.engine.contracts.invocation.nodeStep import NodeStep
+from app.dataModel.engine.nodes.time.advanceCaller import PrepareTimeAdvanceOutput, PrepareTimeChangesOutput, TimeAdvanceCallerState
+from app.dataModel.time.changes.advance import PrepareAdvance
 from app.application.time.storage.statePort import ITimeAcceptedStateReader, ITimeCommitBinding, IBoundTimeStateWriter
 from app.application.worldSnapshot.contracts.commitScope import CommitReadScope, CommitScope
 from app.dataModel.time.reads.capture import TimeCapture
@@ -35,3 +47,17 @@ def history_row_types(row: TimeSnapshotHistoryRow) -> None:
     assert_type(row.format_version, FormatVersion)
     assert_type(row.payload, bytes)
     assert_type(row.checksum, RevisionHex)
+
+
+async def caller_types(leaf: PrepareTimeAdvanceNode, parent: PrepareTimeChangesNode, request: PrepareAdvance) -> None:
+    assert_type(await leaf.execute(request), PrepareTimeAdvanceOutput)
+    assert_type(await parent.start(request), NodeStep[PrepareTimeChangesOutput, TimeAdvanceCallerState])
+
+
+async def downstream_types(assembly: AssembleTimePatchSetNode, apply: ApplyTimeSnapshotNode,
+                           parent: WriteTimeChangesNode, request: TimeWriteChangesInput, patch_set: TimePatchSet) -> None:
+    assert_type(PatchSetAssembler(TimePatchSetAssemblyInput, TimePatchSet).assemble(request.assembly_input),
+                TimePatchSet | PatchSetAssemblyRefused)
+    assert_type(await assembly.execute(request.assembly_input), TimeAssemblePatchSetOutput)
+    assert_type(await apply.execute(patch_set), TimeSnapshotApplyResult)
+    assert_type(await parent.start(request), NodeStep[TimeWriteChangesOutput, TimeWriteChangesState])

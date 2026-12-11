@@ -1,5 +1,6 @@
 """Nested CALL evidence through the real Engine, with explicit public-port spies."""
 import asyncio
+import json
 import unittest
 from types import SimpleNamespace
 from app.dataModel.fields.checkedPath import CheckedPath
@@ -16,10 +17,12 @@ from app.application.engine.runtime.execution.pythonNodeExecutor import PythonNo
 from app.application.engine.runtime.validation.contractValidator import ContractValidator
 from app.application.engine.runtime.validation.nodeValidator import NodeValidator
 from app.application.engine.runtime.invocations.memoryExecutionStore import MemoryExecutionStore
+from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
+from app.application.engine.contracts.invocation.executionStore import RestoreFailure
 from app.application.patch.assembly.patchSetAssembler import PatchSetAssembler
 from app.application.worldSnapshot.errors import SnapshotPublicError, SnapshotOperationCancelledError
 from app.dataModel.artifacts.lifecycle.operation.record import OperationCancelled, OperationCancellationReason
-from tests.lifecycle.support.writeNodeContracts import SnapshotPublicNodeError, SnapshotOperationCancelledNodeError
+from app.dataModel.engine.nodes.snapshot.errors import SnapshotPublicNodeError, SnapshotOperationCancelledNodeError
 from app.dataModel.engine.dag.identity import ExecutionId, PlanRevision
 from app.dataModel.engine.dag.diagnostics import ExecutionEventCode, ExecutionSeverity
 from app.dataModel.engine.dag.nodeStatus import NodeStatus
@@ -39,7 +42,7 @@ from tests.lifecycle.support.writeNodeBindings import register_mock_write_leaves
 from tests.lifecycle.support.nodes.writeChanges.registration import register_mock_write_orchestrators
 from tests.lifecycle.support.nodes.writeChanges.prepareChangesNode import PrepareChangesNode
 from tests.lifecycle.support.nodes.writeChanges.writeChangesNode import WriteChangesNode
-from tests.lifecycle.support.writeChangesContracts import MockWriteChangesInput, MockWriteChangesOutput
+from tests.lifecycle.support.writeChangesContracts import MockWriteChangesInput, MockWriteChangesOutput, MockWriteChangesState
 from tests.lifecycle.support.snapshotContracts import MockAssemblyInput, MockPatchSet, MockSnapshotApplyResult
 from tests.lifecycle import test_write_changes_orchestrators as scenarios
 
@@ -75,13 +78,18 @@ class WriteChangesEngineTests(unittest.IsolatedAsyncioTestCase):
                 lambda: PrepareLifecycleSectionAB, lambda r: r.domain_evidence)).freeze(),
             related_path=None, message="Test section refusal"),))
         for case in ("committed", "success", "refusal", "error", "cancellation",
-                     "unknown", "infrastructure", "runtime", "durable_cancel", "apply_cancel", "section_refusal"):
+                     "unknown", "infrastructure", "runtime", "durable_cancel", "apply_cancel", "section_refusal",
+                     "section_cancel", "section_fault"):
             with self.subTest(case=case):
                 registry, bindings = NodeRegistry(), GraphBindings()
                 registry.register_python(SectionABNode, PythonNodeExecutor, SECTIONAB_CONTRACT)
                 register_mock_write_leaves(registry)
                 register_mock_write_orchestrators(registry)
                 section = Mock(return_value=section_refusal if case == "section_refusal" else fixture.native)
+                if case == "section_cancel":
+                    section.side_effect = asyncio.CancelledError()
+                elif case == "section_fault":
+                    section.side_effect = RuntimeError("section failure")
                 assembly = Mock(return_value=refusal if case == "refusal" else patch_set)
                 expected_result = committed_result if case == "committed" else apply_result
                 apply = AsyncMock(return_value=expected_result)
@@ -116,20 +124,40 @@ class WriteChangesEngineTests(unittest.IsolatedAsyncioTestCase):
                 executor = DAGExecutor(NodeRunner(ContractValidator(), NodeValidator()),
                     {PythonNodeExecutor: PythonNodeExecutor()})
                 store, key = MemoryExecutionStore(), ExecutionId("write-" + case)
+                checkpoint = AsyncMock(wraps=store.checkpoint)
+                store.checkpoint = checkpoint
                 result = await asyncio.wait_for(executor.run_invocation(plan, key, WriteChangesNode.id,
                     PlanRevision("1"), store, owner="test", workers=1, invocation_limit=10,
                     input=MockWriteChangesInput(preparation=preparation)), timeout=20)
                 graph = InvocationGraph.model_validate_json((await store.load(key)).blob)
+                self.assertEqual(await CheckpointCodec.restore((await store.load(key)).blob, plan), graph)
+                restored_stages = set()
+                for saved in checkpoint.call_args_list:
+                    restored = await CheckpointCodec.restore(saved.args[3], plan)
+                    root = restored.records[restored.root]
+                    if root.continuation is not None:
+                        state = MockWriteChangesState.model_validate_json(root.continuation)
+                        self.assertEqual(state.request.preparation, preparation)
+                        restored_stages.add(state.stage)
+                if case == "committed":
+                    self.assertEqual(restored_stages, {"prepare", "assemble", "apply"})
+                old = json.loads(graph.model_dump_json())
+                for entry in old["registry"]:
+                    if entry["node_id"] in (str(PrepareChangesNode.id), str(WriteChangesNode.id)):
+                        entry["version"] = "1"
+                        entry["continuation"][1] = "1"
+                with self.assertRaises(RestoreFailure):
+                    await CheckpointCodec.restore(json.dumps(old).encode(), plan)
                 records = tuple(graph.records.values())
                 section.assert_called_once()
-                if case == "section_refusal":
+                if case in ("section_refusal", "section_cancel", "section_fault"):
                     assembly.assert_not_called()
                     self.assertFalse(any(r.node_id == AssemblePatchSetNode.id for r in records))
                 else:
                     assembly.assert_called_once()
                 self.assertEqual(sum(r.node_id == PrepareChangesNode.id for r in records), 1)
                 self.assertEqual(sum(r.node_id == SectionABNode.id for r in records), 1)
-                if case in ("refusal", "cancellation", "section_refusal"):
+                if case in ("refusal", "cancellation", "section_refusal", "section_cancel", "section_fault"):
                     apply.assert_not_called()
                     self.assertFalse(any(r.node_id == ApplySnapshotNode.id for r in records))
                 else:
@@ -137,8 +165,8 @@ class WriteChangesEngineTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(type(apply.call_args.args[0]), MockPatchSet)
                     self.assertEqual(apply.call_args.args[0], patch_set)
                 expected = (InvocationStatus.FAILED if case in (
-                    "error", "unknown", "infrastructure", "runtime", "durable_cancel") else
-                    InvocationStatus.CANCELLED if case in ("cancellation", "apply_cancel") else InvocationStatus.SUCCEEDED)
+                    "error", "unknown", "infrastructure", "runtime", "durable_cancel", "section_fault") else
+                    InvocationStatus.CANCELLED if case in ("cancellation", "apply_cancel", "section_cancel") else InvocationStatus.SUCCEEDED)
                 self.assertEqual(result.status, expected, result.diagnostics)
                 for node in nodes:
                     self.assertLessEqual(sum(r.node_id == node.id for r in records), 1)

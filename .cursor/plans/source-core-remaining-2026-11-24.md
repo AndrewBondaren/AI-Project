@@ -1,5 +1,25 @@
 # Source: остаток архитектуры на 2026-11-24
 
+## Актуальная сверка реализации — 2026-12-10
+
+Проверены actual `backend/app/dataModel/sourceVersioning`, `backend/app/application/worldData/sourceVersioning`, поиск Source исполнителей по `backend/app`, owning tests и акты G1 foundation/A0→D. Это инвентаризация и regression автора, не независимая приёмка всей архитектуры. Таблицы ниже описывают архитектурные gates; их нельзя читать как перечень уже поставленного runtime.
+
+| Часть вне генератора | Actual состояние и остаток |
+|---|---|
+| Базовые Source values | Есть identities/revisions/body/capture/witness/proof/input/groups/selection/result/errors и shared value rules. Mutation/prune input/outcome POJO из проектов в коде не найдены |
+| Encoding | Есть sourceProofSchemaV1.py и sourceProofRequestSchemaV1.py. Это не поставка storage/terminal registration |
+| Pure invariants A0→D | Есть atomIndex и четыре checker: world, usage conflict, proof canonical, selection. Независимый PASS ограниченного среза записан в source-core-invariants-implementation.md; не распространяется на отсутствующие компоненты |
+| Typed errors | Переход не завершён: actual sourceProofInput/sourceErrors сохраняют manual ValueError/TODO; proposed state/materialized/after-graph codes в runtime enum не найдены |
+| Proof execution | Normalization/union/subset, original occurrence mapping, полноценный request/membership/completeness/closure execution и пять public owners в application-коде не найдены. Требуется последовательная реализация после архитектурной приёмки |
+| Mutation/recovery | State/after-graph checker, next_revision/builders/transitions, runner/appender/resolver и public apply/recover из проекта не найдены; это остаток реализации, а не готовые классы |
+| Capture/history/prune | Candidate checker/finalizer, revision store и public preview/confirm из проекта не найдены. Собственные pure части отделены от external writer/retention/terminal bindings |
+| Configuration | Принято разделение composition/immutable definitions/domain revisions/foreign settings; искусственный runtime settings CRUD не требуется. Это не закрывает historical compatibility реализации |
+| Artifacts protection — внешняя зависимость | Уже существуют IArtifactStaging.verify_for_publication, ArtifactStagingService.verify_for_publication, IArtifactHolders.protect_for_publication и SqliteArtifactHolders.protect_for_publication. Service выполняет verify внутри protection context и возвращает результат после выхода. Статус «только proposal» для наличия этих методов устарел. Их полная приёмка и Source binding этой проверкой не доказаны |
+
+Команда из backend: `.venv/Scripts/python.exe -B -m unittest discover -s tests/sourceVersioning -p 'test_*.py'` — **56 tests, OK**, 2026-12-10. Typing/shared/Artifacts integration suites в этой сверке не запускались; старые числа не выдаются за новый прогон. Полного нового акта приёмки Source архитектуры в просмотренных owning документах не найдено.
+
+Текущий порядок: завершить консолидацию и приёмку целой собственной архитектуры → реализовать оставшееся ядро по утверждённому порядку → подключить согласованные внешние bindings и принять public runtime. Генератор не входит в этот остаток и не является общим блокером ядра/local protection. Source-specific proof admission, полный materialized input и production correlation остаются отдельными OPEN; local protection code/PASS их автоматически не закрывает.
+
 Единый рабочий список по запросу пользователя. Это консолидация уже выявленных пунктов, не новые требования и не разрешение локальных implementation-срезов. Полная архитектура — CHANGES REQUIRED; внешние интеграции не являются причиной отказа в приёмке независимых контрактов ядра. Новых вопросов пользователю на момент фиксации нет.
 
 ## Собственная работа Source

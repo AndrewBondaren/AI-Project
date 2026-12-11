@@ -51,6 +51,27 @@ def subject_section(suffix="A"):
 
 
 class ApplyPredicateTests(unittest.TestCase):
+    def test_prepared_rejects_reason_without_operation(self):
+        from pydantic import BaseModel
+        from app.dataModel.lifecycle.changes.preparedCreate import PreparedLifecycleCreate
+        from app.dataModel.lifecycle.changes.transition import LifecycleTransition
+        from app.dataModel.lifecycle.operations.intents import LifecycleCreate
+
+        class MissingOperation(BaseModel):
+            pass
+
+        native, _, _, _ = native_and_reads()
+        prepared = native.patches[0].prepared
+        original = prepared.transition.intent
+        intent = LifecycleCreate[m.TestEntityA, BaseModel](
+            change_uid=original.change_uid,
+            entity=prepared.transition.participants[0].after.entity,
+            reason=MissingOperation())
+        transition = LifecycleTransition[m.TestEntityA, LifecycleCreate[m.TestEntityA, BaseModel]](
+            intent=intent, participants=prepared.transition.participants)
+        with self.assertRaisesRegex(ValueError, "reason.operation"):
+            PreparedLifecycleCreate[m.TestEntityA, BaseModel](base=prepared.base, transition=transition)
+
     def test_foreign_world_before_and_current_are_rejected(self):
         validator = LifecycleStateValidator(MockLifecycleSectionRefused)
         native, lookup, captures, base = native_and_reads()

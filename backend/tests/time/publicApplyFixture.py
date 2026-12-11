@@ -62,6 +62,16 @@ def make_time_apply(commits: SqlitePublicationCommitStore, world: SqliteWorldPub
                     time_binding: ITimeCommitBinding | None = None) -> tuple[
                         WorldSnapshotService[TimeAdvanceSection, TimeCommitRelationIssue, TimeSnapshotApplyResult],
                         SqliteOperationStore[TimeSnapshotApplyResult]]:
+    service, operations, _ = make_time_apply_graph(commits, world, players, history, time_binding)
+    return service, operations
+
+
+def make_time_apply_graph(commits: SqlitePublicationCommitStore, world: SqliteWorldPublicationStore,
+                          players: SqlitePlayerPublicationStore, history: SqliteSnapshotHistoryStore,
+                          time_binding: ITimeCommitBinding | None = None) -> tuple[
+                              WorldSnapshotService[TimeAdvanceSection, TimeCommitRelationIssue, TimeSnapshotApplyResult],
+                              SqliteOperationStore[TimeSnapshotApplyResult], ArtifactStagingService[TimeSnapshotApplyResult]]:
+    """Expose the same staging graph used by apply; readiness is an explicit caller action."""
     access = world._access
     drain, claims = SqliteStageExecutionDrain(access), SqliteArtifactWriterClaims(access)
     artifacts = SqliteOperationArtifacts(access)
@@ -89,4 +99,4 @@ def make_time_apply(commits: SqlitePublicationCommitStore, world: SqliteWorldPub
         request_codec=PatchSetCodec(registry, TimePatchSet), source_required_keys=(CLOCK_SECTION,), exact_publications=world)
     service = WorldSnapshotService(steps, commits=commits, holders=holders,
         verification=SnapshotArtifactVerifier(staging), expected_context=SqliteSnapshotExpectedContext(world, players, history))
-    return service, operations
+    return service, operations, staging

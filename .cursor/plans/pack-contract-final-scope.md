@@ -2,6 +2,30 @@
 
 2026-11-14. Пользователь уточнил задачу: завершить контрактный план Pack, не реализацию кода. Этот документ — единая точка входа и граница оставшейся приёмки. Он не объявляет отсутствующую реализацию готовой и не заменяет owning ТЗ новыми алгоритмами.
 
+## Текущий остаток вне генератора — сверка 2026-12-10
+
+Полный план Pack **не реализован**. Ниже актуальный статус узкого staging/completion-перехода; он имеет приоритет над датированными OPEN в этом документе. Основание — повторное чтение текущего кода Pack/Artifacts и owning delivery-документов. Это статическая сверка, не новый прогон тестов или независимая приёмка реализации.
+
+**Что уже не является общим блокером:**
+
+- В коде Artifacts существуют `ArtifactPrepareStageOpenPipeline.prepare_stage(ArtifactPrepareStageInput[C]) -> PreparedArtifact[C]` и `ArtifactStageOpenPipeline.stage(ArtifactAuthorizedStageInput[C]) -> ArtifactRef`: `backend/app/application/artifacts/staging/artifactOpenPipeline.py`. Текущий stage принимает authorized input; исторический пример с `ArtifactStageInput` нельзя переносить в новый Pack binding без сверки. Наличие generic методов не доказывает регистрацию конкретного manifest-формата или приёмку Pack-маршрута.
+- Exact retention-пакет принят пользователем 2026-12-09. Physical acquisition из live retention/pin/foreign protection с сохранением original hold — принятое решение, а не вопрос для повторного согласования. Единственный roster/errors — [ТЗ protection](../../docs/tz_world_snapshot.md#artifacts-protection-и-verification-перед-публикацией); статус owning реализации C1–C6 и её приёмки проверяется отдельно по [delivery Artifacts](artifacts-public-staging-dag.md#retention-only-verification--delivery-2026-12-09). Нельзя выдавать code-go за runtime PASS.
+- Prepared CLOSED operation — принятое локальное предусловие. Отсутствие production generator caller не блокирует локальный срез. Pin/protection не заменяет Pack authentication или Source provenance: [Pack pin mapping](pack-pin-identity-mapping.md#retention-verification-принятое-physical-acquisition-и-отдельный-provenance-gate--2026-12-09).
+
+**Последовательность оставшейся работы в текущем scope:**
+
+| Шаг | Конкретный результат / критерий завершения | Статус и зависимость |
+|---|---|---|
+| 1. Замкнуть Pack producer/consumer | Одна согласованная специализация: готовый typed input → Pack material → текущий Artifacts prepare/authorized stage → Pack admission результата. Exact format binding, identity, authority и declared errors без дублирования foreign POJO; semantics/codec остаются у Pack | OPEN. `prepare_material`/`admit_staged` в application Pack не найдены; [owning delta](pack-staging-owning-contract-delta.md) остаётся proposal, не accepted API. Общая проверка через назначенного координатора, без проектирования генератора/gameplay |
+| 2. Замкнуть completion и provenance | Exact closure/proof operands, lawful lease/protection и public completion/replay; `PreparedPackCandidate` выдаётся только после подтверждённого commit. Защищённость bytes не доказывает admissibility | OPEN для Pack route. Использовать [Publication completion](publication-preparation-completion-contract.md) и Pack/Source owning mapping; принятие retention не закрывает этот шаг |
+| 3. Выполнить разрешённый Pack cutover | После закрытия 1–2 и разрешения зависимой реализации: semantic validation/codec + producer/consumer, затем перенос существующих consumers; без вызова чужих публичных операций из Pack | Не выполнен. Existing `finish_pack_preparation` всё ещё вызывает stage/finish. Статический поиск подтвердил четыре call sites в трёх тестах: `test_manifest_format.py`, `test_climate_field_format.py`, `test_execution_pins.py`; production callers в application Pack не найдены. Helper сохраняется до переноса consumers |
+| 4. Проверить локальную цепочку и последнюю DAG-интеграцию | Готовые typed inputs и synthetic caller с настоящими authority/lease/protection; round-trip, refusal, replay и lifetime, полная типизация цепочки, независимая приёмка по правилам проекта. Затем согласованные binding/registration DAG | OPEN; не подменять authority фикстурой и не назначать новые ноды/порядок. Generator/gameplay rollout не gate этого локального результата |
+| 5. Удалить legacy после полного перехода | Отдельный полный inventory/removal внутри Pack, затем отдельный аудит комментариев, имён методов/переменных и версий контрактов; подтвердить единственный целевой код и отсутствие старых consumers | Не выполнен. Только после полного consumer cutover; локальная приёмка отдельных writes не разрешает преждевременное удаление |
+
+Текущий `PackPreparationService` уже содержит start_empty, spatial/coarse-climate writes, single/batch wilderness chunks, grade slots, locations index и delete-операции. Это не доказательство реализации всего roster start/write/describe/bind/prepare/read/lifecycle основного плана. Его остальные пункты учитываются отдельно и не добавляются молча в узкий retention/staging scope. Реальный нагрузочный тест на существующих мирах отложен пользователем; прежние некорректные синтетические замеры не считаются acceptance.
+
+**Ближайший результат:** согласованный exact Pack binding и completion mapping из шагов 1–2, а не новый запрос на реализацию генератора или повторное принятие physical retention. В этой актуализации код, чужие owning контракты и общий порядок операций не меняются.
+
 ## Граница
 
 **Сверка координатора 2026-11-19:** [результат PA-2 и следующий шаг PA-2.1](world-pack-v2-single-manifest-contract.md#pa-2-результат-сверки-координатора-и-следующий-контрактный-шаг). Распределение ответственности подтверждено; PASS достаточности staging для BLOB не закрывает полный маршрут. Pack producer/consumer, protected read authority, adoption и public completion/exact replay остаются OPEN. Следующий результат Pack — конкретное предложение публичного обмена manifest-материалом и stage-result, через координатора и решение пользователя до реализации. Общая native PatchSet-запись не получает обязательный Pack вызов или activation.

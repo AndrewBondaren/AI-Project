@@ -1,10 +1,7 @@
 """Concrete mock Lifecycle DAG bindings; no production registration."""
 from pydantic import BaseModel, ConfigDict
 
-from app.dataModel.artifacts.lifecycle.operation.record import OperationCancelled
-from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.dataModel.patch.results.assembly import PatchSetAssemblyRefused
-from app.dataModel.worldSnapshot.errors.publicFault import SnapshotPublicFault
 from tests.lifecycle.support.snapshotContracts import MockAssemblyInput, MockPatchSet, MockSnapshotApplyResult
 
 
@@ -28,9 +25,3 @@ class MockApplySnapshotOutput(BaseModel):
     value: MockSnapshotApplyResult
 
 
-class SnapshotPublicNodeError(NodeError):
-    fault: SnapshotPublicFault
-
-
-class SnapshotOperationCancelledNodeError(NodeError):
-    outcome: OperationCancelled

@@ -1,5 +1,19 @@
 # Snapshot / Lifecycle: ограниченная atomic boundary
 
+## Локальный вариант А — evidence 2026-12-10
+
+`tests/lifecycle/test_sqlite_write_chain.py` подключает existing subject producer,
+Lifecycle prepare/evidence, section pipeline, PatchSetAssembler и WorldSnapshotService
+к existing real executor/CALL write → prepare → section → assemble → apply.
+Test-only SQLite adapters сохраняют subject/Lifecycle native sections в одном issued
+scope; проверены commit, validation refusal, failure/cancellation после subject write,
+CAS rollback, unknown/cancel после durable commit и exact terminal replay после reopen.
+Fixture ограничена одной непустой публикацией и её replay, не production storage,
+историческим reader или region migration. Новых Engine contracts/IDs нет.
+Фактический итог: Lifecycle discovery 72 tests OK (18.167 s); positive Pyright nodes
+scope — 0 diagnostics; negative fixture — ровно строки 9/10 reportArgumentType,
+14 reportReturnType, 18 reportGeneralTypeIssues. Independent review остаётся OPEN.
+
 ## Статус реализации Snapshot — 2026-11-22
 
 Проверка исправлений ревью: весь tests/snapshotCore — 240 tests, OK (1 Windows symlink skip), включая positive/negative typing и synthetic transaction harness. Общий production apply/Lifecycle integration этим не принимается; в этом срезе закрыты замечания к внутренним callers, evidence и context binding.

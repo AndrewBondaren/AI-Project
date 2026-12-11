@@ -1,5 +1,17 @@
 # Time: локальные ноды и публичные контракты
 
+## Принятое дополнение 2026-12-11: explicit advance caller
+
+DAG owner и пользователь через координатора приняли две дополнительные ноды:
+prepare_time_advance и prepare_time_changes. Exact contracts/continuation/errors
+зафиксированы в time-domain.md, подраздел «Time caller/DAG binding».
+Input обеих — existing PrepareAdvance с явными operation_id/capture/duration.
+Parent CALL advance → owning refusal либо CALL existing prepare_time_section;
+operation/Q section берутся из ORIGINAL input. Existing section leaf неизменен.
+Это узкое дополнение к историческому исключению advance ниже; read leaves,
+producer capture, PatchSet/Snapshot и общий N5 сюда не входят. JSON checkpoint,
+registry snapshot comparison; numeric canonical IDs не требуются.
+
 Размещение каждой описанной ноды, её POJO, регистрации и родительских связей: [единый реестр](dag-node-layout-register.md). Реестр различает существующие файлы и целевые пути; размещение не закрывает OPEN контрактов и не означает production wiring.
 
 Отдельная фиксация оркестрации настроек и привязки восьми операций к публичным методам: [Настройки времени — контракты методов](gen-dag-time-settings-method-contracts.md). Она не меняет родство четырёх нод ниже; ownership, batch-семантика и producer settings section отмечены там отдельно как OPEN.

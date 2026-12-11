@@ -62,6 +62,8 @@ class SettingsLeafTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_eight_real_methods_and_registration(self):
         # Accepted roster: dag-node-layout-register.md, Time / Time settings.
         expected_ids = (
+            NodeId("prepare_time_advance"),
+            NodeId("prepare_time_changes"),
             NodeId("prepare_time_section"),
             NodeId("prepare_hours_change"),
             NodeId("prepare_calendar_create"),

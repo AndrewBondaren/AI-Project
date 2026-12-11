@@ -19,9 +19,11 @@ from tests.lifecycle.support.snapshotContracts import MockLifecycleSectionRefuse
 
 class MockLifecycleParticipant:
     def __init__(self, *, scope: CommitScope, publication: WorldPublicationRef,
+                 read_scope: CommitReadScope | None = None,
                  states: tuple[m.EntityStateA | m.EntityStateB, ...] = (),
                  transitions: tuple[TransitionAB, ...] = ()) -> None:
         self._scope = scope
+        self._read_scope = scope.read_scope if read_scope is None else read_scope
         self._publication = publication
         self._states = {state.entity: state for state in states}
         self._accepted = {transition.participants[0].after.last_transition: transition for transition in transitions}
@@ -31,7 +33,7 @@ class MockLifecycleParticipant:
 
     def _read(self, publication: WorldPublicationRef, scope: CommitReadScope) -> None:
         scope.assert_active()
-        if scope is not self._scope.read_scope or publication != self._publication:
+        if scope is not self._read_scope or publication != self._publication:
             raise ValueError("mock Lifecycle read is bound to another scope/publication")
 
     def bind(self, scope: CommitScope) -> "MockLifecycleParticipant":

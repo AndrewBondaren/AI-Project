@@ -10,23 +10,23 @@ from app.dataModel.engine.dag.identity import ContractId, ContractVersion
 from tests.lifecycle.support.nodes.writeChanges.prepareChangesNode import PrepareChangesNode, SECTION_TARGET
 from tests.lifecycle.support.nodes.writeChanges.writeChangesNode import WriteChangesNode, PREPARE_TARGET, ASSEMBLE_TARGET, APPLY_TARGET
 from tests.lifecycle.support.writeChangesContracts import MockPrepareChangesInput, MockPrepareChangesOutput, MockWriteChangesInput, MockWriteChangesOutput, MockWriteChangesState
-from tests.lifecycle.support.writeNodeContracts import SnapshotOperationCancelledNodeError, SnapshotPublicNodeError
+from app.dataModel.engine.nodes.snapshot.errors import SnapshotOperationCancelledNodeError, SnapshotPublicNodeError
 
 PREPARE_CHANGES_CONTRACT: NodeContract[MockPrepareChangesInput, MockPrepareChangesOutput, Never] = NodeContract(
     input_type=MockPrepareChangesInput, output_type=MockPrepareChangesOutput,
-    contract_id=ContractId("engine.write.mock_lifecycle.prepare_changes"), version=ContractVersion("1"),
+    contract_id=ContractId("engine.write.mock_lifecycle.prepare_changes"), version=ContractVersion("2"),
     reads=(), calls=(SECTION_TARGET,), error_types=(),
-    continuation=ContinuationContract(ContractId("engine.write.mock_lifecycle.prepare_changes.state"), ContractVersion("1"), MockPrepareChangesInput),
+    continuation=ContinuationContract(ContractId("engine.write.mock_lifecycle.prepare_changes.state"), ContractVersion("2"), MockPrepareChangesInput),
 )
 
 WRITE_CHANGES_CONTRACT: NodeContract[
     MockWriteChangesInput, MockWriteChangesOutput, SnapshotPublicNodeError | SnapshotOperationCancelledNodeError,
 ] = NodeContract(
     input_type=MockWriteChangesInput, output_type=MockWriteChangesOutput,
-    contract_id=ContractId("engine.write.mock_lifecycle.write_changes"), version=ContractVersion("1"),
+    contract_id=ContractId("engine.write.mock_lifecycle.write_changes"), version=ContractVersion("2"),
     reads=(), calls=(PREPARE_TARGET, ASSEMBLE_TARGET, APPLY_TARGET),
     error_types=(SnapshotPublicNodeError, SnapshotOperationCancelledNodeError),
-    continuation=ContinuationContract(ContractId("engine.write.mock_lifecycle.write_changes.state"), ContractVersion("1"), MockWriteChangesState),
+    continuation=ContinuationContract(ContractId("engine.write.mock_lifecycle.write_changes.state"), ContractVersion("2"), MockWriteChangesState),
 )
 
 

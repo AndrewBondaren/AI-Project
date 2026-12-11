@@ -12,7 +12,7 @@ from tests.commandContracts.test_admission_aggregation import request
 
 class RegistrationTests(unittest.TestCase):
     def test_success_admits_once_per_entry(self):
-        for entry, count in ((time.register_time_nodes, 12), (settings.register_time_settings_nodes, 11)):
+        for entry, count in ((time.register_time_nodes, 14), (settings.register_time_settings_nodes, 11)):
             with self.subTest(entry=entry.__name__):
                 registry = NodeRegistry()
                 with patch.object(admission.CommandContractVerifier, "staticUnionVerify",

@@ -6,6 +6,12 @@ from app.dataModel.time.storage.append import TimeStateAppend, TimeStateAppended
 from app.dataModel.time.storage.read import TimeAcceptedStateRead
 from app.application.time.storage.statePort import ITimeStateStore
 from app.db.models.time.historyRows import TimeSnapshotHistoryRow
+from app.application.engine.nodes.time.prepareTimeAdvanceNode import PrepareTimeAdvanceNode
+from app.application.engine.nodes.patchSet.assembleTimePatchSetNode import AssembleTimePatchSetNode
+from app.application.engine.nodes.snapshot.applyTimeSnapshotNode import ApplyTimeSnapshotNode
+from app.application.engine.nodes.time.writeTimeChangesNode import WriteTimeChangesNode
+from app.composition.snapshotTime.contracts import TimePatchSetAssemblyInput, TimePatchSet
+from app.dataModel.time.changes.advance import PrepareAdvance
 
 
 async def invalid(reader: ITimeAcceptedStateReader, writer: IBoundTimeStateWriter,
@@ -24,3 +30,15 @@ async def wrong_store_scope(store: ITimeStateStore, request: TimeStateAppend, sc
 def invalid_history_row() -> None:
     TimeSnapshotHistoryRow(123, "world", "op", 1, b"payload", "a" * 64)  # EXPECT: reportArgumentType
     TimeSnapshotHistoryRow("snapshot", "world", "op", 1, "payload", "a" * 64)  # EXPECT: reportArgumentType
+
+
+async def wrong_advance_input(node: PrepareTimeAdvanceNode, proposal: TimeAdvanceProposal) -> None:
+    await node.execute(proposal)  # EXPECT: reportArgumentType
+
+
+async def wrong_downstream_inputs(assembly: AssembleTimePatchSetNode, apply: ApplyTimeSnapshotNode,
+                                  parent: WriteTimeChangesNode, q: TimePatchSetAssemblyInput,
+                                  p: TimePatchSet, prepare: PrepareAdvance) -> None:
+    await assembly.execute(p)  # EXPECT: reportArgumentType
+    await apply.execute(q)  # EXPECT: reportArgumentType
+    await parent.start(prepare)  # EXPECT: reportArgumentType

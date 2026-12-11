@@ -10,8 +10,8 @@ from app.dataModel.engine.dag.identity import NodeId
 from tests.lifecycle.support.snapshotContracts import MockSectionUnion, MockSnapshotApplyResult
 from tests.lifecycle.support.writeNodeContracts import (
     MockApplySnapshotInput, MockApplySnapshotOutput,
-    SnapshotOperationCancelledNodeError, SnapshotPublicNodeError,
 )
+from app.dataModel.engine.nodes.snapshot.errors import SnapshotOperationCancelledNodeError, SnapshotPublicNodeError
 
 
 @dataclass(frozen=True, kw_only=True)

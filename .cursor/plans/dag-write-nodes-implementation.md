@@ -1,4 +1,377 @@
-# Реализация нод записи: Time, настройки Time, Lifecycle
+# Реализация нод записи: Time, настройки Time, Lifecycle, Physics
+
+## CURRENT: цепочка подготовки → PatchSet → Snapshot по нодам — 2026-12-11
+
+Поручение пользователя «Делай», переданное координатором: восстановить existing
+write + Time + Lifecycle + Physics, предъявить полный trace ДО Engine изменений.
+Этот раздел заменяет прежнюю рекомендацию выбрать Time-only/E4. Отдельный выбор
+Time-only не требуется и не является решением исходной задачи. Runtime Engine
+здесь не меняется; этот preflight не разрешает придумать отсутствующие owning API.
+
+**Уточнение scope по latest owning trace:** текущий вариант А использует готовое
+generic Lifecycle + mock participants/producers/evidence. Real subject specialization,
+production Lifecycle storage и миграция регионов — будущая интеграция, НЕ gates
+этого варианта. Общая production mixed-chain и локальная сборка варианта А имеют
+разные критерии готовности. Ни numerical Physics gap, ни generator caller не
+останавливают независимую локальную сборку. Требование предъявить Engine delta
+до runtime сохраняется; это не повторное согласование уже принятых контрактов.
+
+**Вариант А — реализация завершена, независимый scoped PASS; синхронизация 2026-12-11.**
+Основание: [итог owning Lifecycle](entity-lifecycle.md#целевая-архитектура) и
+финальный ответ владельца: незакрытых IN-шагов локального scope нет. После P1
+(mixed equal/new append) и P2 (prepared typing) — 78 runtime PASS, strict nodes
+Pyright 0 errors; negative typing проверяет exact diagnostics. Это прочитанное
+owning evidence, не новый прогон интеграционного чата и не static PASS всего dataModel.
+`backend/tests/lifecycle/test_sqlite_write_chain.py::preparation` напрямую вызывает
+subject producer, Create pipeline с admission и evidence builder ДО executor.
+Готовые changes/evidence передаются в `execute`; real executor/CALL покрывает
+write_changes → prepare_changes → section, затем real assembler → SQLite Snapshot,
+shared subject/Lifecycle commit и terminal replay после reopen. Stale-Q, CAS injection
+и metadata fault различены в owning atomic матрице. Mixed delta regression
+`test_sqlite_mixed_delta.py` использует mocked rows на storage boundary: это проверка
+P1, НЕ дополнительный real SQLite commit. Общую C1–C6 приёмку не повторять.
+Исторические IN PROGRESS/OPEN сборки варианта А ниже superseded этим итогом;
+production mixed scenario, общий N5, Time caller и Physics route этим не закрыты.
+
+**История назначения 2026-12-10 (исполнено, не текущий gate):**
+Реализация назначена существующему Snapshot/joint executor,
+чат `01a25b82-b529-7e31-bdc4-304a7c84db3b`. Он сначала предъявляет exact trace и
+список файлов, затем выполняет локальную сборку producers/admissions/prepare/
+evidence/section → real assembler/apply → shared subject + Lifecycle transaction.
+Existing executor/CALL используется там, где accepted nodes уже доступны.
+Приёмка требует actual commit/CAS/rollback/terminal replay этой composition;
+назначение работы не является PASS. C1–C6 reuse, без повторной реализации механизма.
+App Engine edits — только после предварительного предъявления exact delta.
+Интеграционный аналитик ведёт этот общий план, не дублирует implementation;
+real specialization, generator и numerical Physics не блокируют локальный пакет.
+
+**Time explicit-input caller — реализован, независимый Scoped PASS (2026-12-11).**
+Источники: owning `time-domain.md` §Time caller/DAG binding; review
+`01a25ab0-6f47-7542-92b0-ed3e00342230`, executor `01a25100-b403-7363-a54b-1ab92af72209`.
+Route: existing `PrepareAdvance(operation_id, base: TimeCapture, duration: TimeDuration)`
+→ `prepare_time_changes` → CALL `prepare_time_advance` → owning refusal STOP либо
+CALL existing `prepare_time_section` → section/refusal. Parent сохраняет operation_id
+и Q из ORIGINAL request, не исправляет чужой proposal. Никаких скрытых read/арифметики.
+Register Time: 14 registrations, settings-only 11. Continuation request+phase v1,
+JSON checkpoint/restore; нового canonical numeric ID transport не требует.
+Независимые 7 tests OK и Pyright 0 errors/0 warnings; отдельно три одноразовых
+refusal restore probes PASS. Позднее автор добавил permanent restore tests (отдельный
+прогон 4 tests PASS); эти результаты не суммируются и не являются новым прогоном
+этого чата. Предыдущие caller/checkpoint OPEN superseded только для этого среза.
+Capture producer/read_pinned wiring, caller к PatchSet/Snapshot, mixed/N5/Physics
+и production wiring вне PASS. Lifecycle composition этим не расширена.
+
+### Actual inventory и границы доказательств
+
+### Шаг 3: конкретный маршрут и минимальный handoff — 2026-12-11
+
+Это предъявление перед реализацией, не новая приёмка и не разрешение Engine edits.
+Игровое Physics-ребро относится к координации DAG; owning Physics подтверждает
+контракты/границы. Его незаполненность не блокирует имеющиеся write/Time/Lifecycle
+маршруты и не требует от пользователя придумать сценарий для их продолжения.
+Bake не основание этого ребра; отложенную редакционную корректировку Physics
+здесь не выполняем и не делаем вывод о наличии/отсутствии numerical реализации.
+
+**Общая структура:** explicit preparation input → owning preparation → готовые
+sections → `IPatchSetAssembly[Q,P].assemble(Q)` → P либо refusal →
+`WorldSnapshotService[S,D,T].apply(P)` → T. Это один принятый способ записи с
+конкретными specialization, НЕ существующий единый Time+Lifecycle PatchSet.
+
+| Граница | Existing exact binding / вход → выход | Missing / ответственный |
+|---|---|---|
+| Time preparation | `PrepareAdvance(operation_id, base: TimeCapture, duration: TimeDuration)` → `prepare_time_changes` v1; CALL key `advance` → `prepare_time_advance` v1; success proposal → key `section` → `prepare_time_section` v1. `PrepareTimeChangesOutput.value` = TimeAdvanceSection либо positive/range/context refusal | Готово, reuse. Caller явно поставляет capture/duration; новых read внутри parent нет |
+| Lifecycle preparation | `test_sqlite_write_chain.py::preparation`: MockSubjectProducerA.prepare → admission → LifecycleCreatePipelineOpenPipeline.prepare_create → MockLifecycleEvidenceBuilderA.build → MockPrepareChangesInput(section_request, subject_section, assembly_context) | Готово локально. Direct до executor, не CALL этих producers |
+| Lifecycle DAG | `write_changes` → prepare_changes → `engine.lifecycle.prepare_section`; затем `engine.patch.mock_lifecycle.assemble_patch_set` → `engine.snapshot.mock_lifecycle.apply_snapshot`, existing v1 registrations | Готово локально; Q=MockAssemblyInput, P=MockPatchSet. Передача success value → request → patch_set уже реализована |
+| Time section → assembly | Time caller возвращает TimeAdvanceSection. P=`app/composition/snapshotTime/contracts.py::TimePatchSet`; generic `PatchSetAssemblyInput[TimeAdvanceSection]` и `PatchSetAssembler[Q,P]` существуют | В просмотренных app/composition и tests/time нет named Time assembly Q и assembler binding. Нельзя подставить MockAssemblyInput или создать ещё один assembler. Узкая named specialization existing generic — точная недостающая ответственность для согласования, не общий union |
+| Time assembly → apply | Existing `TimePatchSet` → `WorldSnapshotService[TimeAdvanceSection,TimeCommitRelationIssue,TimeSnapshotApplyResult]` в `tests/time/publicApplyFixture.py::make_time_apply` | Нет concrete Time assembly/apply node registration и parent edge после accepted Time caller. Mock leaves жёстко связаны с Mock Q/P/T и не становятся Time leaves изменением DI |
+| Общий atomic Time+Lifecycle | Existing Time S и Mock S различны; каждый имеет собственный D/T/result manifest | Единого принятого closed mixed S/D/T здесь нет. Не расширять TimePatchSet/MockPatchSet, не создавать union всех доменов. Это отдельная граница, не gate уже готового Lifecycle маршрута |
+| Physics игровое ребро | Только фактически принятые owning contracts; settings preparation не подставляется вместо physical effect | Координатор предъявляет input действия → owning public operation → prepared result consumer. Пока exact edge не задан, он явно OPEN, без нового solver/ноды и без блокировки остальных edges |
+
+**Concrete composition и DI (не стирать generics):**
+
+- Lifecycle: S=`MockSectionUnion = LifecycleSectionAB | TestDomainSectionA | TestDomainSectionB`;
+  D=`MockDiagnostic = LifecycleApplyIssue | MockSubjectIssue`; T=`MockSnapshotApplyResult`.
+  `tests/lifecycle/support/sqliteComposition.py::SqliteLifecycleComposition` связывает
+  SectionRegistry(MockSectionRefused), subject A/B handlers/codecs, LifecycleSectionHandler
+  с accepted/current/writer ports и MockLifecycleEvidenceBinding. `BINDING` использует
+  `MOCK_SNAPSHOT_MANIFEST`, StoredTerminalCodec и OperationRecord[T];
+  `SnapshotAttemptSteps[S,D,T]` получает PatchSetCodec(registry, MockPatchSet).
+- Time: S=`TimeAdvanceSection`, D=`TimeCommitRelationIssue`, T=`TimeSnapshotApplyResult`.
+  `make_time_apply` использует TIME_TEST_BINDING/TIME_SNAPSHOT_SCHEMA, SectionRegistry
+  (TimeSectionRefused), TimeSectionHandler + TimeAcceptedStateReader + TimeCommitBinding,
+  TimeSectionCodec, PatchSetCodec(registry, TimePatchSet), required CLOCK_SECTION и
+  exact_publications. Это готовый public apply, не готовый вызов из Time caller.
+- Регистрации: `register_time_nodes` даёт 14 entries (settings-only 11); Lifecycle
+  test execute регистрирует SectionABNode, mock write leaves и resumable parents.
+  Используются existing GraphCompiler, DAGExecutor, PythonNodeExecutor и CALL contracts.
+  Для последующих Time assembly/apply targets IDs/versions не назначены этим текстом;
+  exact registration/continuation/DI delta должна быть предъявлена ДО app Engine edits.
+
+**Вход сборки и CLOSED:** format_version, operation_id, preparation_fingerprint,
+world_uid, timeline_id, turn_id, expected_world, expected_players даёт explicit caller;
+sections — только успешные owning результаты, порядок не сортируется. Lease не поле Q.
+Lifecycle `SqliteLifecycleComposition.prepare_operation` уже вызывает existing
+open_operation → finish_preparation(lease, ()), с теми же operation/world/fingerprint
+и пустым own held set. Time `make_time_apply` строит staging внутри, но возвращает
+только service/operations: локальная связка должна предъявить preparation caller
+того же graph через existing IArtifactStaging, не создавать второй graph и не
+auto-open в Snapshot. Prepared CLOSED разрешён как explicit local precondition.
+
+**Порядок отказов и effects:** preparation refusal останавливает section/assembly;
+assembly refusal останавливает apply. Section input хранит original operation/Q;
+parent не исправляет чужой proposal. Snapshot admission/replay → protection →
+publication UOW → expected/source/all validate → remaining bases → apply/C2 →
+metadata/handoff → CAS → terminal → confirmed commit остаётся existing алгоритмом.
+Business results, declared Snapshot faults, cancellation и invocation failures
+не смешиваются; unknown commit не успех/автоматический retry. Scoped protection
+effects до publication сохраняют собственный lifecycle. C1–C6 не переимплементировать.
+
+**Минимальный следующий пакет, после согласования узкой Time specialization:**
+Time owner предъявляет named assembly input для existing TimePatchSet (без новых
+полей/семантики), file candidate `app/composition/snapshotTime/contracts.py`.
+DAG owner предъявляет concrete Time binding existing assemble/apply node families
+и parent continuation/declared CALL; exact file roster/IDs требует отдельного
+предварительного Engine trace, не копирования mock нод в app. Snapshot/joint owner
+ведёт `tests/time/publicApplyFixture.py` и новый owning test
+`tests/time/test_write_chain.py` (proposed): same-graph CLOSED, actual Time caller
+→ real assembler → apply, commit/replay/refusal stop/CAS/unknown/cancel. Никаких
+правок Lifecycle и общего retention runtime по факту этой связки. Generator OUT.
+Отдельный atomic mixed S/D/T пакет не подразумевается и не заменяется двумя
+последовательными commit под названием атомарной операции.
+
+Checklist preflight: reuse/actual symbols/typed boundaries и различие direct/CALL
+предъявлены; готовые scoped PASS не переоткрыты. Time downstream named Q/node binding
+и atomic mixed roster не приняты этим документом; это конкретные незакрытые границы.
+Тесты в этом проходе не запускались, новые POJO/API/ноды/runtime не создавались.
+
+| Участок | Текущий факт / evidence | Остаток |
+|---|---|---|
+| Artifacts/Snapshot C1–C6 | Координатор сообщил implemented + independent functional local PASS; actual `ArtifactStaging.verify_for_publication` существует в `backend/app/application/artifacts/staging/artifactStaging.py` | Не повторять implementation. Полная архитектурная приёмка отдельно, чат `01a25cad-cfd0-7e42-baf7-0c6b2b0f2903`; результат этой проверки здесь не присваивается |
+| Time | 14 registrations в `backend/app/application/engine/nodes/time/registration.py`, settings-only 11; explicit-input advance caller независимо принят | Capture producer/read_pinned и caller section → PatchSet/Snapshot не закрыты; `snapshotTime` не mixed roster |
+| Общая запись | Четыре actual mock-ноды в `backend/tests/lifecycle/support/nodes/{writeChanges,patchSet,snapshot}`; вариант А собран с real assembler/SQLite apply и принят | Локальная сборка не остаток. Production mixed registration/DI и общий N5 остаются отдельными границами |
+| PatchSet — owning реализация существует | `backend/app/dataModel/patch/request/patchSet.py`; `backend/app/application/patch/contracts/assembly.py::IPatchSetAssembly[Q,P]`; `assembly/patchSetAssembler.py::PatchSetAssembler[Q,P]`; `encoding/patchSetCodec.py` в том же application/patch. `assemble(request: Q) → P \| PatchSetAssemblyRefused`: pure all-or-nothing, strict named input/result с одинаковым closed section union, порядок sections сохраняется | Тестовая concrete DAG registration `engine.patch.mock_lifecycle.assemble_patch_set` v1 существует. Остаток — production mixed Q/P registration + DI и edges prepare success → assembly input → apply, НЕ реализация нового assembler |
+| Lifecycle | Generic models/prepare/section/codec/handler/ports, mock participants/producers/evidence, 9 registrations и полная локальная цепочка варианта А — independent scoped PASS после P1/P2 | IN-остатка локального scope нет. Real specialization/storage/region migration — future scope. Общий C1–C6 механизм использован, не переимплементирован |
+| Artifacts nodes | `prepareArtifactNode.py`, `stage/{beginArtifactStageNode,stageArtifactNode,recoverArtifactStageNode}.py` в app | Наличие классов не доказывает concrete production registration и producer CLOSED; `begin` stage attempt не равно `open_operation` |
+| Physics | В `backend/app/application/physics/settings` есть input/capture/prepare/reporting. Scoped поиск numerical predecessor в Engine/Time/repair/tick/Hydrology путях не установил прежний producer → writer | BEFORE numerical slot не идентифицирован; не утверждать, что процесса никогда не было. Для восстановления именно legacy numerical процесса нужен root caller/воспроизводящий сценарий. Settings не замена Physics; локальный вариант А от этого независим |
+
+Источники owning сверки: DAG чат `01a1d598-f2e7-7fc1-8c3a-f4386cbfa6a6`,
+Lifecycle `01a1e936-4dfc-7d73-aede-dbfd4d988d81`, Time
+`01a1a0ba-1bcf-7870-b23c-b0c27d874eca`, Physics `01a19b64-926e-7e33-a5f5-f27bde080068`.
+Исторические N0–N5 ниже не заменяют actual inventory. Test-only evidence не N5.
+
+### Before → DAG trace и причинный порядок
+
+```text
+Preparation caller: existing open_operation → own staging, если нужно → finish_preparation
+  → prepared CLOSED operation (локальный вход; generator wiring позднее)
+
+Вариант А до executor: preparation() напрямую вызывает mock producer → admissions
+  → generic prepare_create → evidence builder; готовые changes/evidence → execute()
+
+write_changes
+  CALL prepare_changes
+    → необходимые owning preparation CALL по typed dependencies
+      Time: explicit PrepareAdvance → prepare_time_changes
+        → CALL prepare_time_advance → refusal STOP либо CALL prepare_time_section
+        [Scoped PASS; external capture/read_pinned и downstream caller OPEN]
+        либо existing settings preparation + section по сценарию
+      Physics: pinned facts → compute [owning contract OPEN]
+        → typed effects [OPEN] → DAG → public domain preparation [exact mapping OPEN]
+      Lifecycle вариант А: готовые changes/evidence из direct preparation
+        → CALL prepare_section [локальная сборка/приёмка завершены]
+    → successful named assembly input
+  CALL assemble_patch_set → named PatchSet либо assembly refusal
+  CALL apply_snapshot → owning Snapshot result / declared fault / invocation failure
+```
+
+Это порядок крупных границ, НЕ глобальная очередь «Time → Physics → Lifecycle».
+Основание Physics — `docs/tz_physics.md` §8.1: принцип причинных зависимостей,
+но конкретная архитектурная модель рекомендована, event mapping OPEN, это не
+доказательство actual legacy процесса. Связанные effects требуют совместной публикации; следующий
+расчёт по изменённому состоянию идёт после подтверждённой публикации. Staged-read
+до commit и bounded feedback не приняты. Exact относительный порядок clock advance,
+Physics effects и конкретных Lifecycle transitions пока нельзя доказать: отсутствуют
+typed causal inputs/outputs. Не заменять этот gap произвольным CALL-порядком.
+Physics не вызывает чужие mutators, не создаёт PatchSet; Lifecycle не рассчитывает
+физическую причину. Solver microsteps не становятся нодами.
+
+Внутри единственного `apply_snapshot` сохраняется existing Snapshot алгоритм:
+admission → immutable claim/exact terminal replay → stable unique full refs →
+owning atomic protection/verification → publication UOW → expected/source/dependencies
+(accepted H3) → all validate → remaining bases → apply/C2 → metadata →
+held/intersection/handoff → CAS → terminal → confirmed commit. Это не новые CALL-ноды.
+
+### Проверенные node cards: существующее, не выдуманная mixed specialization
+
+Все пути ниже относительно backend. `E=Never` означает отсутствие declared business
+Error, а не невозможность invocation failure. NodeId и ContractId различать.
+
+| NodeId / ContractId / version | Named Input, producer → owning call / CALL | Output / Error и остановка |
+|---|---|---|
+| `prepare_time_advance` / `engine.time.prepare_time_advance` / 1 | Existing `PrepareAdvance` → owning `prepare_advance`; leaf | `PrepareTimeAdvanceOutput.value: TimeAdvanceProposal \| TimeAdvanceMustBePositive \| TimeRangeOverflow`; E=Never |
+| `prepare_time_changes` / `engine.time.prepare_time_changes` / 1 | Existing `PrepareAdvance` → advance CALL → section CALL только после proposal; section operation_id/Q из original request | `PrepareTimeChangesOutput.value: TimeAdvanceSection \| TimeSectionContextMismatch \| TimeAdvanceMustBePositive \| TimeRangeOverflow`; E=Never; `TimeAdvanceCallerState(request, phase)` v1, JSON continuation |
+| `prepare_time_section` / `engine.time.prepare_time_section` / 1 | `PrepareTimeSectionInput(request: PrepareTimeAdvanceSection)`; caller передаёт готовый owning request → `ITimeAdvancePipelineOpenPipeline.prepare_section(input.request)` | `PrepareTimeSectionOutput.value: TimeAdvanceSection \| TimeSectionContextMismatch`; E=Never. Mismatch не передавать в assembly как section |
+| `prepare_time_settings_batch` / `engine.time.settings.prepare_time_settings_batch` / 2 | `PrepareTimeSettingsBatchInput(request: PrepareTimeSettingsBatch)` → settings `prepare_batch` | `.value: PreparedTimeSettingsChange \| SettingsBatchInputMismatch \| SettingsBatchRefused`; E=Never |
+| `prepare_time_settings_section` / `engine.time.settings.prepare_time_settings_section` / 1 | `PrepareTimeSettingsSectionInput(request: PrepareTimeSettingsSection)` → settings `prepare_section`; successful prepared change + owning context формирует producer | `.value: WorldTimeSettingsSection \| SettingsSectionContextMismatch`; E=Never |
+| `prepare_world_time_settings_changes` / `engine.time.settings.prepare_world_time_settings_changes` / 2 | `PrepareWorldTimeSettingsChangesInput(request: PrepareTimeSettingsBatch)`; tagged command → один из 8 existing leaf CALL либо batch CALL; `settings_preparation` key | `.value: PreparedTimeSettingsChange \| SettingsInvalid \| CalendarBudgetExceeded \| SettingsAnchorRequired \| SettingsInUse \| SettingsBatchInputMismatch \| SettingsBatchRefused`; E=`TimeSettingsNodeError`; continuation input, version 2 |
+| `engine.write.mock_lifecycle.prepare_changes` / тот же ContractId / 1 | `MockPrepareChangesInput(section_request: PrepareLifecycleSectionAB, subject_section: TestDomainSectionA, assembly_context: MockAssemblyContext)` от write caller; CALL `engine.lifecycle.prepare_section` v1 | `MockPrepareChangesOutput.value: MockAssemblyInput \| LifecycleSectionRefused`; E=Never. На успехе existing context + sections `(subject_section, lifecycle_section)`; это mock roster, не production order |
+| `engine.patch.mock_lifecycle.assemble_patch_set` / тот же ContractId / 1 | `MockAssemblePatchSetInput(request: MockAssemblyInput)` от prepare success → `IPatchSetAssembly[MockAssemblyInput, MockPatchSet].assemble(request)` | `MockAssemblePatchSetOutput.value: MockPatchSet \| PatchSetAssemblyRefused`; E=Never; refusal останавливает apply |
+| `engine.snapshot.mock_lifecycle.apply_snapshot` / тот же ContractId / 1 | `MockApplySnapshotInput(patch_set: MockPatchSet)` от assemble success → existing `IWorldSnapshotApply.apply` с exact generic specialization | `MockApplySnapshotOutput.value: MockSnapshotApplyResult`; E=`SnapshotPublicNodeError \| SnapshotOperationCancelledNodeError` |
+| `engine.write.mock_lifecycle.write_changes` / тот же ContractId / 1 | `MockWriteChangesInput(preparation: MockPrepareChangesInput)` → CALL keys prepare_changes → assemble_patch_set → apply_snapshot | `MockWriteChangesOutput.value: MockSnapshotApplyResult \| LifecycleSectionRefused \| PatchSetAssemblyRefused`; E как apply; continuation `MockWriteChangesState(stage, request)` v1 |
+
+Exact common edges: `write.input.preparation → prepare.input`;
+`prepare.output.value(success) → assemble.input.request`;
+`assemble.output.value(success) → apply.input.patch_set`;
+`apply.output.value → write.output.value`. MockAssemblyContext fields:
+`format_version, operation_id, preparation_fingerprint, world_uid, timeline_id,
+turn_id, expected_world, expected_players`. Их producer — caller; наличие полей
+не доказывает authority/admission. Новый mixed context нельзя автоматически собрать
+из test imports. Все четыре mock registrations version 1; leaf `register_python`,
+parents `register_resumable`, существующий `PythonNodeExecutor`.
+
+Mock в имени assemble-ноды обозначает concrete test section binding, не fake
+PatchSet implementation: `tests/lifecycle/test_write_nodes.py` создаёт настоящий
+`PatchSetAssembler(MockAssemblyInput, MockPatchSet)` и передаёт его в ноду через
+`IPatchSetAssembly`. Отдельные orchestration tests используют spy; их не смешивать
+с этим evidence. Owning сборка проверяет весь запрос до выдачи P, не пишет storage
+и не публикует Snapshot. `tests/snapshotCore/contracts/test_patch_assembly.py` и
+`test_patch_invariants.py` существуют; это inventory проверок, не новый PASS.
+
+Time settings leaves используют существующие `Prepare*Input.request` и
+`Prepare*Output.value` из `app/dataModel/engine/nodes/timeSettingsContracts.py`;
+NodeId `prepare_hours_change`, `prepare_calendar_{create,update,select,remove}`,
+`prepare_epoch_{create,update,remove}`, ContractId `engine.time.settings.<NodeId>`,
+version 1. Каждый вызывает соответствующий один `pipeline.prepare_*`.
+Полные owning result variants не расширять: брать actual named wrappers и contracts,
+не общий catch-all union. Это reuse roster, не разрешение повторно реализовать 8 leaves.
+
+Точные variants восьми singles (P=`PreparedTimeSettingsChange`, I=`SettingsInvalid`,
+B=`CalendarBudgetExceeded`, A=`SettingsAnchorRequired`, U=`SettingsInUse`):
+hours change P/I/B/A; calendar create P/I/B; update P/I/B/A; select P/I/B;
+remove P/I/B/U; epoch create/update/remove P/I/B. Input.request — соответственно
+`HoursChange`, `CalendarCreate/Update/Select/Remove`, `EpochCreate/Update/Remove`.
+У всех восьми E=`TimeSettingsNodeError`. Caller producer — tagged command из
+`PrepareTimeSettingsBatch.commands[0].command`, для нескольких commands parent
+передаёт исходный request batch leaf; не создаёт предметный change заново.
+
+Clock leaf получает уже prepared proposal внутри `PrepareTimeAdvanceSection`;
+он НЕ читает clock и НЕ вызывает `prepare_advance`. Owning producer уже существует:
+`app/application/time/changes/advancePipelineOpenPipeline.py::prepare_advance(
+request: PrepareAdvance) → TimeAdvanceProposal | TimeAdvanceMustBePositive | TimeRangeOverflow`,
+pure; factory `app/application/time/composition/factory.py::make_time_advance_pipeline`.
+`PrepareAdvance(operation_id, base: TimeCapture, duration: TimeDuration)` получает
+identity общей операции, capture выбранной исходной publication и явно заданную
+caller длительность. Existing `TimeReader.read_pinned(WorldPublicationRef) →
+TimeCapture | TimeStateUnavailable` даёт capture. Выбор publication и pinned/current
+read принадлежит процессу; не вставлять скрытый current-read или default duration.
+Успешный proposal без реконструкции → `PrepareTimeAdvanceSection.proposal`, та же
+operation_id и expected_world берутся из original request.operation_id/base.publication
+→ clock leaf request; чужой proposal не нормализуется, owning context check сохраняется.
+Отказ capture/positive/range останавливает зависимую preparation; нулевой путь не
+вызывает prepare_advance(0). Explicit-input invocation binding реализован и принят;
+OPEN — внешний producer capture/duration/publication и последующий PatchSet/Snapshot
+caller, НЕ этот Time API. Explicit typed local inputs достаточны без generator root.
+Settings+advance опираются на одну исходную
+publication: settings effective_at проверяется относительно исходного authoritative
+clock; all validations предшествуют apply, sibling изменённый clock не читается.
+Это не правило «сначала опубликовать время, потом Physics». Settings no-op сохраняет
+`changed=(), history=()` без новой settings version.
+
+Physics owning cards (callable существует; NodeId/version/registration пока НЕ назначены):
+
+| Existing public operation | Named input → result | Producer / consumer / effects |
+|---|---|---|
+| `settings.input.validate_world_physics_settings_input` / `resolve_world_physics_settings_input_runtime` | `raw: object, ctx: ResolveContext` → `PhysicsSettingsInputResolved \| PhysicsSettingsInputRefused \| PhysicsSettingsAdmissionFailure` | Authored input + owning policy; `.settings → WorldPhysicsSettingsReplace.value`. Runtime-only accepted gravity fallback сохраняет `PhysicsGravityDefaultApplied`. Request reporting/logging, не запись мира |
+| `settings.prepare.prepare_replace_world_physics_settings` | `request: WorldPhysicsSettingsReplace, current: WorldPhysicsSettingsView` → `PreparedPhysicsSettingsChange \| PhysicsSettingsChangeRefused \| PhysicsSettingsAdmissionFailure` | Public pinned-current reader и prepared-change publication consumer OPEN. Pure preparation |
+| `settings.prepare.prepare_reset_world_physics_settings` | `request: WorldPhysicsSettingsReset, current: WorldPhysicsSettingsView` → тот же union | Не требует normalization authored value: owning default. Те же внешние OPEN |
+
+`PhysicsSettingsBoundaryFault`, unexpected fault/cancellation не успешный fallback.
+PreparedPhysicsSettingsChange не DomainSection/ArtifactRef/PatchSet; settings digest
+не section fingerprint. Capture/admission/reporting helpers не CALL children.
+Actual settings preparation не принимает Time, не вызывает Artifacts/Snapshot/Time.
+Численный route требует Time-owned interval/duration + pinned domain facts, но его
+exact method/DTO остаётся OPEN. `PreparedSectionDependency` (key+fingerprint),
+`PublishedSectionDependency` (SectionStateRef) и DAG deps не взаимозаменяемы.
+I0 Artifacts/Physics joint report подтверждает совместимость logging, не dataflow.
+
+Owning evidence текущего прохода: Time сообщил 4/4 (`test_settings_parent`,
+`test_public_apply`), дополнительный прогон прерван и не PASS; Physics сообщил
+31/31 settings_policy/core/typing/logging. Это сообщения владельцев, не новый
+запуск интеграционного чата и не mixed write acceptance.
+Latest Time producer check отдельно: owning owner сообщил 2 tests OK (`test_prepare`,
+`test_native_section_preparation_and_context_aggregation`); это preparation/packing,
+не Engine wiring. Lifecycle latest уточнение снимает real-binding blocker варианта А;
+исторические 57 tests/pyright сами не закрывали сквозные гарантии. Эта прежняя
+OPEN-оценка superseded итогом 78 runtime PASS/P2 и независимой приёмкой выше.
+
+Lifecycle mock cards и версии остаются в
+`tests/lifecycle/support/nodes/lifecycle/registration.py`: Create/Replace/End/Reactivate
+× A/B и Section AB, E=Never, pure refusals в Output.value. Real NodeIds/versions
+ещё не назначены; test manifest IDs 94002/94005/94007/94008 не production allocation.
+
+### CLOSED producer и negative transport
+
+Existing public port — `app/application/artifacts/contracts/stagingPort.py::IArtifactStaging[R]`:
+`open_operation(operation_id: EntityUid, world_uid: EntityUid, kind: OperationKind,
+preparation_fingerprint: RevisionHex) → OperationLeaseRef`;
+`finish_preparation(lease, refs: tuple[ArtifactRef,...]) → OperationRecord[R]`.
+Producer обязан завершить собственные staged refs; borrowed-only `refs=()` допустим
+лишь при пустом own held set. Prepared CLOSED остаётся разрешённым локальным входом.
+Production preparation workflow binding этих existing вызовов ещё нужно предъявить;
+не добавлять open/finish в Snapshot и не называть claim доказательством CLOSED.
+
+Apply leaf: `SnapshotPublicError → SnapshotPublicNodeError(fault)`;
+durable `SnapshotOperationCancelledError → SnapshotOperationCancelledNodeError(outcome)`.
+Parents сохраняют `CallFailure.error`; `CallCancelled` — invocation cancellation;
+`CallRuntimeFailure` — runtime failure. Raw exception/cause не обещан как lossless POJO.
+Clean lease refusal не становится REJECTED/retry/cleanup/новым declared node Error.
+Unknown commit не synthetic terminal и не разрешение повторять effect. Preparation
+и assembly refusal запрещают зависимый CALL. Protection/staging durable effects
+могут предшествовать publication rollback; их нельзя описывать как общий rollback.
+
+### Reviewable handoff перед Engine runtime
+
+| Пакет / owner | Файлы и дельта | Gate / acceptance |
+|---|---|---|
+| Time explicit-input caller — COMPLETED / Scoped PASS | Existing owning API; `nodes/time/{prepareTimeAdvanceNode,prepareTimeChangesNode,registration}.py`, `dataModel/engine/nodes/time/advanceCaller.py` | 14 registrations/settings-only 11, refusal stop и JSON restore приняты в проверенном scope. Не повторять реализацию. Capture producer/read_pinned и downstream PatchSet/Snapshot caller отдельно OPEN |
+| Вариант А — Snapshot/joint executor `01a25b82-b529-7e31-bdc4-304a7c84db3b`; Lifecycle owning acceptance | Existing Lifecycle и `tests/lifecycle/support`, `test_sqlite_write_chain.py`, P1/P2 regression/typing | COMPLETED / independent scoped PASS: producers → admissions → prepare → evidence → section → real PatchSet assembler → Snapshot; shared transaction/atomic матрица/replay. Не назначать эту реализацию повторно |
+| Physics owner, отдельный numerical trace | Existing settings файлы и проверенные Engine/repair/tick/Hydrology callers | BEFORE numerical producer не найден в scoped search; при восстановлении legacy требуется конкретный root caller/сценарий. §8.1 recommendation не создаёт метод/ноду. Не блокирует local variant A/Time/PatchSet |
+| PatchSet owner — reuse; DAG/composition владеет подключением | Existing `app/dataModel/patch/request/{assembly,patchSet}.py`, `app/application/patch/contracts/assembly.py`, `assembly/patchSetAssembler.py`, `encoding/patchSetCodec.py` | Owning pure validation/assembly и codec уже реализованы; не переписывать и не переносить проверки в ноду. DAG/composition связывает exact named Q/P одного closed roster, existing assembler instance и success edges; refusal завершает цепочку до apply. Owning tests patch_assembly/patch_invariants + node integration, без объявления свежего PASS |
+| Локальная DAG/composition — тот же Snapshot/joint executor | Вариант А: existing `tests/lifecycle/support/nodes/{writeChanges,patchSet,snapshot}` + owning composition/tests | COMPLETED / scoped PASS: direct preparation до executor; actual executor/CALL покрывает section → assembly → apply через existing parents. Production mixed closure остаётся OPEN; будущие app Engine edits требуют предварительной exact delta. Никакого app → tests; новый executor не нужен |
+| Snapshot/Artifacts executors | Их existing runtime; shared integration tests редактирует Snapshot executor | Не повторять C1–C6. Подключать готовую composition к real SQLite через существующие публичные порты |
+
+До реализации предъявить compile/binding trace: child registration и signature →
+`InvocationCoordinator.accept` target membership/input/continuation → child executor →
+exact result/error decode → resume. Проверить closure canonical manifest всех request,
+section, issue, result, continuation типов; `TIME_SNAPSHOT_SCHEMA` не доказывает mixed
+closure. Reuse EntityUid/OperationLeaseRef/RevisionHex и existing UID/logging owners;
+новый id serializer, sink, event framework или correlation DTO не нужен.
+
+Проверки локальной реализации: direct preparation → real executor/CALL section → assemble → real SQLite apply с
+непустыми effects; persisted state и confirmed commit; exact replay без повторной
+записи; preparation/assembly refusal без apply; CAS conflict без partial publication;
+unknown commit/cancellation без ложного success; manifest round-trip и positive/negative
+typing exact diagnostics. Spy COMMITTED и existing Time scoped PASS не закрывают N5.
+
+Checklist текущего documentary preflight: scope/actual inventory/reuse и разделение
+mock/production проверены; порядок крупных write CALL подтверждён actual mock кодом;
+production numerical causal порядок и real mixed bindings остаются OPEN отдельно.
+Вариант А принят независимо по owning checklist, включая локальную цепочку,
+типизацию, native/wire, scoped ports и atomic evidence; эти gates не переоткрываются.
+Три запрета DAG обязательны: branching только DAG, нет скрытого запуска и прямых
+междоменных mutators; internal атомарный Snapshot algorithm не дробить на ноды.
+Полная приёмка mixed цепочки НЕ пройдена. В этом проходе runtime тесты не запускались;
+owning отчёты не выдаются за новый прогон. Delivery варианта А завершён:
+сборка → shared scope → atomic/replay проверки → независимая scoped приёмка.
+Дальнейший остаток общего плана: внешний Time capture producer/read_pinned wiring,
+источники duration/publication и caller section → PatchSet/Snapshot; exact Physics route; выбранная общая mixed
+composition, её N5 и production wiring. Это отдельные границы, не повторное открытие
+Lifecycle варианта А или общих C1–C6. PatchSet owning assembler готов и переиспользуется.
+Time explicit-input caller закрыт. Следующий Physics trace: установить конкретный
+root caller/сценарий → actual numerical producer → результат → writer consumer и
+его относительные Time/publication зависимости. Scoped negative search не доказывает
+отсутствие процесса вообще; без исходного caller не назначать новую ноду/solver
+по примерам §8.1. Real region migration не выбрана и не добавляется в scope.
 
 ## Единая локальная цепочка и handoff — 2026-12-09
 
@@ -51,7 +424,7 @@ production scenario; точная междоменная policy уже прин�
 | E1. Owning atomic protection, C1–C4 | Artifacts runtime `01a25b82-956c-7c21-b49b-a8a3df566b5d`: contracts/staging, SQLite catalogStore/holderStore/holderEvents, owning artifact tests | IMPLEMENTATION AUTHORIZED. Existing ref/lease/result/carriers; один guard, admitted operation/catalog/chain reuse, registry verify. Scoped handoff release ДО standalone Busy. Реализовать принятую physical pin/foreign policy без временного fallback/флага; приёмка реализации после evidence |
 | E2. Snapshot consumer, C5 | Snapshot consumer `01a25b82-b529-7e31-bdc4-304a7c84db3b`: snapshotArtifactVerifier/worldSnapshotService | Подключить owning API после E1 contract/capability handoff; до этого выполнить own preflight и exact test design без fake protocol. Stable full-ref dedup, strict success/failure correlation, only unavailable aggregation; claim/replay и publication order неизменны |
 | E3. Shared composition и C6 | Тот же Snapshot consumer: snapshotCore/support/artifactApply.py, publicApply.py; time/publicApplyFixture.py; snapshotCore/contracts/test_receipt_facts.py; typing/snapshotCore/valid.py, invalid.py, currentResultBounds.py и joint tests | Единственный редактор shared files. Real SQLite CLOSED, operation/snapshot/retention cases, nonempty handoff, failure/rollback/unknown/cancel/replay, Time regression; Artifacts правит только свои тесты. Counters metadata/physical IO раздельно |
-| E4. Production node binding | Пока не назначен: зависит от выбора конкретного состава секций пользователем | Рекомендован Time-only с reuse app/composition/snapshotTime/contracts.py::TimePatchSet/TimeSnapshotApplyResult. Это рекомендация, НЕ выбранный сценарий. После выбора — exact node cards/IDs/Input/Output/Error/CALL mapping через координатора, затем отдельная node implementation task. Не поручать Artifacts писать DAG |
+| E4. Production node binding | CURRENT 2026-12-10: общий write + Time + Lifecycle + Physics; owning trace задания уже выданы | Прежняя рекомендация выбора Time-only SUPERSEDED. См. CURRENT выше: exact owning gaps → mixed composition/registration/DI trace → предъявление пользователю ДО Engine runtime. Не поручать Artifacts писать DAG |
 | E5. Приёмка | Координатор сводит отчёты E1–E3 и применимый node binding; независимая проверка по единому checklist | Ни один local suite/spy COMMITTED не заменяет real write evidence. Выводы отдельно: contracts, implementation, physical commit, production route. Full N5/generator OUT до соответствующего задания |
 
 Зависимости: E0 можно выполнять одновременно в двух чатах; E2 runtime зависит
@@ -475,8 +848,8 @@ Domain impact зафиксирован адресно, API roster не дубл�
 |---|---|
 | Artifacts | [Причинная карта и единственный delivery](artifacts-public-staging-dag.md#причинная-карта-независимого-trace--2026-12-09): protection/verification/reuse, scoped release прежде standalone Busy; нормативный алгоритм остаётся в ТЗ |
 | Snapshot | [Consumer impact](snapshot-public-apply-atomic-trace.md#retention-protection-impact-на-consumer--2026-12-09): обязательный cutover и result/error correspondence после принятия границ |
-| Publication | [Producer admission OPEN](publication-preparation-completion-contract.md#artifact-bearing-apply-producer-admission-open--2026-12-09): определить гарантию CLOSED; необходимость runtime изменения пока не доказана |
-| Pack | [Pin policy OPEN](pack-pin-identity-mapping.md#retention-verification-provenance-impact-open--2026-12-09): real executionPins producer, physical protection не разрешение публикации |
+| Publication | [Принятый local precondition](publication-preparation-completion-contract.md#artifact-bearing-apply-принятый-local-precondition--2026-12-09): актуальное решение CLOSED; прежний producer admission OPEN — historical/superseded |
+| Pack | [Принятое physical acquisition и отдельный provenance gate](pack-pin-identity-mapping.md#retention-verification-принятое-physical-acquisition-и-отдельный-provenance-gate--2026-12-09): real executionPins producer, physical protection не разрешение публикации |
 | Source | [Proof boundary](source-technical-debt.md#retention-verification-независимость-proof--2026-12-09): независимая provenance/admissibility; fields/codecs/IDs не меняются |
 | Time | [Fixture compatibility](time-domain.md#retention-dependency-compatibility--2026-12-09): publicApplyFixture и dependency checks, без нового Time behavior |
 | Lifecycle | `LifecycleFixture` в Artifacts test_staging — compatibility consumer holder/staging ports по owning inventory, не доказательство изменения Entity Lifecycle. Для Entity Lifecycle семантическая дельта не выявлена; existing scoped/mock acceptance не переоткрывается |
