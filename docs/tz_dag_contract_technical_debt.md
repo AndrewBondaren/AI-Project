@@ -1,5 +1,254 @@
 # Междоменные контрактные долги DAG
 
+## DAG-PACK-UUID-01 — store identity и immutable transport (IMPLEMENTED; independent acceptance OPEN, 2026-12-12)
+
+**Адресная execution-дельта (2026-12-12).** Пользователь через текущего координатора
+`01a250e0-2661-7b62-b40e-c91e0ce46841` разрешил минимальную коррекцию:
+`immutableValue.py` допускает только `type(value) is UUID`. Это решение заменяет
+ниже исторический OPEN выбора способа; runtime_uid, store identity, DTO и canonical
+IDs остаются прежними. Порядок: validator → owning validation/Engine tests →
+точечные Cache/Planning/cascade/Engine и pin/stop/close regression gates → evidence.
+Файлы: shared validator, `tests/validation/test_immutable_uuid.py`,
+`tests/dag_typing/invocations/test_uuid_transport.py`, этот раздел реестра.
+Validator отвечает только за immutable admission (отказ ValueError на unsupported
+или mutable values); InvocationCoordinator — за проверку зарегистрированного типа,
+admission и JSON transport; Memory/SQLite stores — за namespace; ManifestPinRead —
+за существующие typed pin fields. Проверяем exact UUID, nested records, mutable
+UUID subclass rejection, сохранение всех pin fields через CALL/checkpoint/restore,
+durable identity и foreign rejection existing consumers. Изменение любой иной
+runtime-семантики или ответственности этих классов означает отказ данного scope.
+Новых публичных CRUD/POJO/errors и pipeline нет: три запрета DAG соблюдаются без
+новых маршрутов, ветвлений или междоменных вызовов; доменные операции в coordinator
+не добавляются. Тестовый transport probe не является production Pack node/binding.
+Независимая приёмка и production Pack lifecycle остаются отдельными OPEN.
+
+Первоначально зафиксировано по прямому поручению пользователя в Pack: оформить техдолг и вернуть
+междоменному оркестратору. Адресат этого пакета — «Междоменный оркестратор»,
+`01a250e0-2661-7b62-b40e-c91e0ce46841`. Первоначальная фиксация не разрешала runtime-правки;
+последующее code-go и его границы указаны выше.
+
+**Actual producer.** Общий [runtime_uid](../backend/app/ids/deterministicIds.py:136)
+возвращает `str(uuid4())`; пользователь подтвердил корректность этого метода генерации.
+Engine преобразует результат в `UUID` в двух owning местах:
+
+- [MemoryExecutionStore.__init__](../backend/app/application/engine/runtime/invocations/memoryExecutionStore.py:21): `self._store_id = UUID(runtime_uid())`.
+- [SQLiteExecutionStore._ensure_identity](../backend/app/db/repositories/sqlite/dagExecutions/executionStore.py:32): сохраняет строку через INSERT OR IGNORE в dag_store_identity и возвращает `UUID` прочитанной строки. Existing identity сохраняется при повторном открытии store.
+
+Оба принадлежат Engine/execution storage; DB-размещение SQLite-адаптера не меняет
+владельца семантики. Публичный `ExecutionStore.get_store_id() -> UUID` передаёт
+identity в `ExecutionPins.bind`. Pack не генерирует store_id; его
+[ManifestPinRead.store_id](../backend/app/dataModel/worldPack/read/pinnedManifest.py:18)
+также объявлен UUID. Это внутренний namespace store, не UID сущности мира.
+
+**Наблюдаемый разрыв.** [InvocationCoordinator.encode](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py:85)
+вызывает общий [validate_immutable](../backend/app/dataModel/validation/immutableValue.py)
+до JSON serialization. До коррекции validator не допускал UUID и выдавал
+`ValueError("unsupported or mutable cached value")`. В этом чате воспроизведены
+успешный JSON round-trip ManifestPinRead (равен исходному record) и указанный отказ
+validate_immutable на том же record. Это не дефект устройства union: его варианты,
+discriminators и семантика принадлежат домену. Общий validator проверяет значение,
+используется также вне Pack и не должен расширяться локальным обходом в DAG.
+
+**Владельцы / принятое решение.** Engine/execution lifecycle отвечает за тип store identity
+и оба преобразования; Pack — за потребляющий контракт и pin identity checks.
+Принято сохранить owning identity-контракт и допустить exact UUID в shared validator.
+Общий генератор runtime_uid не менять. Не конвертировать UUID в строку внутри DAG
+wrapper, не создавать mirror DTO и не ослаблять owning admission ради transport.
+
+**Критерии закрытия:** принято exact решение о типе на всей цепочке memory/SQLite
+store → ExecutionStore → pin/stop/close contracts → Engine CALL/restore; сохранены
+durable namespace и rejection foreign identity, проверены JSON round-trip и immutable
+admission, реальный CALL/restore read-запросов, negative checks общего validator.
+Решение не разрешает новое pin lifecycle и не присваивает runtime PASS остальным
+операциям Pack. Batch JSON round-trip — отдельный дефект, этим долгом не закрывается.
+
+**Author evidence, 2026-12-12.** Runtime diff: только импорт UUID и ранний возврат
+при `type(value) is UUID`; остальные ветки validator не изменены. Этот допуск действует
+для всех shared consumers, но не заменяет их schema/identity admission. Mutable UUID
+subclass, opaque/mutable values остаются rejected; existing cascade tests проверяют
+private mutable state и циклы. CALL probe использует actual ManifestPinRead без mirror
+DTO, actual graph.root и store UUID; сравнивает все поля input/continuation/result,
+не подменяет original pin owner child invocation ID. Memory restore использует тот же
+store (memory не durable); SQLite закрывается и открывается заново, UUID сохраняется.
+Existing stop/pin/close suites проверяют foreign store/execution/revision rejection.
+
+Команды из `backend` (результаты отдельных gates, без суммирования повторов):
+
+```powershell
+.venv/Scripts/python.exe -B -m unittest tests.validation.test_immutable_uuid tests.dag_typing.invocations.test_uuid_transport
+# PASS: 4 tests, 2.565s
+.venv/Scripts/python.exe -B -m unittest tests.dag_typing.invocations.test_execution_stop_intent tests.spatial_pack.test_pin_canonical_registration tests.cache.test_service tests.planning.providers.test_planning_service tests.geo1.contracts.cascade.resolved.test_context tests.dag_typing.invocations.test_world_calls
+# PASS: 68 tests, 65.353s
+.venv/Scripts/python.exe -B -m unittest tests.spatial_pack.test_execution_pins tests.spatial_pack.test_pinned_manifest_reader
+# PASS: 12 tests, 62.900s, approved execution outside sandbox
+```
+
+Последнему gate предшествовал общий запуск 80 tests с 11 errors в
+`tempfile.mkstemp`: FileNotFoundError [Errno 2] на длинном sandbox Temp/artifacts пути.
+Адресный `-f tests.spatial_pack.test_execution_pins` подтвердил ту же ошибку среды;
+повтор вне sandbox прошёл. Это не product FAIL. Из корня проекта:
+
+```powershell
+node node_modules/pyright/index.js -p backend/tests/dag_typing/typing/pyrightconfig.json backend/app/dataModel/validation/immutableValue.py backend/tests/validation/test_immutable_uuid.py backend/tests/dag_typing/invocations/test_uuid_transport.py
+# PASS: 0 errors, 0 warnings, 0 informations (только перечисленные файлы)
+```
+
+Author PASS не independent review: независимая приёмка реализации OPEN. Production
+Pack nodes, acquire/root/drain composition, batch JSON и остальные Pack operations
+этими тестами не принимаются. Сервер не запускался; commit/push не выполнялись.
+
+### Независимая проверка DAG-PACK-UUID-01 — 2026-12-12
+
+Источник: видимый review-чат `01a26b39-e548-78b0-a942-c1fbb2069e5c`;
+пользователь затем поручил «Зафиксируй полный разбор багов». Эта запись сохраняет
+результат проверки и отдельные долги ниже, не разрешает исправление Engine.
+Заголовок и author evidence выше отражают состояние до независимого ревью;
+актуальный локальный вердикт: **exact UUID correction — independent review PASS**.
+Полная типизация Engine — **FAIL gate**, причины отдельно в DAG-TYPING-ERROR-01
+и DAG-TYPING-LIVE-01. Пользовательская приёмка всего DAG/Pack этим не объявляется.
+
+Новых дефектов в четырёх файлах UUID-среза не обнаружено. Runtime delta — только
+импорт UUID и `type(value) is UUID`; остальные scalar/subclass/recursive branches
+сохранены. Независимый probe загрузил validator из HEAD в память без правки файлов:
+один и тот же ManifestPinRead проходит JSON round-trip, старый validator отвергает
+его с `unsupported or mutable cached value`, рабочий validator допускает.
+Проверены exact UUID, вложенные frozen records/tuple/frozenset, отказ mutable UUID
+subclass, opaque/mutable values; existing cascade regression покрывает private
+mutable state и циклы. Новые тесты не обходят проверки через Any/cast/ignore/model_construct.
+
+Тестовый PinCaller передаёт actual ManifestPinRead через CallTarget с конкретными
+Input/Output и Never error; EchoPin возвращает тот же owning payload. Actual Engine
+сохраняет WAITING_CALLS, восстанавливает input/continuation, завершает CALL и RETURN.
+Сравнение полных records проверяет все семь полей и original root invocation_id,
+отличный от child invocation_id. Memory использует тот же store; SQLite закрывается
+и открывается заново с прежним durable UUID. Это transport probe, не Pack read node,
+не acquire/root/drain lifecycle и не доказательство живого pin после restore.
+Existing pin/stop/close tests отдельно проверяют foreign store/execution/revision.
+
+Независимые команды из `backend` и фактические результаты (не суммировать прогоны):
+
+```powershell
+.venv/Scripts/python.exe -B -m unittest tests.validation.test_immutable_uuid tests.dag_typing.invocations.test_uuid_transport
+# PASS: 4 tests, 3.482s
+.venv/Scripts/python.exe -B -m unittest tests.dag_typing.invocations.test_execution_stop_intent tests.spatial_pack.test_pin_canonical_registration tests.cache.test_service tests.planning.providers.test_planning_service tests.geo1.contracts.cascade.resolved.test_context tests.dag_typing.invocations.test_world_calls
+# PASS: 68 tests, 51.653s
+.venv/Scripts/python.exe -B -m unittest -f tests.spatial_pack.test_execution_pins tests.spatial_pack.test_pinned_manifest_reader
+# Sandbox: 1 test, setup ERROR в tempfile.mkstemp: FileNotFoundError [Errno 2], длинный sandbox Temp/artifacts путь
+.venv/Scripts/python.exe -B -m unittest tests.spatial_pack.test_execution_pins tests.spatial_pack.test_pinned_manifest_reader
+# Разрешённый повтор вне sandbox: PASS, 12 tests, 60.990s
+```
+
+Из корня проекта:
+
+```powershell
+node node_modules/pyright/index.js -p backend/tests/dag_typing/typing/pyrightconfig.json backend/app/dataModel/validation/immutableValue.py backend/tests/validation/test_immutable_uuid.py backend/tests/dag_typing/invocations/test_uuid_transport.py backend/app/db/repositories/sqlite/dagExecutions/executionStore.py backend/app/dataModel/worldPack/read/pinnedManifest.py backend/app/db/repositories/sqlite/worldPack/executionPins.py backend/app/db/repositories/sqlite/worldPack/pinnedManifestGuard.py
+# 0 errors, 0 warnings, 0 informations
+node node_modules/pyright/index.js -p backend/tests/dag_typing/typing/pyrightconfig.json
+# 5 errors, 0 warnings, 0 informations; exit 1 при отдельном запуске
+```
+
+Первый Pyright gate ограничен перечисленными файлами и настройками existing config;
+он не доказывает strict typing всех транзитивных consumers. Полный gate того же
+config выявляет точные diagnostics из двух записей ниже. Runtime тесты этого не отменяют.
+Повтор полного gate при фиксации разбора снова дал те же пять diagnostics;
+HEAD на момент фиксации — `a3a246a45db6f6bd875598d9a20de1bb0d6c843c`.
+Ревью проводилось на общем dirty worktree: остальные Source/Pack изменения не
+приписаны автору UUID. По проверке diff файлы двух typing-находок совпадали с HEAD;
+это existing debt, не регрессия добавленных трёх строк validator.
+
+Единый checklist: scope/источники узкой дельты, размещение тестов, ответственность,
+reuse, сохранение error semantics, runtime/wire, адресные эксплуатационные проверки
+и воспроизводимость — PASS в описанных границах. Новая агрегация ошибок/адресов — N/A.
+Типизация полной цепочки — FAIL по DAG-TYPING-ERROR-01; отдельная диагностика LIVE
+требует расследования. Полная архитектурная приёмка Pack/DAG — OPEN вне этого среза:
+широкие исторические планы pin/bake прочитаны частично и PASS им не присвоен.
+Production Pack nodes, public lifecycle binding, batch JSON, Source materialized
+read, all-read policy, generator/Physics не проверялись и этим долгом не закрываются.
+
+## DAG-TYPING-ERROR-01 — потеря owning error type в payload helper (P2, OPEN, 2026-12-12)
+
+**Классификация и владелец.** Подтверждённый existing дефект статического контракта
+Engine invocation transport. Нарушено требование [единого checklist, типизация всей
+цепочки](../.cursor/rules/review-checklist.mdc): generic-связь ожидаемого типа с
+результатом должна сохраняться в helper и return type. Pack и UUID validator не
+владеют устранением этого разрыва. Runtime-потеря содержимого ошибки не доказана.
+
+**Причина и actual trace.** [InvocationCoordinator.payload](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py:75)
+принимает `expected: type[BaseModel]` и возвращает `BaseModel`. Зарегистрированный
+конкретный тип ошибки из `error_types` на этой границе статически стирается:
+
+```text
+registered error_types: tuple[type[E], ...], E: NodeError
+  → payload(..., expected=registered_error_type) → BaseModel
+  → event: CallFailure[E: NodeError] → ReturnedCall
+  → либо workflow identity-required branch: catalog.close_error(..., error, contract)
+```
+
+В live-ветке helper проверяет wire, expected class и attempt/revision/step; JSON-ветка
+вызывает `expected.model_validate_json`. Наличие runtime admission не восстанавливает
+потерянную связь статических типов и не разрешает закрыть долг cast/ignore/Any.
+
+**Сценарии и последствия.** При возврате declared child error метод
+[event](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py:325)
+передаёт BaseModel в CallFailure, bound которого требует NodeError. Затем Unknown
+попадает в result и аргумент ReturnedCall. В identity-required workflow ветка
+[dagExecutor](../backend/app/application/engine/runtime/dag/dagExecutor.py:353)
+получает BaseModel из helper; объединение с JSON-веткой имеет тип BaseModel | NodeError
+и не удовлетворяет `catalog.close_error`. Это блокирует полный typing gate и
+доказательство сохранения error type; ошибка исполнения этих веток не воспроизведена.
+UUID echo-тест с Never error не покрывает declared-error transport.
+
+| Actual location | Точная диагностика Pyright |
+|---|---|
+| invocationCoordinator.py:325:38 | reportArgumentType: BaseModel не совместим с E@CallFailure, bound NodeError |
+| invocationCoordinator.py:325:17 | reportUnknownVariableType: result имеет частично неизвестный тип CallFailure[Unknown] |
+| invocationCoordinator.py:328:65 | reportUnknownArgumentType: аргумент result для ReturnedCall содержит CallFailure[Unknown] |
+| dagExecutor.py:357:65 | reportArgumentType: BaseModel \| NodeError не совместим с E@close_error, bound NodeError |
+
+**Граница допустимого будущего исправления.** Требуется сохранить связь concrete
+expected model → result в обеих ветках helper и до consumers, сохранив existing
+registry, live identity guards, JSON validation, error carriers и CALL correlation.
+Это критерий результата, не принятый patch design или code-go. Нельзя заменить
+owning error строкой/словарём, ослабить bound или скрыть ошибки анализатора.
+
+**Критерии закрытия.** (1) Positive static assertions на concrete error/input/output
+для helper и consumers; (2) negative typing на чужой error с проверкой ожидаемых
+строк/правил diagnostics; (3) отсутствие четырёх diagnostics выше без подавлений;
+(4) адресный declared-error CALL/restore и live identity-required error path с
+сохранением типа, payload, correlation и отказом на foreign/stale identity;
+(5) existing transport/stop regressions и независимое ревью. Общий Pyright gate
+не объявлять зелёным, пока не разрешена и DAG-TYPING-LIVE-01. Исправление не выполнялось.
+
+## DAG-TYPING-LIVE-01 — possibly-unbound live в cleanup (INVESTIGATE, OPEN, 2026-12-12)
+
+**Классификация.** Подтверждена диагностика анализатора, runtime-баг НЕ подтверждён;
+приоритет runtime-дефекта не назначен. Владелец — Engine, метод
+[DAGExecutor._run_workflow_phase](../backend/app/application/engine/runtime/dag/dagExecutor.py:270).
+Источник требования — пункты «типизация всей цепочки», «поведение и эксплуатация»
+единого checklist; finally должен безопасно завершать owning lifecycle.
+
+**Actual код и evidence.** `live: list[tuple[InvocationCoordinator, Claim]] = []`
+на строке 286 — первая инструкция внутри try. Finally на строке 366 читает
+`if live`, затем clear_live/release и end_phase. Pyright выдаёт ровно:
+`dagExecutor.py:366:16 — reportPossiblyUnboundVariable: "live" is possibly unbound`.
+Она воспроизводится общей командой выше; это пятая диагностика, независимая от
+четырёх diagnostics о payload error type. Обычный путь до присваивания с await
+или отдельным вызываемым helper внутри try не найден; поэтому нельзя утверждать,
+что нормальная отмена или ошибка store обязательно приводит к UnboundLocalError.
+
+**Риск, требующий проверки.** Если cleanup реально достижим без binding live,
+чтение local переменной может замаскировать исходное исключение и прервать
+последующий end_phase. Это условный сценарий, не воспроизведённое последствие.
+Возможное ограничение анализа annotated assignment в try также остаётся гипотезой.
+
+**Критерии закрытия.** Установить точную причину diagnostics: предъявить достижимый
+runtime reproducer либо обоснование ограничения анализатора на минимальном примере.
+При разрешённой коррекции обеспечить определённость cleanup state на всех входах
+в finally, сохранив порядок ownership/release/end_phase и исходные исключения;
+проверить адресные exception/cancellation paths. Устранить диагностику без
+ignore/cast/Any и повторить общий typing gate. До расследования не записывать
+runtime FAIL и не объявлять hypothetical утечку claim доказанной. Изменений кода нет.
+
 ## DAG-SNAPSHOT-01 — публичная цепочка apply (OPEN, 2026-12-06)
 
 Зафиксировано по поручению пользователя отдельно от ближайшей миграции generic bounds.

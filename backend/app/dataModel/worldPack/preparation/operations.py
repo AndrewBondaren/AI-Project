@@ -2,7 +2,8 @@
 
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict
+from pydantic import BaseModel, ConfigDict, GetCoreSchemaHandler, GetPydanticSchema
+from pydantic_core import CoreSchema, core_schema
 
 from app.dataModel.worldPack.preparation.addresses import PackPartAddress, PackLocationTerrainAddress, PackSettlementAddress
 from app.dataModel.worldPack.preparation.state import PackPreparationState
@@ -41,11 +42,19 @@ def _exact_chunk_item(value: object) -> object:
     return value
 
 
+def _chunk_item_schema(source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
+    schema = handler(source)
+    return core_schema.json_or_python_schema(
+        json_schema=schema,
+        python_schema=core_schema.no_info_before_validator_function(_exact_chunk_item, schema),
+    )
+
+
 class PackWildernessChunksInput(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid", revalidate_instances="always")
 
     state: PackPreparationState
-    entries: tuple[Annotated[PackWildernessChunkWrite, BeforeValidator(_exact_chunk_item)], ...]
+    entries: tuple[Annotated[PackWildernessChunkWrite, GetPydanticSchema(_chunk_item_schema)], ...]
 
 
 class PackDeletePartInput(BaseModel):

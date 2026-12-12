@@ -419,3 +419,39 @@ async def mixed_dispatch(bound: BoundSectionHandler[FakeTargetIssue],
     assert_type(await bound.apply(section, apply), SectionApplyReceipt | SectionRefused[FakeTargetIssue])
     assert_type(await handler.validate(section, validation), SectionValidation[FakeTargetIssue])
     assert_type(await handler.apply(section, apply), SectionApplyReceipt | SectionRefused[FakeTargetIssue])
+
+
+from typing import Never
+from app.application.patch.contracts.assembly import IPatchSetAssembly
+from app.application.worldSnapshot.contracts.applyPort import IWorldSnapshotApply
+from app.application.engine.contracts.nodeContract import NodeContract
+from app.dataModel.engine.nodes.snapshot.errors import SnapshotPublicNodeError, SnapshotOperationCancelledNodeError
+from app.dataModel.patch.results.assembly import PatchSetAssemblyRefused
+from app.dataModel.worldSnapshot.results.publication import PackActivationResult
+from tests.lifecycle.support.timeLifecycleContracts import (
+    TimeLifecycleAssemblyInput, TimeLifecyclePatchSet, TimeLifecycleSection, TimeLifecycleSnapshotApplyResult,
+    TimeLifecycleChangesInput, TimeLifecyclePrepareOutput, TimeLifecycleAssembleOutput, TimeLifecycleWriteOutput,
+    TimeLifecyclePrepareState, TimeLifecycleWriteState,
+)
+from tests.lifecycle.support.nodes.writeChanges.timeLifecycleRegistration import PREPARE_CHANGES_CONTRACT, WRITE_CHANGES_CONTRACT
+from tests.lifecycle.support.nodes.patchSet.timeLifecycleRegistration import ASSEMBLE_PATCH_SET_CONTRACT
+from tests.lifecycle.support.nodes.snapshot.timeLifecycleRegistration import APPLY_SNAPSHOT_CONTRACT
+
+
+async def mixed_time_lifecycle(assembly: IPatchSetAssembly[TimeLifecycleAssemblyInput, TimeLifecyclePatchSet],
+        snapshot: IWorldSnapshotApply[TimeLifecycleSection, TimeLifecycleSnapshotApplyResult],
+        request: TimeLifecycleAssemblyInput, patch_set: TimeLifecyclePatchSet,
+        binding: PublicationResultBinding[TimeLifecycleSnapshotApplyResult],
+        record: OperationRecord[TimeLifecycleSnapshotApplyResult],
+        prepare_state: TimeLifecyclePrepareState, write_state: TimeLifecycleWriteState) -> None:
+    assert_type(assembly.assemble(request), TimeLifecyclePatchSet | PatchSetAssemblyRefused)
+    assert_type(await snapshot.apply(patch_set), TimeLifecycleSnapshotApplyResult)
+    assert_type(binding.result_model, type[TimeLifecycleSnapshotApplyResult])
+    assert_type(binding.record_model, type[OperationRecord[TimeLifecycleSnapshotApplyResult]])
+    assert_type(record.terminal, TimeLifecycleSnapshotApplyResult | PackActivationResult | GameplayStarted | OperationCancelled | None)
+    assert_type(prepare_state.request, TimeLifecycleChangesInput)
+    assert_type(write_state.request, TimeLifecycleChangesInput)
+    assert_type(PREPARE_CHANGES_CONTRACT, NodeContract[TimeLifecycleChangesInput, TimeLifecyclePrepareOutput, Never])
+    assert_type(ASSEMBLE_PATCH_SET_CONTRACT, NodeContract[TimeLifecycleAssemblyInput, TimeLifecycleAssembleOutput, Never])
+    assert_type(APPLY_SNAPSHOT_CONTRACT, NodeContract[TimeLifecyclePatchSet, TimeLifecycleSnapshotApplyResult, SnapshotPublicNodeError | SnapshotOperationCancelledNodeError])
+    assert_type(WRITE_CHANGES_CONTRACT, NodeContract[TimeLifecycleChangesInput, TimeLifecycleWriteOutput, SnapshotPublicNodeError | SnapshotOperationCancelledNodeError])

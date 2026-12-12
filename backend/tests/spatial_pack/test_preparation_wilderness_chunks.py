@@ -2,6 +2,8 @@
 
 import unittest
 from unittest.mock import patch
+from pydantic import ValidationError
+from app.dataModel.fields.validatedFieldPath import ModelIdentity, VariantSegment
 
 from app.application.worldData.pack.preparation.packPreparationService import PackPreparationService
 from app.application.worldData.pack.preparation.errors import PackPreparationFailure
@@ -228,15 +230,58 @@ class WildernessChunkTransitionTests(unittest.TestCase):
         self.assertEqual(caught.exception.error.reason.value, "invalid_input")
         issues = caught.exception.error.issues
         self.assertEqual(len(issues), 4)
-        assert isinstance(issues[0], WireShapeIssue)
+        assert isinstance(issues[0], JsonFieldError)
         self.assertEqual(issues[0].code.value, "SCHEMA_VIOLATION")
-        self.assertEqual(issues[0].location.parts, ("entries", 0, "part", "provenance", "new", "provenance", "planning"))
+        self.assertEqual(issues[0].pydantic_type, "tuple_type")
+        self.assertEqual(issues[0].location.parts, ())
+        path = ("entries", 0, "part", "provenance", "provenance", "planning")
+        self.assertEqual(issues[0].wire_path, path)
+        self.assertEqual(issues[0].path.projection(), path)
+        self.assertEqual(issues[0].path.root, ModelIdentity.of(PackWildernessChunksInput))
+        self.assertEqual(tuple(segment.branch for segment in issues[0].path.segments
+                               if isinstance(segment, VariantSegment)),
+                         (ModelIdentity.of(PackNewPartProvenance),))
         expected = (("format_mismatch", ("entries", 0, "part", "artifact")),
                     ("source_proof_mismatch", ("entries", 0, "part", "provenance")),
                     ("duplicate_address", ("entries", 1, "part", "address")))
         for issue, (code, path) in zip(issues[1:], expected, strict=True):
             assert isinstance(issue, PackPreparationIssue)
             self.assertEqual((issue.code.value, issue.path.projection()), (code, path))
+        error = caught.exception.error
+        restored_error = type(error).model_validate_json(error.model_dump_json())
+        self.assertEqual(restored_error, error)
+        self.assertEqual(tuple(type(issue) for issue in restored_error.issues),
+                         tuple(type(issue) for issue in issues))
+
+    def test_batch_json_round_trip_and_strict_python_admission(self) -> None:
+        from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
+
+        item = self.item(5)
+        request = PackWildernessChunksInput(state=self.state, entries=(item,))
+        wire = InvocationCoordinator.encode(request, PackWildernessChunksInput)
+        restored = PackWildernessChunksInput.model_validate_json(wire)
+        self.assertEqual(restored, request)
+        self.assertEqual(type(restored.entries[0]), PackWildernessChunkWrite)
+        self.assertEqual(PackPreparationService().write_wilderness_chunks(restored),
+                         PackPreparationService().write_wilderness_chunks(request))
+        for field in ("planning", "uses", "metadata_inputs"):
+            raw = request.model_dump()
+            entry = raw["entries"][0]
+            if field == "planning":
+                entry["part"]["provenance"]["provenance"][field] = []
+            elif field == "uses":
+                entry["part"]["provenance"]["provenance"]["source_proof"][field] = []
+            else:
+                entry[field] = list(entry[field])
+            with self.subTest(field=field), self.assertRaises(ValidationError) as caught:
+                PackWildernessChunksInput.model_validate(raw)
+            self.assertEqual([error["type"] for error in caught.exception.errors()], ["tuple_type"])
+        single = PackWildernessChunkInput(state=self.state, part=item.part,
+            refine_role=item.refine_role, metadata_inputs=item.metadata_inputs)
+        with self.assertRaises(ValidationError):
+            PackWildernessChunksInput(state=self.state, entries=(single,))
+        with self.assertRaises(ValidationError):
+            PackWildernessChunksInput.model_validate({"state": self.state, "entries": [item]})
 
     def test_empty_batch_still_revalidates_state(self) -> None:
         state = self.state.model_copy(update={"assembly": self.state.assembly.model_copy(update={"fine_cell_size": "bad"})})

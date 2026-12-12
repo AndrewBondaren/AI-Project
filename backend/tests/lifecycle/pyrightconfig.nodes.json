@@ -16,7 +16,11 @@
     "support/subjectParticipant.py",
     "support/subjectCodec.py",
     "support/sqliteParticipants.py",
-    "support/sqliteComposition.py"
+    "support/sqliteComposition.py",
+    "support/timeLifecycleContracts.py",
+    "support/timeLifecycleManifest.py",
+    "support/timeLifecycleComposition.py",
+    "test_time_lifecycle_write_chain.py"
   ],
   "extraPaths": ["../.."],
   "venvPath": "../..",

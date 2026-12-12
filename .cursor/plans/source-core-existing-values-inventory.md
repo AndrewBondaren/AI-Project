@@ -1,5 +1,7 @@
 # Source: фактические values и методы, 2026-11-22
 
+Actual-пути ниже сохраняются как инвентаризация. Целевое размещение **каждого класса в отдельной папке**, поля/методы и критерии по требованию пользователя 2026-12-12 — [каталог классов/POJO](source-core-class-method-pojo-catalog.md). Runtime relocation ещё не выполнен; общие actual модули не выдаются за соответствие новому правилу.
+
 Статическая инвентаризация для АР-6; не независимая приёмка и не разрешение обхода АР-1…АР-5. Источник — фактические файлы `backend/app/dataModel/sourceVersioning`. Ниже module означает `app.dataModel.sourceVersioning.<module>`. Наследуемые Pydantic construction/validation/serialization методы сохраняют общую границу SourceValue; отдельного бизнес-метода у записи нет, если указан «только construction».
 
 Для всех записей: строгие immutable поля, без IO/application imports/union/closure/commit. Проверять невозможность изменения вложенного значения, отказ extra fields и отсутствие coercion. Результат construction не удостоверяет finalize/retention/availability. Нарушение любого из этих запретов — отказ по ответственности. Manual ValueError/неполная агрегация остаются существующим долгом G1 §3, не объявлены исправленными этой инвентаризацией.

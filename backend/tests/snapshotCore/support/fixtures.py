@@ -11,7 +11,7 @@ import asyncio
 import selectors
 import tempfile
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -29,6 +29,7 @@ from app.db.models.snapshotCore.historyRows import WorldSnapshotRow, PlayerSnaps
 from app.db.models.artifacts.catalogRows import ArtifactCatalogRow, ArtifactStorageEventRow
 from app.db.models.artifacts.holderRows import ArtifactHolderEventRow
 from app.db.models.artifacts.leaseRows import ArtifactLeaseEventRow, ArtifactWriterClaimRow
+from app.dataModel.worldSnapshot.identity.publication import WorldPublicationRef
 
 type SnapshotTestBundle = tuple[Database, SqlitePublicationCommitStore, SqliteWorldPublicationStore,
     SqlitePlayerPublicationStore, SqliteSnapshotHistoryStore, SqliteOperationStore[SnapshotTestResult]]
@@ -183,7 +184,7 @@ def close_writers(conn, op="stage"):
            predecessor_id=op + "-lease", event_seq=2, fence=1, admission_open=0)
 
 
-def run_async(coroutine):
+def run_async[T](coroutine: Coroutine[object, object, T]) -> T:
     # Real tasks, worker threads and SQLite; only the unused network wakeup
     # socket is replaced by bounded selector polling in this restricted host.
     def no_pipe(loop):
@@ -240,7 +241,7 @@ async def live_database(path: str | Path | None = None, seed: bool = True) -> As
             temporary.cleanup()
 
 
-async def live_started(bundle):
+async def live_started(bundle: SnapshotTestBundle) -> WorldPublicationRef:
     from app.dataModel.artifacts.references import ArtifactRef, ArtifactKind, ArtifactFormatRegistry
     from app.dataModel.artifacts.lifecycle.operation.kinds import OperationKind
     from app.dataModel.registryKey import RegistryKey

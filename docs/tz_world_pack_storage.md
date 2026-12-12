@@ -8,6 +8,8 @@ metadata:
 
 > **План имплементации агента:** [`.cursor/plans/world-data-storage-migration-done.md`](../.cursor/plans/world-data-storage-migration-done.md)
 
+> **Pack DAG — схема интеграции, согласованная 2026-12-12:** [семейства, ответственность нод и конкретные публичные методы Pack](../.cursor/plans/pack-dag-family-method-diagrams.md). `read_pack` / `write_pack` вызывают operation-ноды через Engine CALL; каждая leaf вызывает один owning public method. Ссылка фиксирует локальную схему, не полную приёмку контрактов/реализации и не генераторный маршрут; условия готовности перечислены в документе.
+
 ## Назначение
 
 **Приоритетное уточнение 2026-11-19:** пользователь выбрал [разделение версий DAG-операций и persisted formats](../.cursor/plans/pack-format-version-ownership.md). Цель — один формат Pack с ArtifactRef.format_version; удаление дублирующих pack_version/codec_version/payload_format из manifest конкретизируется после проверки consumers/import-export и сверки координатора. Прежние требования ниже о безусловном сохранении этих полей и паре wire 3.0.0/storage 2 больше не фиксируют конечную схему. Это направление перехода, не выполненная миграция и не разрешение менять текущие bytes или назначать новый version number.

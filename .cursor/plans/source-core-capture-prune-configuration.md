@@ -35,7 +35,7 @@ ArtifactRef→decoded content correlation должна быть обеспече
 
 SourceCaptureCandidateChecker относится к проверке отношений кандидата, а не к сборке модели. Нужен до finalize, однако он не должен дублировать SourceCaptureMembershipChecker: world/descriptor checks и проверка exact mapping имеют единственные общие реализации. Finalization добавляет только evidence, которого нет у pure проверок: exact revision read, artifact identity/seal и атомарное сохранение witness/retention через принятые ports.
 
-Existing internal signature сохраняется как основание:
+Историческая witness-only signature (не полный executable вход после materialized дельты):
 
 ```python
 async def finalize(self, request: SourceCaptureWitness, *,
@@ -43,6 +43,45 @@ async def finalize(self, request: SourceCaptureWitness, *,
 ```
 
 Это не публичный DAG-вход; SourceCaptureAdapter не становится публичным обходным фасадом. Lease — runtime capability, не поле Source persisted POJO. Public capture acquisition ещё требует отдельного контракта; факт наличия internal finalize его не закрывает.
+
+### CURRENT finalization composition — 2026-12-12
+
+**Уточнение writer ownership:** historical §12.2 не вызывает witness backend.write: запись выполняет store.append, затем backend.verify, seal/holds под одним claim finalizer. Следовательно, конфликт двух claims не является установленным дефектом того trace. Actual ArtifactBackend.write сам owns/drains writer claim; запрещено добавлять его внутрь другого active claim. Последовательные полностью закрытые claims write, затем verify/seal — иной случай и не nested violation. При окончательном binding явно выбрать, нужен ли witness backend.write вообще; для каждой фазы назвать единственного claim/cleanup owner. Store append/verify/seal/retention должны иметь один atomic outcome; verification provisional row внутри transaction не удостоверяет committed finalization снаружи. Это уточнение не восстанавливает отозванные scoped collector reads и не объявляет старую composition принятой.
+
+Исправление P1 независимого ревью: §12.2 proof spec со scoped read_capture_body/collect_capture_body отозван как executable composition целиком. Не использовать его constructor, signature или nested calls наряду с новым pure collector. Ни SourceProofReadBinding, ни scoped collector не являются зависимостями текущего finalizer. SourceCaptureAdapter, только пересылавший те же аргументы, исключён из target как необоснованный wrapper. Это собственная корректировка проекта; executable external binding и приёмка остаются OPEN.
+
+**Собственные operands finalizer:** request: SourceCaptureWitness; capture: SourceCapture; collections: tuple[tuple[SourceCollectionVersion, SourceCollectionBody], ...]; dependencies: DependencyGraph; admitted_refs: tuple[ArtifactRef, ...]. Это те же existing/internal типы, что у `SourceProofClosureCollector.collect_candidate` в [X-READ §3](source-x-read-internal-boundary.md#3-внутренний-trace-без-storage); новых mirror POJO нет. Они предъявляются полностью материализованными с exact ref→value correlation. Ни constructor witness, ни сами tuples не удостоверяют authority. Lease, permitted transaction и authoritative replay/current-state observations — отдельные capability/evidence operands; окончательная signature не объявляется готовой без их owning типов.
+
+**Dependencies и разделение обязанностей:** immutable Source descriptors/canonical format declarations; один SourceProofClosureCollector (candidate checker внутри него); SourceCaptureFinalizationStore для own identity/content facts; owning witness format backend; разрешённая transaction/retention boundary. SourceRevisionReadBinding не скрытый reader finalizer: authoritative revision observation приходит через согласованный binding, pure Source comparison с mappings — своя обязанность Source. Полная constructor signature и concrete observation type ещё требуют собственного завершения после внешнего контракта; запрещены placeholder/Any callbacks. SourceCandidateChecker повторно снаружи collector не вызывается.
+
+Одна текущая композиция с явной точкой недостающего binding:
+
+1. Допустить request и correlation materialized operands; вычислить exact witness ref существующим canonical правилом. Пропуск input не исправляется чтением или latest fallback.
+2. Получить authoritative exact identity/content observation через разрешённую Source store boundary. Same uid/different content → conflict; confirmed same identity → replay проверяет предъявленный historical content/availability, не latest и не новую mutable eligibility. Missing input для replay — input gap, не physical missing. Unknown observation не трактуется как отсутствие записи.
+3. Для новой попытки вызвать **один** `collect_candidate(request, capture=..., collections=..., dependencies=..., admitted_refs=...)`. Он проверяет completeness/relations и возвращает candidate refs без witness + gaps/issues. Finalizer собирает FINALIZE_CAPTURE failure после всех независимых checks; при отказе никакого reserve/append/seal. Он не конструирует synthetic finalized proof.
+4. В разрешённой write boundary повторно проверить authoritative uid/current revisions и protection exact computed refs; observation до транзакции не заменяет защищённый compare. Same uid после конкурентного commit → replay; иное content → conflict. Immutable materialized bodies не перечитываются внутри collector. Перепроверка authority/consistency не является второй semantic traversal.
+5. Только после допуска — append own witness facts и owning verification/seal/retention effects в **одной согласованной atomic boundary**. Кто предоставляет permitted writer/transaction и exact nested calls, ещё OPEN; старый Sqlite scopes/leases recipe не подставляется автоматически. Source store сам commit не делает, witness backend не запускает finalize. Body payload и holder chains не реализуются Source вторым механизмом.
+6. Возврат SourceCaptureRef только после confirmed completion/required cleanup; domain отказ после effects — только после confirmed rollback, unknown/cancel/infrastructure сохраняются. SourceFinalizeAbort допустим лишь как internal перенос того же refusal через rollback, не как evidence rollback. Нет retry loop, нового uid или следующей DAG операции.
+
+Гарантии прежнего проекта identity/replay/atomicity сохраняются, но конкретный SQL adapter recipe больше не выдан за утверждённый call graph. Собственный остаток: exact pure revision-observation check и полные constructor/method bindings finalizer; внешний остаток: permitted transaction/authority/committed observation types. Пока любой из них OPEN, finalizer не принят и не разрешён к реализации. Это не блокирует независимую проработку pure candidate collector.
+
+#### Pure revision-observation predicate — уточнение собственного проекта
+
+Одна функция `application/worldData/sourceVersioning/capture/revisionObservation.py::check_capture_revisions`, не новый service или reader:
+
+```python
+def check_capture_revisions(
+    capture: SourceCapture, *,
+    objects: tuple[tuple[SourceVersionRef, SourceBodyVersion | None], ...],
+    collections: tuple[tuple[SourceCollectionVersionRef, SourceCollectionVersion | None], ...],
+) -> tuple[SourceLogicIssue, ...]: ...
+```
+
+Первый элемент пары — exact requested ref из capture mapping; второй — authoritative live current mapping этой identity либо подтверждённое отсутствие live mapping (включая tombstone). Для каждой capture identity ровно одна пара, без лишних/дублирующихся keys; missing pair — ValueError internal incomplete observation, не authoritative absence. None допустим только как результат owning observation; caller не выводит его из неполного materialized набора. Actual Source read/transaction binding обязан обеспечить consistent observation и защиту compare до append; pure функция этого не удостоверяет.
+
+Функция проверяет initial capture eligibility, не replay уже committed capture. None либо несовпадение exact revision даёт REVISION_CONFLICT с source=requested ref; одинаковая revision с другим body даёт BODY_MAPPING_CONFLICT с source=requested и artifact=capture mapping body. Сначала objects, затем collections, в canonical capture порядке; независимые issues собираются, group/use=None. Full identity mismatch между requested и current, duplicate/missing observation, неверный тип — internal input failure, не domain refusal. При одинаковых exact ref/body issue нет. Finalizer собирает FINALIZE_CAPTURE failure после объединения своих независимых issues; функция не создаёт SourceFailure, не вызывает collector/IO и не делает effects.
+
+Проверки: missing pair отличается от explicit None; stale revision и same-revision/different-body различаются; два независимых конфликта сохраняют порядок; success не назначает revisions; historical committed replay не вызывает этот predicate. Собственный predicate теперь описан; финальная method/constructor signature и atomic binding finalizer ещё OPEN, а прежняя формулировка «не определён predicate» заменена этим проектом, не runtime PASS.
 
 Проверки границ: capture constructor не читает DB; невалидные world/duplicate mappings отвергаются; создание witness не считается committed finalize; никакая pure проверка не утверждает наличие holds. Capture body/witness POJO не дублируются.
 

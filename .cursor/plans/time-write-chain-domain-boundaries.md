@@ -1,10 +1,18 @@
 # Time → PatchSet → Snapshot: границы и план поставки
 
+## G5 — независимая локальная приёмка завершена, 2026-12-12
+
+Reviewer `01a26765-4d8f-7432-9c00-68eb8719f42d` выдал **scoped PASS G1–G4**: локальная Time write-цепочка и mock reuse приняты; подтверждённых дефектов в проверенной дельте не обнаружено. Проверены actual код/diff, регистрации, вложенные вызовы, единый checklist с примерами A–D, три запрета DAG, типизация Q/P/T/errors, сохранение original operands, порядок CALL, restore и SQLite evidence.
+
+Независимые прогоны reviewer: Time chain/transport/SQLite/outcomes/typing/registration/PatchSet — **24 OK**; mock orchestration/Engine и примеры A–D — **75 OK**; Lifecycle nodes Pyright — **0 ошибок**; explicit Time runtime/contracts/fixture Pyright — **0 ошибок**. Exact negative harness прошёл. Эти числа не суммируются между собой или с авторскими прогонами ниже. Первый SQLite запуск с `PermissionError [WinError 5]` повторён с разрешённым доступом и прошёл.
+
+Этот verdict supersedes все исторические pending/OPEN формулировки ниже о G0 freeze, реализации G1–G4 и ожидании G5 **только для данного локального среза**. Production capture/DI/wiring, mixed Time+Lifecycle, Physics и общий N5 остаются OUT. Произвольная concurrency и отдельный stale-Q race не доказаны. Приёмка не распространяется на репозиторий целиком или посторонние изменения рабочего дерева.
+
 ## Execution handoff 2026-12-12 — G0 frozen, G1 delivered
 
 ### G2–G4 implementation evidence — 2026-12-12
 
-Реализованы согласованные Q, перенос carriers, три Time-ноды и explicit registration. Builder `make_time_apply_graph` возвращает тот же staging; прежний `make_time_apply` делегирует и сохраняет tuple2 API. G2–G4 предъявлены по авторским проверкам; G5 независимая приёмка OPEN. Никаких server/commit/push, core/storage/schema изменений, production capture/DI или mixed маршрута.
+Реализованы согласованные Q, перенос carriers, три Time-ноды и explicit registration. Builder `make_time_apply_graph` возвращает тот же staging; прежний `make_time_apply` делегирует и сохраняет tuple2 API. G2–G4 предъявлены по авторским проверкам и затем получили scoped PASS G5, зафиксированный выше. Никаких server/commit/push, core/storage/schema изменений, production capture/DI или mixed маршрута.
 
 Фактическая проверка ответственности: `WriteTimeChangesNode.start/resume` выполняет только CALL, transport branching и accepted original-operand mapping в validated Q. Preparation/advance/section остаются existing Time; `AssembleTimePatchSetNode.execute` — один `IPatchSetAssembly.assemble`; `ApplyTimeSnapshotNode.execute` — один `IWorldSnapshotApply.apply`, только два узких public exception mappings. Ноды не импортируют nodeBinding, storage или concrete domain implementations. `nodeContracts` не импортирует nodes/services. Подмена реализации домена при неизменном public контракте не меняет parent. Три DAG запрета/порядок сохранены в этом срезе; общая domain/production приёмка не заявляется.
 
@@ -22,7 +30,7 @@
 
 Первый SQLite запуск был заблокирован `PermissionError [WinError 5]` при создании временной БД; повтор с разрешённым доступом прошёл. Это sandbox failure, не продуктовый отказ. После каждого isolated apply_patch запрошен review (`queued`); этот ответ не подтверждает фактическую отрисовку панели пользователю.
 
-Координатор `01a250e0-2661-7b62-b40e-c91e0ce46841` сверил exact downstream карточку в рамках принятого поручения реализации. Эта запись supersedes ниже исторические OPEN G0 и proposed paths только в указанном scope; независимый G5 ещё не принят.
+Координатор `01a250e0-2661-7b62-b40e-c91e0ce46841` сверил exact downstream карточку в рамках принятого поручения реализации. Эта запись supersedes ниже исторические OPEN G0 и proposed paths только в указанном scope; независимый G5 завершён scoped PASS выше.
 
 - `app/composition/snapshotTime/contracts.py`: `TimePatchSetAssemblyInput(PatchSetAssemblyInput[TimeAdvanceSection])`, без полей/validators.
 - `app/composition/snapshotTime/nodeContracts.py`: `TimeWriteChangesInput(request: PrepareAdvance, assembly_input: TimePatchSetAssemblyInput)` с field validator пустых initial sections; `TimeAssemblePatchSetOutput(value: TimePatchSet | PatchSetAssemblyRefused)`; `TimeWriteChangesOutput(value: TimeSnapshotApplyResult | PatchSetAssemblyRefused | TimeSectionContextMismatch | TimeAdvanceMustBePositive | TimeRangeOverflow)`; `TimeWriteChangesState(stage: Literal['prepare', 'assemble', 'apply'], request: TimeWriteChangesInput)`. Все модели strict/frozen/extra-forbid/revalidate-always. Placement согласован рядом с closed Q/P/T, без обратного dataModel→composition импорта. Модели не импортируют nodes/services/binding.

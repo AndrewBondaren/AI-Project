@@ -2,9 +2,106 @@
 
 **Статус:** архитектурная карта межплановых gates, v6.18 (2026-11-08), с cross-cutting навигацией ERROR-CONTRACTS-1 и пооперационными handoff публичных доменных методов генератора; **не** разрешение на код, изменение POJO/enum, cutover или закрытие owning-планов. Путь документа: `.cursor/plans/world-generation-plan-dependency-graph.md`.
 
-**Текущая очередь и источники приёмки приведены в §12.** Разделы 9–11 сохраняют историю последовательных сверок.
+**Актуальная сводка записи и две связанные диаграммы — §0 (2026-12-12).**
+Очередь §12 и статусы v6.18 сохраняют датированное evidence; они не отменяют
+последующую scoped приёмку записи. Полная повторная приёмка всех owning-планов
+генерации этим обновлением не заявляется.
 
 **Назначение:** показать зависимости **конкретных этапов**, а не объявлять один большой план prerequisite другого. Нормативный источник контрактов, статусов и доказательств приёмки — **соответствующий owning-план**; эта карта не вводит новые API, владельцев, типы, численные budgets, путь хранения, обязательный глобальный порядок и не меняет его решение. При конфликте сначала исправить и согласовать owning-план, затем синхронизировать эту карту.
+
+## 0. Генерация и запись: две диаграммы одного графа планов — 2026-12-12
+
+Первый граф генерации сохранён: подробные диаграммы §§3–4 и реестр рёбер §5
+не удалены и не заменены новой архитектурой. Ниже две сводные проекции той же
+карты. Стрелка обозначает зависимость указанного этапа; пунктир — handoff,
+который требует конкретного binding, а не новый принятый CALL или parent/child.
+Зелёный — scoped PASS; жёлтый — частичная/контрактная готовность; серый —
+полная production-приёмка не подтверждена этой сверкой. Это не оценка процента
+готовности всего домена и не утверждение, что при сером статусе кода нет.
+
+### 0.1. Первый граф — создание мира и генерация
+
+```mermaid
+flowchart TD
+    GEO["GEO / Hydrology<br/>Контракт источника принят<br/>Production cutover отдельно"]
+    SP["Spatial / Pack<br/>Read и publication gates по owning-планам"]
+    PORTS["Публичные операции генератора<br/>GEN-PORTS / bake reads / surface preparation"]
+    ENG["Typed Engine<br/>Переиспользуется принятыми локальными цепочками"]
+    GEN["GEN-DAG-1 + GEN-DAG-NODE-DEPENDENCY<br/>Граф создания мира существует<br/>Полная production-приёмка не подтверждена"]
+    PUB["Pack / pregame publication<br/>Отдельный путь от Snapshot.apply"]
+    CUT["Production cutover + bake E2E<br/>Не закрыты локальным mixed PASS"]
+    WRITE["Общие механизмы записи — диаграмма 0.2<br/>Локальный mixed Scoped PASS"]
+    GEO --> PORTS
+    SP -. "нужные конкретному consumer ports" .-> PORTS
+    PORTS --> GEN
+    ENG --> GEN
+    GEO -. "GEO-ACCEPTED для cutover" .-> CUT
+    GEN --> CUT
+    PUB -. "pregame consumer binding" .-> GEN
+    WRITE -. "применимый runtime write binding" .-> GEN
+    classDef done fill:#dff3e4,stroke:#278344,color:#163b20;
+    classDef partial fill:#fff1cc,stroke:#b88716,color:#513b09;
+    classDef open fill:#edf0f5,stroke:#8793a5,color:#344054;
+    class ENG,WRITE done;
+    class GEO,SP,PORTS,PUB partial;
+    class GEN,CUT open;
+```
+
+Owning граф создания генератора — [GEN-DAG-1](gen-dag-1-post-geo-ws.md),
+роли/контракты — [GEN-DAG-NODE-DEPENDENCY](gen-dag-node-dependency.md).
+Он не отменён и не сводится к новой задаче «создать generator wiring с нуля».
+Точные bootstrap/runtime зависимости остаются в §§3–5: pregame Pack activation
+не подменяется Snapshot.apply, а поздняя bake E2E приёмка не становится входным
+условием реализации локальных механизмов записи. Отсутствие полного production
+caller генератора не блокировало и не переоткрывает принятый mixed-срез.
+
+### 0.2. Второй граф — запись изменений и её локальная приёмка
+
+Актуализирован 2026-12-12 по CURRENT общего плана записи и final scoped review.
+Это зависимости поставки/повторного использования, не последовательный запуск
+Time-only и Lifecycle-only публикаций. Mixed выполняет один общий apply/commit.
+Статус относится к используемым локальным срезам, не к полным доменным планам.
+
+```mermaid
+flowchart TD
+    PATCH["PatchSet core<br/>✅ PS-I1–PS-I2"] --> TIME
+    TD["Time: подготовка и writer<br/>✅ Локальный срез"] --> TIME
+    ART["Artifacts + Publication<br/>✅ CLOSED / protection / terminal<br/>В используемой локальной границе"] --> SNAP
+    SNAP["Snapshot public apply<br/>✅ Локальная атомарная запись"] --> TIME
+    TIME["Time write-chain<br/>✅ G5 Scoped PASS"] -->|"reuse компонентов"| MIX
+    LC["Subject A + Lifecycle<br/>✅ Локальный Scoped PASS"] -->|"reuse компонентов"| MIX
+    PATCH --> MIX
+    SNAP --> MIX
+    MIX["Общий план нод записи<br/>✅ Mixed Time + subject A + Lifecycle<br/>Один publication commit · Scoped PASS"]
+    MIX --> EVID["✅ Commit / rollback / C2 / CAS<br/>Unknown / cancel / reopen replay<br/>5 restore фаз · exact typing"]
+    MIX -. "конкретный handoff ещё требуется" .-> GEN["Граф генерации 0.1<br/>⬜ Production producer / consumer binding"]
+    GEN -.-> PROD["⬜ Общий production E2E / N5"]
+    ART -. "статус документа" .-> DOC["⚠ Синхронизация owning Artifacts/Snapshot plans<br/>Не повторная реализация"]
+    SNAP -. "статус документа" .-> DOC
+    classDef done fill:#dff3e4,stroke:#278344,color:#163b20;
+    classDef sync fill:#fff1cc,stroke:#b88716,color:#513b09;
+    classDef open fill:#edf0f5,stroke:#8793a5,color:#344054;
+    class PATCH,TD,ART,SNAP,TIME,LC,MIX,EVID done;
+    class DOC sync;
+    class GEN,PROD open;
+```
+
+| Owning план / участок | Подтверждённый статус и предел |
+|---|---|
+| [PatchSet core](patch-set-core-implementation.md) | PS-I1–PS-I2 реализованы и приняты; не общий production union |
+| [Time write-chain](time-write-chain-domain-boundaries.md) | G5 Scoped PASS отдельной Time цепочки; не полный генератор |
+| [Lifecycle](entity-lifecycle.md) | Локальный generic/mock A с subject/evidence принят; production migration отдельно |
+| [Общий план нод записи, CURRENT](dag-write-nodes-implementation.md#current-цепочка-подготовки--patchset--snapshot-по-нодам--2026-12-12) | Mixed реализован и принят: reviewer 01a26a71-8c47-7d92-8390-568d935df45d, 16 файлов; отдельно пользовательский «Pass». 13 mixed+typing OK, отдельно 101 regression OK, Pyright 0. Это evidence reviewer, не новый прогон этой карты |
+| [Artifacts delivery](artifacts-public-staging-dag.md) / [Snapshot trace](snapshot-public-apply-atomic-trace.md) | Верхние записи ещё описывают runtime/cutover как предстоящие; не использовать их как доказательство отсутствия принятых механизмов. Owning документальная синхронизация остаётся отдельно, без повторной реализации |
+| [GEN-DAG](gen-dag-1-post-geo-ws.md) / [node dependency](gen-dag-node-dependency.md) | Existing граф и контрактные gates сохранены; полный production cutover этой сверкой не принят. Нельзя переносить mixed PASS на все его ветви |
+
+Mixed evidence подтверждает один publication commit Time/subject/Lifecycle,
+rollback/C2/metadata/CAS, unknown/cancel, reopen exact replay и пять restore фаз.
+Preparation/claim имеют собственные durable границы. Arbitrary concurrency,
+Physics, generator production wiring и общий N5 этим не закрыты. Старые ожидания
+Time writer/public apply/mixed binding в этой карте superseded только в данном
+локальном scope; остальные gates не закрываются автоматически. Новых нод,
+контрактов, runtime-правок и задач владельцам диаграммы не назначают.
 
 ## 1. Участники, владельцы, статус
 

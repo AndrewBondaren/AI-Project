@@ -61,7 +61,7 @@ Closure evaluation — одна общая внутренняя ответств
 | Класс/роль-кандидат | Одна функция | Входная зависимость / эффект | Проверка / отказ |
 |---|---|---|---|
 | SourceRevisionChangeClassifier | classify: определить semantic изменение относительно предъявленной revision | Готовые identity/semantic evidence; pure | Не вызывает чужой projector, не назначает history seq по latest lookup |
-| SourceRevisionTransitionBuilder | build: построить следующий допустимый Source revision transition | Результат классификации и предъявленная предыдущая revision; pure | Не пишет историю; не смешивает seq и artifact content hash |
+| next_revision (функция) | Единственная arithmetic по previous + semantic_hash; SourceRevisionTransitionBuilder исключён после ревью 2026-12-12 | Проверенные operands; batch и transition predicates используют напрямую | Не пишет историю; не смешивает semantic hash и artifact content hash; не требует classifier-wrapper |
 | SourceRevisionAppender | append: append immutable transition через Source port | Scope-bound write, concrete binding deferred INT-WRITER | Не commit, не вычисляет semantic policy, не вызывает owning writer |
 | SourceCaptureAssembler | assemble: построить capture из готовых exact mappings | Предъявленные body/collection revisions; pure | Не выбирает latest и не запускает producers |
 | SourceCaptureCandidateChecker | check: проверить полноту/связность кандидата capture | Предъявленные значения и Source checks | Не утверждает committed finalization |

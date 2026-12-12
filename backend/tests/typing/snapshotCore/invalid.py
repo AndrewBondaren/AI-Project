@@ -392,3 +392,37 @@ class SingleModelContextHandler(DomainSectionHandler[FakeSection, FakeTargetIssu
 
     async def apply(self, section: FakeSection, context: SnapshotApplyContext[FakeSection]) -> SectionApplyReceipt:  # EXPECT: reportIncompatibleMethodOverride
         raise NotImplementedError
+
+
+from typing import Never
+from app.application.patch.contracts.assembly import IPatchSetAssembly
+from app.application.engine.contracts.nodeContract import NodeContract
+from app.dataModel.engine.nodes.snapshot.errors import SnapshotPublicNodeError
+from app.composition.snapshotTime.nodeContracts import TimeWriteChangesInput, TimeWriteChangesState
+from tests.lifecycle.support.timeLifecycleContracts import (
+    TimeLifecycleAssemblyInput, TimeLifecyclePatchSet, TimeLifecycleSection, TimeLifecycleSnapshotApplyResult,
+    TimeLifecycleChangesInput, TimeLifecyclePrepareOutput, TimeLifecycleWriteState, TimeLifecycleWriteOutput,
+)
+
+
+async def invalid_mixed_operands(assembly: IPatchSetAssembly[TimeLifecycleAssemblyInput, TimeLifecyclePatchSet],
+        snapshot: IWorldSnapshotApply[TimeLifecycleSection, TimeLifecycleSnapshotApplyResult],
+        q: TimeLifecycleAssemblyInput, p: TimeLifecyclePatchSet, foreign: FakeTargetIssue,
+        request: TimeWriteChangesInput, state: TimeWriteChangesState) -> TimeLifecycleWriteState:
+    assembly.assemble(p)  # EXPECT: reportArgumentType
+    await snapshot.apply(q)  # EXPECT: reportArgumentType
+    TimeLifecycleWriteState(request=request, stage="prepare")  # EXPECT: reportArgumentType
+    TimeLifecycleSnapshotApplyResult(category=SnapshotApplyOutcomeKind.REJECTED, operation_id="op", request_fingerprint="a" * 64, committed=None, diagnostics=(foreign,))  # EXPECT: reportArgumentType
+    return state  # EXPECT: reportReturnType
+
+
+def invalid_mixed_binding(value: PublicationResultBinding[MockSnapshotApplyResult]) -> PublicationResultBinding[TimeLifecycleSnapshotApplyResult]:
+    return value  # EXPECT: reportReturnType
+
+
+def invalid_mixed_terminal(value: MockSnapshotApplyResult) -> None:
+    TimeLifecycleWriteOutput(value=value)  # EXPECT: reportArgumentType
+
+
+def invalid_mixed_never(contract: NodeContract[TimeLifecycleChangesInput, TimeLifecyclePrepareOutput, Never]) -> None:
+    NodeContract[TimeLifecycleChangesInput, TimeLifecyclePrepareOutput, Never](input_type=contract.input_type, output_type=contract.output_type, contract_id=contract.contract_id, version=contract.version, reads=(), calls=(), error_types=(SnapshotPublicNodeError,))  # EXPECT: reportArgumentType

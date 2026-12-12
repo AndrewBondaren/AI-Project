@@ -1,5 +1,26 @@
 # GEN-DAG: семейства Cache, Pack и Source
 
+## CURRENT: диаграммы локального Pack-ядра — 2026-12-12
+
+По согласованию с пользователем сохранены [диаграммы семейств Pack, ответственности нод и привязки публичных методов](pack-dag-family-method-diagrams.md): `read_pack` / `write_pack` → Engine CALL → 14 operation-нод → по одному публичному методу `PinnedManifestReader` / `PackPreparationService`. Согласована схема интеграции; точные POJO, регистрации, lifecycle/restore и пооперационная готовность требуют отдельных карточек. Это не полная implementation-приёмка и не разрешение писать код. Генераторные связи не назначены; текущие Source-разделы и принятые срезы других доменов не меняются.
+
+**Коррекция после независимого ревью, 2026-12-12:** текущий предложенный пакет Pack определён в [CURRENT LOCAL14](#pack-local14-current); исторические Pack-объявления 5/25 ниже не задают его unions, размещение или One/All. По поручению пользователя исправляются наши документы; F1/F3 переданы Pack 2, F2 относится к существующему Engine-долгу `DAG-TYPING-ERROR-01/LIVE-01`. [Отчёт ревью](pack-dag-local14-independent-review-2026-12-12.md) сохраняет исходный вердикт. Уточнение документов не закрывает runtime evidence и не разрешает реализацию.
+
+## CURRENT: граница Source DAG — решение пользователя 2026-12-12
+
+Текущий результат работы — **ядро семейства Source в DAG и локальная интеграция с публичными операциями Source**. После этого семейство развивается по мере подключения генератора и появления конкретных потребителей. Подключение генератора и production wiring не являются условиями приёмки локального ядра.
+
+- **Наша сторона — DAG:** `read_source`, отдельные operation-ноды, типизированные команды/результаты/ошибки, Engine CALL, явные регистрации, восстановление и локальные интеграционные проверки. Маршрут: caller → Engine CALL `read_source` → Engine CALL operation leaf → один публичный метод Source → owning result/error → возврат через Engine. Parent/coordinator не вызывает домен напрямую; прямой вызов чужого `node.execute` запрещён.
+- **Source 2 — owning сторона:** архитектура, публичные контракты и реализация самого Source по его принятому порядку. DAG не реализует normalization, matching, subset, fingerprint, closure или получение недостающих Source данных и не создаёт зеркальные POJO/ошибки.
+- Цели proof-операций — пять отдельных public owners `admit/read/admit_groups/verify_groups/select` по [актуальной Source boundary](source-core-public-boundaries.md) и [spec §9.1](source-proof-v2-contract-spec.md#91-публичные-значения-и-операции). Исторические упоминания единого `SourceProofPipelineOpenPipeline` ниже не задают целевой facade. Все пять операций read-only; `write_source` и искусственный CRUD ради симметрии не добавляются.
+- **Позднее:** generator wiring, production cutover и дополнительные сценарии по конкретным accepted producer/consumer contracts. Работа не расширяется до реализации Pack, всей миграции Source, Physics или переработки Engine core. Принятые локальные Time/Lifecycle/Snapshot/Artifacts срезы не переоткрываются.
+
+**Граница готовности:** для реализации и приёмки каждой локальной интеграции нужны конкретный готовый public owner и полный принятый Input/Output/Error, включая необходимые materialized данные/evidence. Существующие proof-only POJO не заменяют незавершённый публичный вход. Требование относится к используемой операции и её зависимостям, а не к завершению всей миграции Source или генератора. Пока owning boundary не готова, продолжается проектирование DAG-карточек с явно указанными gates; заглушки, internal checker вместо public operation и пустой closure не считаются интеграцией.
+
+**Локальная приёмка:** реальный Engine CALL по двум уровням семейства до реального Source owner, точное соответствие owning input/result/error, остановка зависимого вызова при отказе, сохранение identity/diagnostics, exact typing и JSON restore. Проверки не требуют генератора и не объявляют production readiness. `admit_groups` и `verify_groups` не становятся двумя безусловными стадиями; состав All-read, условия вызовов и порядок принимаются по конкретному сценарию.
+
+Это фиксация согласованного scope, не приёмка отсутствующих публичных контрактов, новых NodeId, command variants или отозванных continuation/registration proposals. Междоменные дельты проходят назначенного координатора, владельцев и пользователя. Owning handoff Source 2 подтверждает отсутствие готовых public owners/collector на момент сверки; документы и готовность методов проверяются перед соответствующим implementation-шагом. Runtime этой записью не изменён.
+
 ## Пооперационная актуализация Pack/Source — 2026-11-30
 
 Это уточнение delivery-статусов, не расширение общего write flow и не приёмка новых NodeId. Existing означает найденную public implementation, PROJECT — контракт, требующий подтверждения actual/owning readiness. Для каждого кандидата требуется отдельная node card: exact named Input/Output/Error, public class/method, producer/caller, mapping, branch outcomes, registration и проверка одного вызова. Нижние proposed имена/команды нельзя читать как уже утверждённый implementation backlog.
@@ -394,7 +415,108 @@ ReadCacheEntryOutput.key нужен для связи miss с запросом: 
 | read_cache | ReadCacheInput[T] | ReadCacheOutput[T] | CacheNodeError |
 | write_cache | WriteCacheInput[T] | WriteCacheOutput | CacheNodeError |
 
-### Pack read: точные объявления
+<a id="pack-local14-current"></a>
+
+### CURRENT LOCAL14: точный предложенный пакет Pack
+
+Статус: **PROPOSED для согласования exact contracts**, согласованная схема — 3 read + 11 write leaf и два parent. Ни число классов, ни исправление O1–O4 в документах не означают freeze или независимый PASS. [Диаграммы и локальная lifecycle/resource-приёмка](pack-dag-family-method-diagrams.md#local14-review-corrections) дополняют этот раздел. Owning методы/алгоритмы остаются в Pack; Source, production generator и public persist-root/acquire/first-CALL binding вне локальной доставки.
+
+#### Операции, классы и owning reuse
+
+В каждой строке `X` обозначает **три конкретных новых класса**: `XNode`, `XInput`, `XOutput`. Это правило перечисления roster, не универсальная runtime factory. `XInput` имеет ровно обязательные поля `kind: Literal[NodeId строки]`, `request: owning тип`; `XOutput` — `kind: Literal[тот же NodeId]`, `value: owning результат`. Один и тот же `XInput` является вариантом family union и leaf Input; один `XOutput` — leaf Output и family variant. Поля owning POJO, state, proof и диагностики не копируются.
+
+| NodeId / kind | X | Input.request | Один публичный метод | Output.value |
+|---|---|---|---|---|
+| resolve_pack_manifest | ResolvePackManifest | ManifestPinRead | PinnedManifestReader.resolve | ManifestAddress \| ManifestReadRefusal |
+| read_verified_pack_manifest | ReadVerifiedPackManifest | ManifestStorageRead | PinnedManifestReader.read_verified | VerifiedManifestBytes \| ManifestReadRefusal |
+| admit_cached_pack_manifest | AdmitCachedPackManifest | ManifestCachedRead | PinnedManifestReader.admit_cached | VerifiedManifestBytes \| ManifestReadRefusal |
+| start_empty_pack | StartEmptyPack | PackPreparationEmptyInput | PackPreparationService.start_empty | PackPreparationState |
+| write_pack_wilderness_chunk | WritePackWildernessChunk | PackWildernessChunkInput | PackPreparationService.write_wilderness_chunk | PackPreparationState |
+| write_pack_wilderness_chunks | WritePackWildernessChunks | PackWildernessChunksInput | PackPreparationService.write_wilderness_chunks | PackPreparationState |
+| write_pack_tile_grade_slots | WritePackTileGradeSlots | PackTileGradeSlotsInput | PackPreparationService.write_tile_grade_slots | PackPreparationState |
+| write_pack_location_grade_slots | WritePackLocationGradeSlots | PackLocationGradeSlotsInput | PackPreparationService.write_location_grade_slots | PackPreparationState |
+| write_pack_spatial_root | WritePackSpatialRoot | PackSpatialRootInput | PackPreparationService.write_spatial_root | PackPreparationState |
+| write_pack_coarse_climate | WritePackCoarseClimate | PackCoarseClimateInput | PackPreparationService.write_coarse_climate | PackPreparationState |
+| replace_pack_locations_index | ReplacePackLocationsIndex | PackLocationsIndexInput | PackPreparationService.replace_locations_index | PackPreparationState |
+| delete_pack_part | DeletePackPart | PackDeletePartInput | PackPreparationService.delete_part | PackPreparationState |
+| delete_pack_location_terrain | DeletePackLocationTerrain | PackDeleteLocationTerrainInput | PackPreparationService.delete_location_terrain | PackPreparationState |
+| delete_pack_settlement_structure | DeletePackSettlementStructure | PackDeleteSettlementStructureInput | PackPreparationService.delete_settlement_structure | PackPreparationState |
+
+Owning источники: [manifest POJO](../../backend/app/dataModel/worldPack/read/pinnedManifest.py), [preparation Inputs](../../backend/app/dataModel/worldPack/preparation/operations.py), [state](../../backend/app/dataModel/worldPack/preparation/state.py), [error](../../backend/app/dataModel/worldPack/preparation/errors.py). Ответственность каждой leaf — передать request в указанный метод один раз и вернуть его outcome. Batch не превращается в цикл single-chunk CALL; внутренние validators/guards не становятся DAG-нодами. Leaf не получает Source service, не выбирает следующую операцию и не управляет execution drain/close.
+
+`PackReadCommand` / `PackReadItemOutput` — закрытые discriminated unions трёх read Inputs / Outputs таблицы; `PackWriteCommand` / `PackWriteItemOutput` — одиннадцати write Inputs / Outputs. Discriminator — `kind`. Никакого общего union всего Engine.
+
+| Дополнительный класс | Все поля | Самостоятельная ответственность |
+|---|---|---|
+| ReadPackInput | command: PackReadCommand | Вход одного read family invocation |
+| ReadPackOutput | result: PackReadItemOutput | Результат этого family invocation |
+| WritePackInput | command: PackWriteCommand | Вход одного write family invocation |
+| WritePackOutput | result: PackWriteItemOutput | Результат этого family invocation |
+| ReadPackPending | operation: Literal из трёх read NodeId | Выбранный target для корреляции одного завершённого CALL |
+| WritePackPending | operation: Literal из одиннадцати write NodeId | То же для write; не хранит копию state/request |
+| PackPreparationNodeError(NodeError) | error: PackPreparationError | Existing NodeError boundary с неизменной owning диагностикой |
+
+Итого предложены 28 operation POJO + 4 family POJO + 2 pending + 1 adapter = 35 новых классов моделей. Для новых POJO: strict, frozen, extra=forbid, revalidate_instances=always; перечисленные поля обязательны, без новых defaults. Настройки существующих owning POJO не меняются. Дополнительные One wrappers не нужны: один command уже выражен family Input. All остаётся отдельным OPEN с неутверждёнными составом/порядком/error policy и не регистрируется в LOCAL14.
+
+#### Parent, continuation и ошибки
+
+`ReadPackNode: ResumablePythonNode[ReadPackInput, ReadPackOutput, Never, ReadPackPending]`; `WritePackNode: ResumablePythonNode[WritePackInput, WritePackOutput, PackPreparationNodeError, WritePackPending]`. Parent зависит только от exact contracts/targets и Engine API, не от Pack services.
+
+`start(input)` выбирает по concrete command ровно один target и возвращает `Call` с `CallKey("operation")`, исходным operation Input и pending.operation. `resume(state, event)` использует `CallResults.get` с тем же key и exact target; проверяет concrete Output и совпадение kind с pending.operation, затем возвращает `Complete` с family Output. Неверный key/target/type/kind — runtime contract failure, не Pack refusal. Resume не выбирает новую domain-операцию. Нужны положительные и отрицательные проверки корреляции до и после checkpoint.
+
+Read E=`Never`, `error_types=()`; `ManifestReadRefusal` сохраняется в value. Write E=`PackPreparationNodeError`, `error_types=(PackPreparationNodeError,)`; leaf перехватывает только `PackPreparationFailure`, помещает исходный `error` в adapter и передаёт через existing `PythonNodeError`. Parent сохраняет тот же объявленный error. Cancellation и infrastructure/runtime failures следуют existing Engine boundary, не превращаются в domain failure или успех. Набор error codes не дублируется.
+
+#### O2: contracts, registrations, factories и composition
+
+Для каждого из 16 NodeId: `ContractId("engine.pack.<NodeId>")`, `ContractVersion("1")`; concrete I/O/E — из таблиц выше. `reads=()`, node `deps=()`; у leaf `calls=()`, у read/write parent — exact targets только своих 3/11 leaf. Parent continuations: `engine.pack.read_pack.pending` / `engine.pack.write_pack.pending`, версия `1`, model — соответствующий Pending. Leaf continuation=None. `retry_policy`, `error_policy`, `input_wait`, `validator` — None; `lifecycle=None` только для materialized outcome, который не предъявляется как live authority. Для всех nodes `phase=ExecutionPhase.PRE_LLM`, `skip_on_replan=False`. Это явное локальное предложение phase, не назначение generator order. Без explicit Input `prepare_input(view)` завершает вызов ошибкой до domain effect: скрытого чтения недостающего request нет.
+
+| Место нового объявления | Состав / точная обязанность |
+|---|---|
+| `application/engine/nodes/pack/read/contracts.py` | 4 concrete NodeContract и 3 typed CallTarget; targets построены из тех же contract I/O/error/id/version, без второй схемы; не импортирует executable classes |
+| `application/engine/nodes/pack/write/contracts.py` | 12 concrete NodeContract и 11 typed CallTarget с тем же правилом |
+| `application/engine/nodes/pack/read/registration.py` | `register_pack_read_nodes(registry: NodeRegistry) -> None`: три `register_python`, один `register_resumable`, existing PythonNodeExecutor |
+| `application/engine/nodes/pack/write/registration.py` | `register_pack_write_nodes(registry: NodeRegistry) -> None`: одиннадцать `register_python`, один `register_resumable`, existing PythonNodeExecutor |
+| `application/engine/nodes/pack/C/implementation.py` | Каждый из 16 node classes C — в своей папке; только объявленная роль parent или leaf |
+| `application/engine/nodes/pack/C/factory.py` | Для read leaf `make_<NodeId>_node(reader: PinnedManifestReader) -> XNode`; для write leaf `(service: PackPreparationService) -> XNode`; `make_read_pack_node() -> ReadPackNode`, `make_write_pack_node() -> WritePackNode` без domain dependencies |
+| `composition/packNodes/PackNodeBindings/implementation.py` | Предложенный request-local `PackNodeBindings(reader: PinnedManifestReader, service: PackPreparationService)`: только создание нод через перечисленные factories |
+| `dataModel/engine/nodes/pack/read/C/model.py` | Каждый read operation/family/pending класс C отдельно |
+| `dataModel/engine/nodes/pack/write/C/model.py` | Каждый write operation/family/pending класс C отдельно |
+| `dataModel/engine/nodes/pack/errors/PackPreparationNodeError/model.py` | Только error adapter |
+| `dataModel/engine/nodes/pack/read/aliases.py`, `write/aliases.py` | По два alias union; новых классов здесь нет |
+
+Все пути таблицы относительны `backend/app/`. Existing классы не переносятся. Factory — функция в папке класса, не дополнительный facade. `PackNodeBindings` — один дополнительный composition-класс сверх 16 nodes, не новый executor или POJO. Его метод точно соответствует existing `ExecutionBindings.make_node[I: BaseModel, O: BaseModel, E: NodeError](registration: NodeRegistration[I, O, E]) -> BaseNode[I, O, E]`: closed dispatch по 16 NodeId, concrete factory result допускается через existing `registration.validate_node`; неизвестный NodeId отклоняется. Checked admission уже существует в [NodeRegistration](../../backend/app/application/engine/registration/nodeRegistration.py); нового cast/Any/getattr/универсального DTO не требуется. Factory не вызывает Pack методы. Constructor только сохраняет существующие service dependencies, не создаёт reader/cache/pin lifecycle. Допустимость полного typed dispatch должна быть подтверждена проверкой типов будущей реализации, не выводится из этой схемы.
+
+Composition вызывает обе registration-функции явно, затем existing GraphCompiler с этим `ExecutionBindings`; import не регистрирует production nodes. Локальный план выбирает `invocation_root=read_pack` либо `write_pack`; leaf доступны CALL и не становятся самостоятельными обязательными roots. Никакой новой связи detailed_initialization или generator caller это не задаёт. Критерий отказа composition: неправильный класс/NodeId/contract, отсутствующий factory/target или незаявленный dependency; ошибка до domain call.
+
+Проверки после отдельного code-go: `backend/tests/spatial_pack/nodes/test_pack_contracts.py` (roster/registration/phase/reuse), `test_pack_calls.py` (реальные 14 methods через CALL, correlation/error transport), `test_pack_read_lifecycle.py` (O1), `test_pack_state_transport.py` (O3). Каждому новому test helper class — своя папка; existing fixtures переиспользуются. Это будущий roster, файлов пока нет. Empty fake nodes не являются evidence. [O1/O3](pack-dag-family-method-diagrams.md#local14-review-corrections) задают конкретный сценарий и ограничения доказательств.
+
+#### O4: disposition исторических операций
+
+Historical read 5 = current 3 + `read_pack_part`, `describe_pack_metadata` (обе — отдельная future integration). Historical write 25 = current 10 single operations + следующие 15 future/out LOCAL14; текущий `write_pack_wilderness_chunks` добавлен как отдельный existing batch public operation. Это не удаление owning API и не назначение обязательной последовательности.
+
+| Historical NodeId вне LOCAL14 | Disposition |
+|---|---|
+| start_pack_from_base | Future: отдельный base/pin contract |
+| sync_pack_grid_metadata | Future: отдельный caller и materialized input |
+| set_pack_last_l0_mode | Future: отдельный caller |
+| write_pack_map_tile | Future: отдельный producer/input |
+| write_pack_location_terrain | Future: отдельный producer/input |
+| write_pack_settlement_structure | Future: отдельный producer/input |
+| write_pack_fine_climate | Future: отдельный producer/input |
+| replace_pack_region_index | Future: отдельный producer/input |
+| recalculate_pack_wilderness_status | Future: отдельный caller/input |
+| bind_pack_metadata_provenance | Future: полный metadata exchange вне локального ядра |
+| delete_pack_wilderness_chunk | Future: отдельный exact deletion contract |
+| delete_pack_fine_climate | Future: отдельный exact deletion contract |
+| prepare_pack | Future: самостоятельная accepted operation, публикационная интеграция вне LOCAL14 |
+| activate_pack | Future: самостоятельная accepted operation, не скрытая стадия write |
+| release_pack | Future: самостоятельная accepted operation, не автоматический finally leaf |
+
+Решения пользователя, которые ещё нужны перед freeze: minimal one-command profile с перечисленными exact declarations/registration/composition/phase; root-owner policy только для локального fixture по O1. Технические evidence gates: Pack F1/F3, existing Engine typing F2, lawful lifecycle fixture, transport/resource измерения и независимая повторная проверка пакета. UUID scoped PASS сохраняется. Production seam NONE/NOT IMPLEMENTED — отдельная интеграционная задача, не blanket blocker pure writes.
+
+### HISTORICAL Pack read: прежние объявления 5/One/All
+
+Раздел сохранён как история расширенного предложения. Для LOCAL14 применять CURRENT выше; этот historical union и общий файл readContracts.py не являются текущим заданием реализации.
 
 Планируемый модуль: backend/app/dataModel/engine/nodes/pack/readContracts.py. ConcretePackPartReadInput — закрытый alias union семи owning concrete Inputs из §6.1; ConcretePackPartReadResult — union соответствующих семи Results. Это alias, не новый Pack POJO. Descriptor/exact-class mapping остаётся за Pack. Для успешного part output его concrete семейство должно соответствовать входному; generic cast этого не доказывает.
 
@@ -426,7 +548,9 @@ read_pack объявляет Input=ReadPackInput, Output=ReadPackOutput; leaf de
 
 ReadAllPackInput задаёт явный состав requests, не instructions/callbacks для поиска данных. All output сохраняет длину, порядок, kind и exact identities исходных requests. Same pin/scope проверяется по owning contracts; describe_metadata и alternative manifest reads не становятся автоматически обязательными членами all. Согласование допустимых профилей полного чтения остаётся OPEN, схема tuple не доказывает полноту мира. Отказ нельзя выдать за полный successful data set: соответствующий owning outcome сохраняется явно.
 
-### Pack write: точные объявления
+### HISTORICAL Pack write: прежние объявления 25
+
+Раздел сохранён как история расширенного предложения. Для LOCAL14 применять CURRENT выше; этот historical union и общий файл writeContracts.py не являются текущим заданием реализации.
 
 Планируемый модуль: backend/app/dataModel/engine/nodes/pack/writeContracts.py. Каждая строка объявляет классы Input/Output с двумя обязательными полями: Input(kind, request), Output(kind, value). kind — Literal ровно указанного имени ноды. Command Input одновременно leaf Input; Output — leaf Output. Нода вызывает публичный метод §6.2 с request, не передаёт команду домену.
 
@@ -620,7 +744,7 @@ CRUD настройки не добавляется. Изоляция namespace 
 | Исторические зависимости поля, заданные общим proof и selection | Source select(SourceProofSelectInput(world_uid, proof, selection)) → SourceProofResult | proof результата содержит exact subset; world_uid/uses могут механически переноситься в SourceProofInput. **OPEN:** конкретный Pack output для запроса extraction и input, принимающий полученный usage до зависимого write/describe. Нельзя исполнить SELECT внутри Pack или восстановить usage в DAG |
 | Ordered готовые usages | Source admit_groups(SourceProofGroupsInput(groups)) → SourceProofGroupsResult(admission, selections) | selection[i] соответствует исходной группе i. DAG механически сопоставляет с сохранённым group key. Pack binding: subject из description; groups[].selection из selections; groups[].basis из description; provenance.source_proof из admission.proof; source_request/source_result — полный owning grouped request/result по exchange. Старое поле source_admission не сохраняется |
 | Expected usages + предъявленный grouped result | Source verify_groups(SourceProofGroupsVerifyInput(expected, result)) → SourceProofGroupsResult либо SourceFailure | **OPEN:** exact Pack input/consumer mapping результата owning verification. Текущий bind(subject/provenance/groups) сам не выполняет Source matching. Success POJO не является token, соответствие verified request/result и доверие к execution transport должны быть предъявлены до интеграционной приёмки |
-| Общий сохранённый Source proof конечного состава | Source read(SourceProofReadInput(world_uid, proof)) → SourceProofResult | durable_refs — полный owning closure; не subset из selections. **OPEN:** exact final prepare admission/retention input или принятый scoped binding. Не объявлять body.capture готовым носителем без сверки |
+| Общий сохранённый Source proof конечного состава | Source read(SourceProofReadInput(world_uid, proof)) → SourceProofResult | durable_refs — полный owning closure; не subset из selections. **OPEN:** exact owning materialized input/evidence для Source READ и отдельный final prepare admission/retention handoff. Scoped/borrowed IO не является целевой альтернативой Source READ; body.capture нельзя объявлять достаточным носителем без owning сверки |
 
 При admit_groups допускается точный новый результат сразу от Source; отдельный verify_groups не объявляется обязательным дополнительным шагом всегда. Его необходимость зависит от принятой границы предъявления чужого результата. Таблица не запускает обе операции автоматически и не добавляет проверки по кругу.
 
@@ -628,11 +752,147 @@ CRUD настройки не добавляется. Изоляция namespace 
 
 **Что закрыто этой синхронизацией:** Source операции и owning POJO вместо старой single-capture схемы; кандидат metadata description output; позиционное соответствие groups/selections и место отдельных Pack/Source проверок. **Что не закрыто:** точные read_source command/leaf identities, Pack request/response для historical extraction и verification, final admission binding, execution trust и согласованный порядок. Это адресные незавершённые связи, не основание блокировать независимый Pack или Cache scope. Source failure сохраняет owning тип; ошибочный Source result не передаётся как успешный bind, infrastructure не переименовывается в proof mismatch.
 
+## 6.8. Source DAG: карточки локального ядра — 2026-12-12, PROPOSED
+
+Диаграммы семейства, конкретные точки вызова public Source методов, описание нод и отдельные таблицы POJO/контрактов сохранены в [Source DAG: диаграммы, ноды и POJO](source-dag-family-method-diagrams.md). Это визуальное представление данного раздела с обратными ссылками на план и owning Source specification; статусы PROPOSED/EXISTING и gates сохраняются.
+
+Поручение пользователя после implement-plan preflight — конкретизировать нашу DAG-часть. Раздел дополняет CURRENT и заменяет отсутствие проекта имён/карточек в Source-части §6.5. Это **новое предложение для согласования**, не freeze, runtime или восстановление отозванного partial-settlement маршрута. Принятая организация read/write → operation сохраняется; новые NodeId, команды, All policy и continuation требуют приёмки координатором и пользователем. Генератор, detailed_initialization, Pack write и общий write_changes здесь не подключаются.
+
+### Existing → missing
+
+На момент сверки имеются Source values/encoding, atomIndex и четыре checker. Пять public owners, collector, Source node implementation/registration в проверенном backend не найдены. [Source 2 CURRENT](source-core-remaining-2026-11-24.md#current--ядро-и-контракты-2026-12-12) отделяет собственное ядро от external IO/evidence. [Public boundary](source-core-public-boundaries.md#1-пять-отдельных-публичных-классов) запрещает считать proof-only requests полным materialized API.
+
+Проверены existing Engine `NodeContract`, `CallTarget`, `CallResults.get`, `ContinuationContract`, `PythonNode`, `ResumablePythonNode`, `NodeRegistry.register_python/register_resumable` и `PythonNodeExecutor`; примеры — `nodes/cache/readCacheEntryNode.py`, `nodes/time/prepareTimeChangesNode.py`, `nodes/time/registration.py`. Используется их текущий механизм, без нового executor/registry/context/codec. Проверка примеров не является Source runtime PASS.
+
+### Шесть карточек и один корень семейства
+
+Пути относительно `backend/app/application/engine/nodes/source/`. Имена первой колонки — **proposed NodeId**. Пять leaf наследуют PythonNode со своей точной парой Input/Output и SourceNodeError; parent — ResumablePythonNode. Каждая leaf получает один concrete owning owner через DI; parent не получает доменных сервисов.
+
+| Proposed NodeId / класс / файл | Единственная public цель / caller | Ответственность и критерий отказа |
+|---|---|---|
+| admit_source_proof / AdmitSourceProofNode / admitSourceProofNode.py | SourceProofAdmissionPipelineOpenPipeline.admit; caller read_source | Один admission call; вернуть owning результат. Отказ при normalization/closure в DAG |
+| read_source_proof / ReadSourceProofNode / readSourceProofNode.py | SourceProofReadPipelineOpenPipeline.read; caller read_source | Один persisted-proof evaluation call. Отказ при исправлении proof или latest fallback |
+| admit_source_proof_groups / AdmitSourceProofGroupsNode / admitSourceProofGroupsNode.py | SourceProofGroupAdmissionPipelineOpenPipeline.admit_groups; caller read_source | Один grouped admission call; сохранить admission/selections. Отказ при union/indices в DAG или безусловном дополнительном VERIFY внутри admit_groups leaf. Отдельно согласованный consumer вправе требовать собственную verification |
+| verify_source_proof_groups / VerifySourceProofGroupsNode / verifySourceProofGroupsNode.py | SourceProofGroupVerificationPipelineOpenPipeline.verify_groups; caller read_source | Один verification call; передать возвращённый результат. Отказ при выдаче исходного предъявленного result за проверенный |
+| select_source_proof / SelectSourceProofNode / selectSourceProofNode.py | SourceProofSelectionPipelineOpenPipeline.select; caller read_source | Один selection call; вернуть owning proof/full closure. Отказ при subset/fingerprint вычислениях или переносе старой selection на новый proof |
+| read_source / ReadSourceNode / readSourceNode.py | Пять typed CallTarget leaf; caller локального Engine graph | Выбрать команду, выполнить CALL, вернуть correlated output. Отказ при direct domain call, node.execute, domain validation или hidden discovery |
+
+Owning root — `app.application.worldData.sourceVersioning.operations`; модули соответственно `proofAdmissionPipelineOpenPipeline`, `proofReadPipelineOpenPipeline`, `proofGroupAdmissionPipelineOpenPipeline`, `proofGroupVerificationPipelineOpenPipeline`, `proofSelectionPipelineOpenPipeline`. Методы async, возвращают owning success либо SourceFailure, не вызывают соседние public операции. Полный data-input и foreign exception roster — gate S-IO ниже; imports пока не доступны в runtime.
+
+Имена SELECT/GROUPS встречались в историческом `pack-source-leaf-contracts.md`. Совпадение слов не возобновляет registrations, caller, continuation, этапы 1–7 или приёмку. Предложение ограничено локальным family binding; production callers и родство вне семейства не назначаются. Одна нода — один файл — один node-класс; write_source не создаётся.
+
+### Input → public call → Output/Error
+
+Proposed модуль `backend/app/dataModel/engine/nodes/source/contracts.py`: каждая строка объявляет два класса с префиксом и суффиксами Input/Output. Input имеет только `kind: Literal[NodeId строки]` и `request`; Output — ту же literal kind и value. Request хранит полный принятый owning input без раскладывания полей. **Его окончательный тип ещё не определён Source; baseline ниже — существующий semantic request, не финальная Python-аннотация и не новый alias.** Не создавать Input с неполным baseline, Any/BaseModel/dict или optional evidence.
+
+| Префикс Input/Output | kind | Existing semantic baseline, требующий owning data-input дельты | Existing success type для value |
+|---|---|---|---|
+| AdmitSourceProof | admit_source_proof | SourceProofInput | SourceProofResult |
+| ReadSourceProof | read_source_proof | SourceProofReadInput | SourceProofResult |
+| AdmitSourceProofGroups | admit_source_proof_groups | SourceProofGroupsInput | SourceProofGroupsResult |
+| VerifySourceProofGroups | verify_source_proof_groups | SourceProofGroupsVerifyInput | SourceProofGroupsResult |
+| SelectSourceProof | select_source_proof | SourceProofSelectInput | SourceProofResult |
+
+Wrappers — strict/frozen/extra-forbid/revalidate-always BaseModel, все поля обязательны без defaults; owning вложенные типы сохраняют deep immutability. SourceReadCommand — закрытый discriminated union ровно пяти Input; SourceReadItemOutput — пяти Output. Это aliases семейства, не общий Engine union. Одинаковый result type разных операций не разрешает смешивать command/output variants. Wrappers дают operation correlation, не второе представление proof.
+
+`SourceNodeError(NodeError)` имеет единственное поле `error:SourceFailure` и сохраняет весь carrier. Leaf ожидает публичный метод один раз: success → соответствующий Output; **возвращённый** SourceFailure → `PythonNodeError(SourceNodeError(error=result))`. SourceFailure — result POJO, не exception наподобие CacheFailure. Broad except и превращение infrastructure/cancellation/programming fault в SourceFailure запрещены. Полный foreign error mapping принимается с S-IO, не заменяется произвольным текстом NodeError.
+
+Source owns field/logic diagnostics и original occurrences; Engine owns malformed node input/unknown variants и transport correlation. DAG не строит Source field paths, не меняет operation/code/group_index/use_index, не исправляет domain результат. READ сохраняет persisted proof; SELECT — historical identity и полный capture-v1 closure; GROUPS — ordered selections. Проверки нод подтверждают перенос owning гарантий, не повторяют их алгоритмы.
+
+### Parent, All и continuation — предложение политики
+
+Сохраняются имена §6.5: ReadOneSourceInput(kind="one", request:SourceReadCommand), ReadAllSourceInput(kind="all", requests:tuple[SourceReadCommand,...]), ReadSourceInput(command:ReadOneSourceInput|ReadAllSourceInput); ReadOneSourceOutput(kind="one", value:SourceReadItemOutput), ReadAllSourceOutput(kind="all", values:tuple[SourceReadItemOutput,...]), ReadSourceOutput(result:ReadOneSourceOutput|ReadAllSourceOutput). Unions discriminated по kind. Для All предлагается непустой requests; это не запрещает empty usage внутри принятого Source request.
+
+**All policy PROPOSED:** последовательное исполнение в переданном порядке, один pending CALL, fail-fast без partial-success aggregate. Повторы не дедуплицируются, каждый имеет свою позицию. All не запускает пять методов автоматически, не подставляет предыдущий output в следующий request и не вычисляет coverage мира. Каждый request уже содержит полный owning input. Profiles/same-scope/required outcomes принимаются до freeze; генераторная sequence не задаётся.
+
+Proposed `ReadSourceState` в `dataModel/engine/nodes/source/continuation.py`: обязательные `request:ReadSourceInput`, `next_index:StrictInt` с ge=0, `completed:tuple[SourceReadItemOutput,...]`. Для one next_index=0 и completed=(); для all next_index < len(requests), len(completed)=next_index, kind completed[i] совпадает с requests[i]. State существует только при ожидании child; окончательный ответ — Complete без фиктивного pending index. Structural validator не исправляет данные и не проверяет Source semantics. В state нет owner/scope/callback/runtime context или второй копии decoded bodies.
+
+Start выпускает CALL для one либо requests[0]. Resume получает результат через existing `CallResults.get(key, exact_target)`, не caller-supplied payload. Proposed CallKey — `source_item_<index>` внутри parent invocation, не Source identity. Отдельная ветвь каждой операции сохраняет точную I/O связь без cast/ignore и динамического словаря сервисов. Success: one → Complete; all → добавить output и выпустить следующий CALL либо Complete полного tuple. CallFailure переносит исходный SourceNodeError; CallCancelled сохраняет cancellation; CallRuntimeFailure сохраняет Engine runtime-failure outcome и дочернюю diagnostic correlation. Последующие CALL после любого отказа не запускаются.
+
+JSON restore revalidates input/state/output через existing Engine contracts и проверяет предусмотренную ими CALL/target correlation. Engine replay завершённого invocation не запускает owner повторно; это не обещает replay нового CALL с другой identity. Pending leaf execution должно удовлетворять окончательным owning input/evidence preconditions. Десериализация сохранённого результата сама по себе не доказывает действительность содержащегося evidence, authority, committed finalization или physical protection; сохранение evidence в owning payload не запрещается, его применимость определяется owning контрактом. JSON round-trip не обосновывает lifecycle=None; capability-bearing input/output требует owning lifecycle решения до регистрации. Consumer нового effect отдельно проверяет собственные requirements; обязательный повторный READ/VERIFY ко всякому restored result не вводится. Evidence этой проверки ограничено existing durable-store replay и JSON revalidation; arbitrary internally consistent tampering, cryptographic authentication и Engine redesign в scope не входят.
+
+### Регистрация, эффекты и class roster
+
+Proposed ContractId leaf: `engine.source.proof.admit`, `engine.source.proof.read`, `engine.source.proof.admit_groups`, `engine.source.proof.verify_groups`, `engine.source.proof.select`; parent `engine.source.read`; continuation `engine.source.read.state`; version ContractVersion("1"). Это Engine identities, не numeric wire IDs. Runtime-коллизий в просмотренном коде не найдено; перед freeze повторить проверку. Canonical manifest не расширять автоматически ради names.
+
+`nodes/source/targets.py` объявляет пять typed CallTarget и зависит только от Engine contracts/identity и family POJO, не импортирует node implementation/registration. Parent и `nodes/source/registration.py` используют одни target instances без цикла импортов. Registration объявляет шесть NodeContract и один ContinuationContract; `register_source_nodes(registry:NodeRegistry)->None` выполняет пять register_python и один register_resumable с existing PythonNodeExecutor. Нет import-time регистрации, domain calls или обращения к container. Фабрика leaf получает конкретного owner; parent factory сервисов не принимает. Partial registration не выдаётся за готовность пятикомандного parent.
+
+Proposed local policies: explicit input, deps=(), reads=(), skip_on_replan=False; leaf calls=(), без continuation; parent calls — пять targets и ReadSourceState continuation. Input_wait=None, без автоматического retry/error_policy. Missing explicit input — runtime configuration failure до owner. Phase/placement и output lifecycle фиксируются при S-CARD по current Engine composition; lifetime не объявляется решённым через None по умолчанию. Нет записи мира, capture/revision, получения holds, публикации или producer execution.
+
+| Классы в scope | Допустимые зависимости / эффекты | DoD / признак отказа |
+|---|---|---|
+| Каждая из пяти leaf | Свои I/O/Error, PythonNode, один Source owner; один await call | Exact input и lossless outcome; отказ при internal checker/codec/storage call |
+| ReadSourceNode | Engine CALL/continuation, family POJO; управление declared requests | Correct variant/order/short-circuit; отказ при domain service dependency или втором executor |
+| Каждый из десяти operation wrappers и шести parent wrappers | Owning values, Pydantic; immutable transport | Все и только указанные поля, exact variants/round-trip; отказ при зеркальном proof/evidence DTO |
+| SourceNodeError | NodeError + SourceFailure; перенос диагностики | Все original issues; отказ при новом enum/схлопывании причин |
+| ReadSourceState | Family request/output, transport predicates | Reject invalid progress/kind при restore; отказ при исправлении state или domain checks |
+| Каждый из пяти Source owners | Collaborators/алгоритмы owning плана; materialized evaluation | Real complete result/owning refusal; нарушение при hidden IO, nested public call, fake refs. Реализация — Source 2 |
+| NodeContract / CallTarget / ContinuationContract | Exact types/identity/declarations; без domain effects | Согласованный binding/version; отказ при mismatch/необъявленном target |
+| NodeRegistry / NodeRegistration | Existing registration admission | Reject incompatible binding; отказ при import-time side effects |
+| PythonNodeExecutor / NodeRunner / DAGExecutor / InvocationCoordinator / CallResults | Existing execution, persistence, typed return/cancellation | Real CALL/restore/correlation; отказ при обходе runtime или переработке Engine ради Source |
+
+Это карта задействованных ролей, не доказательство полного transitive closure отсутствующих Source owners. Их private collaborators/errors/effects предъявляет Source; S-IO и mandatory class closure не закрываются одной строкой public owner.
+
+### Файлы, проверки и адресные gates
+
+Будущий roster, **сейчас файлы не создаются**: шесть node-файлов таблицы; nodes/source/targets.py и registration.py; dataModel/engine/nodes/source/contracts.py и continuation.py; package markers при необходимости. Проверки — `backend/tests/sourceVersioning/nodes/test_leaf_contracts.py`, `test_read_source_engine.py`, `test_restore.py`, `test_typing.py`; typing fixtures/config — `backend/tests/typing/sourceVersioning/nodes/`. Нет тестов в корне tests или app imports из test-support. Owning Source/Artifacts, Pack и Engine core файлы вне нашего implementation roster.
+
+Обязательное evidence: real owner за каждой leaf и один public call; пять ветвей через parent Engine CALL; nonempty historical closure и original identities; multi-issue refusal без следующего CALL; неверный variant/target/key; malformed input до owner; JSON round-trip input/output/error/state; restore pending/completed без повторного execution завершённого invocation; invalid progress/kind отказ; cancellation/runtime failure без ложного успеха. Exact typing: assert_type каждой target/request/result ветви и точные negative diagnostics для чужого request/output/error. Spies могут считать реальные calls, но fake successful service не доказывает integration. Pure Engine contract tests и real Source integration маркируются отдельно.
+
+| Gate | Конкретный результат / владелец | Статус |
+|---|---|---|
+| S-IO | Source: полный input каждого owner, evidence mapping, result/errors/dependencies. Artifacts/Publication/format owners: необходимые concrete foreign contracts. DAG связывает ответы через координатора, не превращает storage backend в public operation | OPEN; baseline types недостаточны |
+| S-CARD | Наша сторона → координатор/пользователь: имена, wrappers с окончательным request, family roster, All/order/error policy, state, IDs/version, phase/lifecycle и полный class/type/error closure | PROPOSED здесь; не принято |
+| S-OWNER | Source 2: real public owner с полным closure и owning evidence по принятому порядку; для каждой используемой операции отдельно | OPEN; generator/production и вся миграция не prerequisites |
+| S-LOCAL | После соответствующих gates: contracts+leaf+registration+real CALL test, затем parent/restore/exact typing принятого состава; независимая scoped приёмка | Не начато; пустой parent/частичный union не выдаётся за полный |
+| S-GENERATOR | Позднее: concrete generator/Pack consumers, production inputs, publication lifetime/cutover | OUT локального ядра |
+
+Порядок строк leaf не задаёт delivery order Source. Кодовую очередь DAG фиксировать в принятом bounded пакете, не выбирать READ автоматически. До S-IO можно завершать проектную карту/trace, но нельзя заполнить пробел новым публичным Source DTO. Обязательная приёмка: направление трёх запретов и локальные роли описаны; exact public IO, nested Source class closure, согласование All/order и runtime evidence OPEN. C/R/U/D исходных данных/настроек этим proof-read пакетом не вводятся. Полный PASS и code-go не заявлены.
+
+### Границы Source и точные открытые вопросы — 2026-12-12
+
+Зафиксировано по прямому поручению пользователя после адресных ответов Source 2, Artifacts 2 и Publication. Это конкретизация S-IO/S-CARD, не приёмка нового API, назначение producer или разрешение runtime. Owning основание: [historical trace и обязанности](source-core-remaining-2026-11-24.md#адресное-уточнение-historical-capture-и-внешних-контрактов--2026-12-12), [Source completeness](source-x-read-internal-boundary.md), [ошибки неполного входа](source-core-error-contract.md#3-неполный-materialized-input).
+
+**Уточнение бизнес-смысла и общего участия Source:** [finalization, actual consumers, возможный CALL trace и роли доменов](source-dag-family-method-diagrams.md#7-finalization-бизнес-смысл-потребители-и-возможный-trace). Finalization закрепляет NEW capture до использования его ref в historical proof; существующий finalized capture не финализируется заново при READ/VERIFY. Pack уже потребляет форму Source proof, но это не готовый executable finalizer/proof route. Public capture caller остаётся OPEN; схема не добавляет шестую proof leaf/write_source, не выбирает generator sequence и не принимает downstream metadata/publication binding. Остаток и независимое integration-plan review остаются обязательными gates.
+
+| Граница и ответственность | Что уже подтверждено | В чём точный открытый вопрос | Условие закрытия |
+|---|---|---|---|
+| **Полный набор → Source.** Producer предъявляет перечислимый retained набор и owning результаты; Source проверяет полноту/relations/closure. DAG передаёт готовый вход | Распределение ролей и требование continuous whole-set protection определены: [рекомендация 2026-11-18](source-technical-debt.md#рекомендация-по-защите-раскрытия-closure--вариант-1), [producer responsibility §5](source-closure-operands-2026-11-22.md#5-граница-полного-materialized-input-и-producer-responsibility). Нужны Rw, Rc, ВСЕ mapping bodies и required edges; защищаемый набор может быть шире exact closure. Это не принятие конкретного producer | **Какой exact публичный producer предъявляет enumerable historical inventory и authority binding, с consistency/version и удержанием до чтения?** Класс/метод/IO ещё не предъявлены. Active-held list не доказывает semantic closure; inventory-at-finalize остаётся вариантом B, не выбранным решением | Назван owner и exact Input/Output/Error, показано происхождение полного historical inventory и его mapping в Source input. Непереданный required operand даёт incomplete-input refusal с original origins, без hidden IO/успешного partial closure; это не доказательство physical MISSING_BODY |
+| **Read authority + physical materialization → owning values.** Artifacts обеспечивает exact ref/content integrity и protection на время чтения; Source/format owners определяют decode/required edges; Source не заимствует scope | BLOB `read_verified` проверяет size/hash; catalog guard существует. SQL_ROWS backend имеет write/verify/delete, но не готовый materialized reader. Holder identity и guard сами не удостоверяют read authority | **Кто выдаёт и проверяет historical read authority, каким типом, с какой identity/expiry/lifetime? Какой exact публичный reader возвращает correlated Rw SQL_ROWS witness и Rc/body BLOB content, с какими budgets и negative/error carriers?** Существующий verification carrier требует holder и не принимается автоматически как read error | Согласованы authority issuer/operand, SQL_ROWS binding, named IO/error и защита до чтения до завершения materialization/cleanup. Invalid/expired authority, physical missing, corruption, infrastructure и cancellation различимы. Возвращённые immutable values не дают права на последующее IO |
+| **Committed Source finalization → proof input.** Source владеет immutable capture mapping и его семантикой; Publication предоставляет transaction outcome/capability, не Source admission | Source semantics уже описаны в [spec §10.3/§11.2](source-proof-v2-contract-spec.md#103-один-capture-body-и-один-finalize-witness): witness U/W/Rc, exact Rw, immutable identity/replay и сохранение identity после GC. Это проект storage, не найденный legacy runtime. Existing `IPublicationCommitStore.transaction(operation_id)` применим без Snapshot.apply; normal exit подтверждает commit, unknown/cancel — нет | **Как материализуется уже описанный Source факт финализации в atomic rows и exact owning read после commit?** Открыты concrete Source store/binding/adapter, permitted write/read dependency и перенос authoritative observation в новый materialized input. Старый scoped recipe не является готовым ответом | Owning contract фиксирует exact canonical/full-ref identity и immutable mapping; authoritative read различает provisional/unfinalized, удалённый content и corrupt связь. Public result содержит применимые owning данные/evidence без нового receipt-зеркала. Source определяет перенос в proof input; OperationRecord+witness и equality POJO не заменяют эту связь |
+
+**Наша граница — owning Input/Result/Error → Engine CALL/restore.** После ответов на три строки Source завершает materialized inputs пяти public owners; наша сторона связывает принятые типы с family/leaf contracts без зеркал, domain normalization и discovery loop. Parent вызывает leaf через CALL, leaf — ровно один public owning метод. Предлагаемый One/All: явные независимые полностью материализованные requests, последовательное исполнение, один pending CALL, повторы по позициям, остановка на первом refusal/fault/cancel без partial-success aggregate. **Открытый вопрос S-CARD:** принять ли эту политику и точное соответствие command kind → target → output → SourceFailure.operation, continuation/phase/lifecycle. Ни One/All, ни IDs, ни TypeError transport этой записью не принимаются. Wrong-operation failure нельзя исправить или выдать за корректный доменный отказ.
+
+**Gate пользователя, 2026-12-12:** принятие точных CALL/restore contracts и One/All возможно только после закрытия перечисленных выше вопросов **и независимого ревью нашего плана интеграции**. Ответы владельцев и авторская сверка не заменяют это ревью; текущая фиксация не является ни его результатом, ни code-go.
+
+#### Адресная сверка с legacy и текущими механизмами
+
+Проверено чтением actual определений и callers 2026-12-12; это ограниченный trace данных границ, не полный аудит production/cutover. [План перехода §2](source-module-transition.md#2-проверенный-as-is-и-disposition) заранее различает planning projection и durable capture. Старые claims отсутствия всех Source values в том разделе исторические; ниже приведены перепроверенные механизмы.
+
+| Actual определение | Проверенный caller / поведение | Граница переиспользования и disposition |
+|---|---|---|
+| [SurfacePlanningCapture.capture](../../backend/app/application/worldData/planning/composition/surfacePlanningCapture.py) | [SurfacePlanningEntry.capture_view](../../backend/app/application/worldData/planning/composition/surfacePlanningEntry.py) и [SourcePublicationGuard.require_fresh](../../backend/app/application/worldData/planning/guards/sourcePublication.py): проекция World/locations и fingerprint | Это planning view, не persisted historical capture и не reader Rw/Rc. Не переименовывать в Source proof; существующий код не переносится/не удаляется этой сверкой |
+| [SourcePublicationGuard.require_fresh](../../backend/app/application/worldData/planning/guards/sourcePublication.py) и [require_current_source](../../backend/app/application/worldData/planning/guards/sourceRevision.py) | [PackBakePublisher.publish](../../backend/app/application/worldData/pack/bake/finalize/packBakePublisher.py) и [WorldSurfaceMaterializationOrchestrator.materialize_pack_detailed](../../backend/app/application/worldData/materialize/surface/worldSurfaceMaterializationOrchestrator.py): current World/locations reread, сравнение world/revision внутри caller UOW | Legacy freshness перед текущей публикацией, не historical admission. TARGET — принятые materialized Source public owners/consumer binding, пока OPEN; latest-reread нельзя переносить в historical verifier, cutover здесь не выполняется |
+| [PackBakePublisher.publish](../../backend/app/application/worldData/pack/bake/finalize/packBakePublisher.py) → [finalize_pack_on_world](../../backend/app/application/worldData/pack/bake/finalize/packBakeFinalize.py) | [PackMaterializationOrchestrator._materialize_l0_pack](../../backend/app/application/worldData/pack/bake/l0/packMaterializationOrchestrator.py), composition [WorldDataContainer.pack_bake_publisher](../../backend/app/core/container/worldData.py): guard → manifest save → world pack path/hash update | Финализирует Pack metadata, не Source witness. Это не найденный Source atomic row writer; owning Pack cutover вне данной правки |
+| [PackReadContext.reader_for](../../backend/app/application/worldData/pack/read/packReadContext.py) → [WorldPackReader.load_manifest / _decode_file](../../backend/app/application/worldData/pack/io/worldPackReader.py) | Reader выбирается по WorldPackPaths; проверяет file presence/manifest stamp, декодирует files | Path/cache access не удостоверяет historical Source authority, whole-set retention или exact SQL_ROWS witness. Новый Source путь не импортирует legacy reader вместо отсутствующего public binding |
+
+**Existing protected read — отдельный механизм Pack:** [ExecutionPins.acquire / hold_open / close / cleanup](../../backend/app/db/repositories/sqlite/worldPack/executionPins.py) хранит pin identity/hold; [PinnedManifestGuard.manifest_guard](../../backend/app/db/repositories/sqlite/worldPack/pinnedManifestGuard.py) проверяет её и охватывает чтение; [PinnedManifestReader.read_verified](../../backend/app/application/worldData/pack/read/pinnedManifestReader.py) возвращает VerifiedManifestBytes либо owning refusal. Здесь lifetime определяется persisted OPEN/close/cleanup и guard, не произвольным сроком DTO. Это готовый специализированный manifest path, не generic Source authority issuer/SQL_ROWS reader. [ContentAddressedBlobBackend.read_verified](../../backend/app/storage/artifacts/blobBackend.py) даёт bounded verified bytes и свои infrastructure/content failures, но не принимает historical read authority. [ArtifactBackend](../../backend/app/application/artifacts/contracts/formatBackend.py) имеет write/verify/delete, не materialized read. Нельзя выдавать эти части за уже собранный Source public reader или самостоятельно назначать ему чужой error carrier.
+
+**Finalization: проект и runtime различаются.** [SourceCaptureWitness](../../backend/app/dataModel/sourceVersioning/sourceCaptureWitness.py) и [SourceCaptureRef](../../backend/app/dataModel/sourceVersioning/sourceCaptureRef.py) actual, их constructors не подтверждают commit. Spec §11.2 уже определяет смысл find/read/append и immutable uid→content identity после GC; [CURRENT finalization](source-core-capture-prune-configuration.md#current-finalization-composition--2026-12-12) сохраняет identity/replay/atomicity, но отзывает executable scoped constructor/nested trace §12.2. SourceCaptureFinalizationStore/witness SQL_ROWS adapter и Source-specific SQL rows по поиску в backend/app application/db и Python/SQL не обнаружены. Координатор также не предъявил legacy production path; его ограниченный поиск exact symbols в доступной Git history не подтвердил такую реализацию. Это не утверждение об отсутствии любого когда-либо существовавшего кода.
+
+**Точный own остаток по ответу Source 2:** связать уже заданные identity/content facts с rows/indices и full-ref predicate; consistent observation должен различать отсутствующую identity, сохранённую identity с удалённым content и staged-only запись. Один `read=None` этого не различает, `find` относится к identity; malformed/mismatch rows — infrastructure, не business absence. Нужны atomic append/conflict/guarded deletion/seal/retention binding и окончательный materialized finalizer constructor/input. In-transaction verification собственной provisional записи отдельно от committed observation для публичного proof. Это работа Source по своему плану, не DAG SQL/mapping и не повторное проектирование witness/receipt.
+
+Переиспользуемая implemented часть — [SqlitePublicationCommitStore.transaction / read_scope](../../backend/app/db/repositories/sqlite/snapshotCore/commitScope.py); [public protocol](../../backend/app/application/worldSnapshot/storage/commitStore.py) объявляет только transaction. Scope/guard — capability на время owning IO, не persisted Source evidence. Borrowed read может увидеть provisional rows; отдельный committed observation/binding должен быть согласован. При этом pure proof Source не возвращается к borrowed IO. Принятый [Artifacts retention C1–C6](artifacts-public-staging-dag.md#retention-only-verification--delivery-2026-12-09) остаётся закрытым в своём scope и не превращается в historical inventory/reader по аналогии.
+
+**Проверяемое закрытие локальной границы:** один nonempty historical capture с полным closure; чужие full ref/world/capture body; missing переданный operand отдельно от authoritative physical missing; unknown/cancel без ложной finalization; реальный public owner через CALL; exact typing и input/output/error/state round-trip; pending execution с owning preconditions и completed invocation replay без повторного owner call. Pure fixtures доказывают только вычисление при заданных preconditions. Десериализация сама не удостоверяет действительность evidence/authority/protection; internally consistent tampering/новая криптографическая защита вне scope.
+
+**Отдельно от Source-границ:** Pack pin identity/drain/cleanup и UUID/batch transport ведутся Pack/Engine исполнителями через координатора; DAG Source не реализует их и не объявляет закрытыми по Source POJO tests. Pack локальная тестовая композиция existing API не означает готовый public production lifecycle binding. Полный Source→Pack metadata exchange, publication completion, target publication acquisition и generator wiring **не prerequisites этого локального ядра**; их отсутствие остаётся явно обозначенным. Выбор Terrain delivery или варианта B producer здесь не производится. Неотвеченные три строки — конкретные недостающие contracts, не общий статус «всё Source OPEN».
+
 ## 7. Обязательная карточка перед принятием каждой ноды
 
-Для согласованного первого маршрута предъявлены [семь concrete leaf contracts](pack-source-leaf-contracts.md): имена/модули/POJO/errors/registration. Новые identifiers пока кандидаты для приёмки; существующие верхние unions расширяются только указанными вариантами, без изменения порядка 1–7.
+Исторические [семь concrete leaf contracts](pack-source-leaf-contracts.md) не являются текущим implementation backlog: [correction 2026-11-14](pack-source-first-route-review.md) отзывает основанные на прежнем маршруте agent continuation/registration/command proposals. Для локального Source ядра действует новое PROPOSED §6.8; оно не восстанавливает старые bindings.
 
-Для первого partial settlement маршрута пользователь согласовал [caller и последовательность 1–7](pack-source-first-route-review.md): coordinator detailed_initialization после prepared child output, до publication. Родство сохранено. Concrete leaf/command contracts, registrations и resume ещё требуют приёмки; согласование порядка не является разрешением кода или полной приёмкой карточки.
+Нижние historical утверждения [первого partial settlement маршрута](pack-source-first-route-review.md) читаются только с верхней correction. Текущий локальный Source scope не назначает detailed_initialization caller, связи с генераторами или порядок 1–7. Принятые независимые owning решения сохраняются; конкретная будущая consumer sequence требует отдельного согласования.
 
 Для каждой выбранной роли предъявить NodeId, класс/модуль, caller, parent при наличии, точные Input/Output/Error и field mapping к публичному доменному методу; required/optional reads, provenance, effects и publication owner; runtime CALL, cancellation, retry, idempotency и recovery. Собственные классы нод и задействованные доменные/инфраструктурные классы перечислить без пропусков: ответственность, допустимые зависимости/эффекты, DoD и признак нарушения.
 
@@ -645,7 +905,7 @@ CRUD настройки не добавляется. Изоляция namespace 
 | Нет pipeline с выбором следующих операций | §2–6: ветви и CALL принадлежат engine | Направление задано; nested call trace OPEN |
 | Нет скрытой оркестрации | §1/6: только engine dispatch | Exact runtime binding OPEN |
 | Нет прямых междоменных вызовов | §3–6: owning результаты через DAG | Полный транзитивный trace OPEN |
-| Каждый класс: роль, зависимости, эффекты, DoD, отказ | §7 задаёт обязательный roster | OPEN: классы нод ещё не выбраны, полного roster нет |
+| Каждый класс: роль, зависимости, эффекты, DoD, отказ | §7 задаёт обязательный roster; §6.8 предъявляет новый Source node roster | Source классы предложены; freeze и полный transitive owning roster OPEN |
 | Public / OpenPipeline / implementation | §3–5: границы и известные API | OPEN: exact signatures/mapping всех ролей отсутствуют |
 | Утверждённый порядок | §1/3/4/6 и owning traces | Существующие решения сохраняются; integrated sequence OPEN |
 | C/R/U/D данных отдельно | Cache §3; Pack §4; Source §5 | Cache API установлен; полный Pack binding OPEN; Source CRUD не навязывается |

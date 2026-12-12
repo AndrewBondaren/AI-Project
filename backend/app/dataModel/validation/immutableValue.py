@@ -3,6 +3,7 @@
 from dataclasses import fields, is_dataclass
 from enum import Enum
 from math import isfinite
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -15,6 +16,8 @@ def _complete_record(value: BaseModel) -> None:
 
 def _immutable(value: object, active: set[int]) -> None:
     """Reject shared mutable state, opaque live objects and cyclic graphs."""
+    if type(value) is UUID:
+        return
     if value is None or isinstance(value, (str, bytes, bool, int)):
         return
     if isinstance(value, float):
