@@ -537,7 +537,7 @@ preparation_fingerprint: RevisionHex, fence: strict int >= 1)` — общий
   artifact identity с lease и fence, ещё не делает ref читаемым/готовым;
 - `seal(reservation) -> ArtifactRef`: проверяет durable полный content
   через зарегистрированный ArtifactBackend и делает ref доступным
-  только рабочему view job, не published readers;
+  только рабочему view job, не published readers (см. [правило для G0 NEW](#проверка-witness-при-seal-в-g0));
 - `finish_preparation(lease, refs: tuple[ArtifactRef, ...]) -> OperationRecord`:
   проверяет полный объявленный набор sealed/held refs, закрывает admission
   новых writers и переводит подготовку в READY; не публикует состояние;
@@ -1664,3 +1664,24 @@ Field JSON содержит ровно code/path/message/section_index; path и�
 Для ArtifactGcFailure разрешены два осознанных строковых поля по contract-creation.mdc. `exception_type: StrictStr` хранит диагностическое имя произвольного класса исключения (`type(cause).__module__` + "." + `type(cause).__qualname__`); это открытый набор технических классов, а не закрытый доменный enum. Имя не используется для выбора исхода, dynamic import или восстановления Exception. `message: StrictStr` хранит исходное человекочитаемое сообщение; это открытый текст, не code, discriminator или инструкция к retry. Управляющие признаки остаются закрытыми GcFailureCode/GcFailureStage.
 
 Граница преобразования — чистая фабрика ArtifactLifecycleLog.create_gc_failure: из допустимого OSError/ValueError она формирует exception_type и явно вызывает str(cause) для message. Принимающая DTO-валидация строгая: произвольные объекты/числа в этих полях не приводятся к строке. Emit проверяет совпадение со снимком cause; message не дублируется в structured extra, исходный traceback передаётся существующему formatter по правилам D1. Stage и code независимы, все пары объявленных enum допустимы; code соответствует типу cause, stage сообщает реально достигнутую фазу операции.
+
+### Проверка witness при seal в G0
+
+**ACCEPTED · 2026-12-16.** Только в ветви NEW операции Source Capture
+`Artifacts.seal` засчитывает полную физическую проверку, выполненную
+в `Source.append_capture`, без повторного чтения witness. Для обычного
+staging сохраняется [контракт seal и проверки SQL_ROWS](#artifactref-staging-и-domain-sql-rows).
+
+- Source сверяет фактические identity и content с исходным witness
+  тем же механизмом зарегистрированного формата, что и `ArtifactBackend`.
+  Проверка охватывает весь набор SQL_ROWS для `reservation.artifact_id`,
+  включая формат и версию, canonical hash, nbytes и фактический row_count.
+- Engine подтверждает происхождение успешных CALL/RETURN для той же
+  reservation, полного ref, lease и fence в одной попытке и одной физической транзакции.
+  Весь проверенный набор строк и его привязка должны оставаться неизменными
+  до COMMIT. Artifacts самостоятельно проверяет допуск, reservation,
+  принадлежность writer и право на seal.
+
+Если хотя бы одно условие не подтверждено, seal запрещён и попытка подлежит
+откату. Нарушение после seal исключает допуск commit и требует отката. При неизвестном физическом исходе сохраняется `UnknownCommitOutcome`.
+Запись witness и seal предварительны до подтверждённого COMMIT общей транзакции.

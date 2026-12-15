@@ -48,7 +48,7 @@ async def finalize(self, request: SourceCaptureWitness, *,
 
 **Решение пользователя от 2026-12-13.** Общей атомарной записью capture владеет Publication core. Source отвечает за семантику capture, проверку identity и revisions и собственные строки. Source не получает transaction port, не управляет чужими lease, claim, seal или holds и не вызывает Publication или Artifacts напрямую. Междоменные результаты передаёт DAG. Живой scope не передаётся через CALL или checkpoint. Решение определяет ответственность, но не разрешает обратный вызов Source из чужого домена, даже через DI или callback. См. [правило DAG](../rules/dag-generator-interface.mdc#обязательная-приёмка-плана-любого-домена).
 
-**Уточнение writer ownership:** historical §12.2 не вызывает witness backend.write: запись выполняет store.append, затем backend.verify, seal/holds под одним claim finalizer. Следовательно, конфликт двух claims не является установленным дефектом того trace. Actual ArtifactBackend.write сам owns/drains writer claim; запрещено добавлять его внутрь другого active claim. Последовательные полностью закрытые claims write, затем verify/seal — иной случай и не nested violation. При окончательном binding явно выбрать, нужен ли witness backend.write вообще; для каждой фазы назвать единственного claim/cleanup owner. Store append/verify/seal/retention должны иметь один atomic outcome; verification provisional row внутри transaction не удостоверяет committed finalization снаружи. Это уточнение не восстанавливает отозванные scoped collector reads и не объявляет старую composition принятой.
+**Историческая схема §12.2.** Запись выполнял store.append, затем backend.verify и seal/holds под одним claim finalizer. Двойное приобретение в этой схеме не подтверждено. ArtifactBackend.write сам получает и завершает writer, его вложенный вызов под действующим claim запрещён. Для G0 порядок и единственный владелец writer определены в [обязательствах Artifacts](dag-multidomain-patch-publication-draft.md#обязательства-artifacts-в-g0).
 
 Исправление P1 независимого ревью: §12.2 proof spec со scoped read_capture_body/collect_capture_body отозван как executable composition целиком. Не использовать его constructor, signature или nested calls наряду с новым pure collector. Ни SourceProofReadBinding, ни scoped collector не являются зависимостями текущего finalizer. SourceCaptureAdapter, только пересылавший те же аргументы, исключён из target как необоснованный wrapper. Это собственная корректировка проекта; executable external binding и приёмка остаются OPEN.
 
@@ -62,7 +62,7 @@ async def finalize(self, request: SourceCaptureWitness, *,
 2. Получить authoritative exact identity/content observation через разрешённую Source store boundary. Same uid/different content → conflict; confirmed same identity → replay проверяет предъявленный historical content/availability, не latest и не новую mutable eligibility. Missing input для replay — input gap, не physical missing. Unknown observation не трактуется как отсутствие записи.
 3. Для новой попытки вызвать **один** `collect_candidate(request, capture=..., collections=..., dependencies=..., admitted_refs=...)`. Он проверяет completeness/relations и возвращает candidate refs без witness + gaps/issues. Finalizer собирает FINALIZE_CAPTURE failure после всех независимых checks; при отказе никакого reserve/append/seal. Он не конструирует synthetic finalized proof.
 4. В разрешённой write boundary повторно проверить authoritative uid/current revisions и protection exact computed refs; observation до транзакции не заменяет защищённый compare. Same uid после конкурентного commit → replay; иное content → conflict. Immutable materialized bodies не перечитываются внутри collector. Перепроверка authority/consistency не является второй semantic traversal.
-5. Запись строк witness, проверка записанного до commit, seal и retention имеют единый исход под ответственностью Publication core. Source store самостоятельно не делает commit. Защита всех необходимых тел должна исключать окно GC. Откат общей записи не отменяет ранее подтверждённые reservation и operation hold. Source самостоятельно их не освобождает.
+5. Запись строк witness, проверка записанного до commit, seal и retention имеют единый исход под ответственностью Publication core. Source store самостоятельно не делает commit. Защита всех необходимых тел должна исключать окно GC. Откат отменяет изменения текущей попытки, включая новую reservation. Ранее зафиксированные reservation и operation hold сохраняются. Source самостоятельно их не освобождает.
 6. Возврат SourceCaptureRef только после confirmed completion/required cleanup; domain отказ после effects — только после confirmed rollback, unknown/cancel/infrastructure сохраняются. SourceFinalizeAbort допустим лишь как internal перенос того же refusal через rollback, не как evidence rollback. Нет retry loop, нового uid или следующей DAG операции.
 
 #### Контракт Source для capture — 2026-12-13
@@ -73,7 +73,6 @@ async def finalize(self, request: SourceCaptureWitness, *,
 |---|---|---|
 | D/capture/SourceCaptureState/definition.py, internal StrEnum | ABSENT, STAGED_ONLY, PRESENT, CONTENT_REMOVED | Состояние строк в конкретном наблюдении. PRESENT в write scope не доказывает commit |
 | D/capture/SourceCaptureObservation/definition.py, internal frozen | capture_uid: EntityUid — ключ, state: SourceCaptureState, identity: SourceCaptureRef или None — сохранённая привязка, content: SourceCaptureWitness или None — строка содержимого | Допустимы только комбинации из таблицы ниже. Нельзя сериализовать это наблюдение как полномочие |
-| D/capture/SourceCapturePreparation/definition.py, frozen, предложенный выход | witness: SourceCaptureWitness — кандидат, witness_ref: ArtifactRef — вычисленный SQL_ROWS ref, capture: SourceCapture — ожидаемые mappings, body_refs: tuple[ArtifactRef, ...] — полный канонический набор без witness | Полные world и refs совпадают, capture_body включён, witness_ref исключён, нет дубликатов. Нет lease, scope, callback, флага commit или разрешения на запись |
 
 | Наблюдение | identity / content | Следствие |
 |---|---|---|
@@ -84,12 +83,27 @@ async def finalize(self, request: SourceCaptureWitness, *,
 
 Ключ identity — capture_uid. Неизменяемое значение связывает world_uid, полный capture_body и полный witness_ref. Строка содержимого связывает witness_ref и все поля witness. Удаление сохраняет identity и факт удаления. Отсутствующий payload без подтверждённого удаления, неоднозначный индекс, неверный digest, расхождение строки и identity — PublicationInfrastructureError. Неполный переданный набор не является наблюдением ABSENT. Для поиска по ref нужен полный ключ, включая world, kind, format/version, hash, nbytes и row_count. Нельзя извлекать uid из hash.
 
+##### SourceCapturePreparation
+
+**PROPOSED · 15.12.2026.** Неизменяемый результат подготовки (`D/capture/SourceCapturePreparation/definition.py`, frozen). [Публичный маршрут и ошибки](source-capture-dag-contracts.md#c2-source) согласуются отдельно.
+
+| Поле | Тип | Проверяемая гарантия |
+|---|---|---|
+| `witness` | [SourceCaptureWitness](../../backend/app/dataModel/sourceVersioning/sourceCaptureWitness.py#L15) | Исходный кандидат целиком. Совпадают capture_uid, world_uid и полный capture_body. |
+| `witness_ref` | ArtifactRef | Точный SQL_ROWS ref для этого witness по [единому правилу](#каноническая-ссылка-на-witness). |
+| `capture` | [SourceCapture](../../backend/app/dataModel/sourceVersioning/sourceCapture.py#L16) | Материализованное содержимое capture_body с тем же world_uid и точными mappings объектов и коллекций для проверки ревизий. |
+| `body_refs` | tuple[ArtifactRef, ...] | Полный канонический набор из collector без повторов. Включает capture_body, исключает witness_ref. Сверять полные refs. |
+
+Подготовка не подтверждает commit и не даёт права записи. В результат не входят lease, scope, callback или флаг commit.
+
+##### Внутренние операции Source
+
 | Класс и constructor | Метод и ответственность | Критерий |
 |---|---|---|
-| A/capture/SourceCaptureFinalizer/definition.py, __init__(self, collector: SourceProofClosureCollector) | finalize по сигнатуре ниже выдаёт [SourceCapturePreparation](#контракт-source-для-capture--2026-12-13) или [SourceFailure](../../backend/app/dataModel/sourceVersioning/sourceErrors.py) | Pure. Нет store, lease или transaction в constructor. Один collect_candidate на проверяемый набор, без повторного candidate checker |
+| A/capture/SourceCaptureFinalizer/definition.py, __init__(self, collector: SourceProofClosureCollector) | finalize по сигнатуре ниже выдаёт [SourceCapturePreparation](#sourcecapturepreparation) или [SourceFailure](../../backend/app/dataModel/sourceVersioning/sourceErrors.py) | Pure. Нет store, lease или transaction в constructor. Один collect_candidate на проверяемый набор, без повторного candidate checker |
 | A/revision/SourceRevisionReadBinding/definition.py, Protocol без constructor. SqliteSourceRevisionReadBinding ниже | async observe_current(self, scope: CommitReadScope, capture: SourceCapture) -> tuple[ObjectObservations, CollectionObservations] | Читает только текущие строки Source в одном snapshot, возвращает пары в порядке mappings. Не принимает решение о допуске |
 | A/capture/SourceCaptureFinalizationStore/definition.py — внутренний контракт. Реализация backend/app/db/repositories/sqlite/sourceVersioning/SqliteSourceCaptureFinalizationStore/definition.py, __init__(self, access: ScopedSqliteAccess) | async observe(self, scope: CommitReadScope, *, capture_uid: EntityUid) -> SourceCaptureObservation. async observe_ref(self, scope: CommitReadScope, *, ref: SourceCaptureRef) -> SourceCaptureObservation или None | Одна согласованная выборка identity/content/deletion по ключу. None только для отсутствующего exact ref без известного uid. Не сводит staged и удалённое к None |
-| Тот же store | async append(self, scope: CommitScope, witness: SourceCaptureWitness, witness_ref: ArtifactRef) -> SourceCaptureRef или SourceFailure. async verify_appended(self, scope: CommitScope, ref: SourceCaptureRef) -> None | До записи сравнить uid и полный canonical ref. Exact replay без повторной вставки, конфликт и GC по матрице. Проверка в той же записи сверяет обе строки и вычисленный ref. Несовпадение прерывает запись как infrastructure. Возвращённая ссылка provisional |
+| Тот же store | `async append(self, scope: CommitScope, witness: SourceCaptureWitness, reservation: StagingReservation) -> SourceCaptureRef` или `SourceFailure`. `async verify_appended(self, scope: CommitScope, reservation: StagingReservation, expected: SourceCaptureWitness) -> None` | До записи сравнить uid и полный canonical ref. Exact replay без повторной вставки, конфликт и GC по матрице. Ссылка предварительная до commit. [Проверка записанного witness](#проверка-записанного-witness) |
 | Тот же store | async delete_content(self, scope: CommitScope, ref: SourceCaptureRef) -> None | Только при разрешённом GC, exact identity, повтор подтверждённого удаления без эффекта. Неизвестная identity или нарушенная корреляция прерывает операцию. Нет самостоятельного решения об освобождении |
 
 Scope здесь лишь ограничение внутреннего storage-контракта. Оно не разрешает вызов этих методов из Publication, передачу capability между доменами или импорт SQLite в application. Реализация backend/app/db/repositories/sqlite/sourceVersioning/SqliteSourceRevisionReadBinding/definition.py имеет __init__(self, access: ScopedSqliteAccess). Оба application-контракта — Protocol без собственного constructor. Общие отказы хранения — ошибки инфраструктуры, unknown и cancellation без преобразования. Никакого commit внутри store. SQL layout и способ исполнения общей записи остаются за пределами этого описания.
@@ -109,7 +123,21 @@ def finalize(
 ) -> SourceCapturePreparation | SourceFailure: ...
 ```
 
-Aliases в A/capture/revisionObservation.py. DependencyGraph и порядок пяти результатов collect_candidate заданы [в X-READ](source-x-read-internal-boundary.md#3-внутренний-trace-без-storage). Правило формирования witness_ref едино для store и finalize — A/capture/witnessRef.py, pure witness_ref(witness: SourceCaptureWitness) -> ArtifactRef по canonical encoding Source witness v1, existing content_digest, точной длине bytes и row_count=1. Отдельного codec или вызова Artifacts нет.
+Aliases в A/capture/revisionObservation.py. DependencyGraph и порядок пяти результатов collect_candidate заданы [в X-READ](source-x-read-internal-boundary.md#3-внутренний-trace-без-storage).
+
+##### Каноническая ссылка на witness
+
+Store и finalize используют одну чистую функцию `witness_ref(witness: SourceCaptureWitness) -> ArtifactRef` из `A/capture/witnessRef.py`. Для `source.capture-witness` v1 применять каноническое кодирование Source, существующий content_digest, точную длину байтов и row_count=1. Отдельный кодек и вызов Artifacts не требуются.
+
+##### Проверка записанного witness
+
+**ACCEPTED · 2026-12-16.** Для [зачёта проверки в G0 NEW](../../docs/tz_world_snapshot.md#проверка-witness-при-seal-в-g0) передать в обе [внутренние операции](#внутренние-операции-source) одну и ту же [StagingReservation](../../backend/app/dataModel/artifacts/lifecycle/lease.py#L22) и исходный `preparation.witness`. До append сверить `reservation.ref` с `preparation.witness_ref` и `preparation.witness.world_uid` с `reservation.lease.world_uid`. Source работает только со своими строками.
+
+`verify_appended` в том же scope один раз читает весь записанный набор по `reservation.artifact_id`. Сверить связь identity и content с этим ключом, соответствие исходному witness и полный [канонический ref](#каноническая-ссылка-на-witness) фактического содержимого с `reservation.ref`. Проверить ровно одну строку content отдельно от identity. Выборка только по ожидаемому `capture_uid` пропустит лишнюю строку с другим uid. Использовать общую проверку формата Source с сохранением отдельного требования подтверждённого commit для исторического чтения.
+
+**OPEN · доказательство неизменности.** Предъявить ограничения схемы и проверить все оставшиеся операции до COMMIT. Исключить дополнительную вставку, UPDATE, DELETE, REPLACE и смену привязки, включая эффекты триггеров и каскадов. GC в этой попытке недоступен. Контрпример для проверки — триггер последующей записи удаляет content после успешной `verify_appended`. Такая попытка не должна зафиксироваться. Одна транзакция сама по себе этого не гарантирует.
+
+##### Проверки при подготовке
 
 1. Public owner проверяет форму, связь request.capture_body с материализованным capture, world и полноту входа. При недостающем capture не вызывает finalize. Внутренний observation обязан относиться к request.capture_uid. Несогласованное внутреннее наблюдение — ValueError. Достоверная чужая привязка uid — CAPTURE_ID_CONFLICT с вычисленным witness_ref до проверки latest.
 2. Для PRESENT с exact identity использовать полные historical значения и проверку closure по тому же collect_candidate. Обе current-последовательности пусты, check_capture_revisions пропускается. Для ABSENT и допустимого STAGED_ONLY нужны все пары current. Сначала агрегировать gaps и issues collector, затем независимые revision issues в порядке ниже. Ни один зависимый шаг не работает на недопущенном значении.

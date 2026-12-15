@@ -1,6 +1,6 @@
 # Source Capture в DAG — междоменные контракты и порядок поставки
 
-**G0 · редакция 15.12.2026.** Здесь собраны данные, семантика и критерии приёмки Source. [Общая схема](dag-multidomain-patch-publication-draft.md#маршрут-g0) задаёт порядок CALL при готовых входах. Вариант от 13 декабря с одним вызовом Publication на всю запись снят. Публичные сигнатуры и подключение остаются OPEN.
+**G0 · редакция 16.12.2026.** Здесь собраны данные, семантика и критерии приёмки Source. [Общая схема](dag-multidomain-patch-publication-draft.md#маршрут-g0) задаёт порядок CALL при готовых входах. Вариант от 13 декабря с одним вызовом Publication на всю запись снят. Публичные сигнатуры и подключение остаются OPEN.
 
 ## A. Основания и границы
 
@@ -43,14 +43,9 @@ async def read_witness(self, request: SourceCaptureRef) -> SourceCaptureWitness 
 
 SourceCapturePreparationInput содержит witness и обязательные материализованные данные. Точный тип данных OPEN. Не подменять его Any, словарём, необязательным полем или локальной копией внешнего результата.
 
-| Поле SourceCapturePreparation | Тип | Гарантия |
-|---|---|---|
-| witness | SourceCaptureWitness | Исходный кандидат с тем же uid и world |
-| witness_ref | ArtifactRef | Канонический Rw по witness v1, digest, длине и row_count |
-| capture | SourceCapture | Точные ожидаемые mappings для проверки ревизий |
-| body_refs | tuple[ArtifactRef, ...] | Канонический набор без повторов, включает Rc, исключает Rw |
+[SourceCapturePreparation](source-core-capture-prune-configuration.md#sourcecapturepreparation) формирует `Source.prepare_capture`. DAG передаёт успешный RETURN в [транзакционную композицию](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок) для [Publication.admit](publication-source-capture-transaction.md#публичные-операции-publication) и [Source.check_capture](#проверка-и-запись-source-в-общей-транзакции). Только в ветви NEW проверенные данные требуются также для Source.append_capture. При отказе зависимый вызов не запускается.
 
-Подготовка не подтверждает commit, не выдаёт право на запись и не содержит живой scope. [SourceFailure](../../backend/app/dataModel/sourceVersioning/sourceErrors.py) сохраняет операцию и исходные адреса ошибок. Для подготовки предусмотрен FINALIZE_CAPTURE, для точного чтения READ_EXACT.
+[SourceFailure](../../backend/app/dataModel/sourceVersioning/sourceErrors.py) сохраняет операцию и исходные адреса ошибок. Для подготовки предусмотрен FINALIZE_CAPTURE, для точного чтения READ_EXACT.
 
 | Предложенный класс | Вложенная работа и допустимые эффекты | Отказ в приёмке |
 |---|---|---|
@@ -67,11 +62,13 @@ SourceCapturePreparationInput содержит witness и обязательны
 | Публичный вызов | Ответственность | Условия отказа |
 |---|---|---|
 | `check_capture(SourceCaptureCheckInput)` | По актуальным фактам Source в A сверить identity и содержимое witness. Для новой записи повторно сравнить изменяемые ревизии объектов и коллекций, отсутствие и body refs. Вернуть `SourceCaptureNew` либо `SourceCaptureReplay` для точного исторического совпадения. | Изменившаяся ревизия исключает NEW. Иное содержимое под тем же uid даёт конфликт. Удалённое содержимое не восстанавливать. При точном REPLAY исключить latest. |
-| `append_capture(SourceCaptureAppendInput)` | Требовать исходный вход проверки, её результат NEW и подтверждённую reservation из prepare_write этой A. Записать identity и content, выполнить [verify_appended](source-core-capture-prune-configuration.md#контракт-source-для-capture--2026-12-13) по фактическим строкам. Вернуть предварительный `SourceCaptureAppended`. | Отсутствие основания NEW или подмена reservation исключает запись. Расхождение записанных строк, полного ref, digest или размера, а также row_count, отличный от 1, прерывают A с инфраструктурной ошибкой. |
+| `append_capture(SourceCaptureAppendInput)` | Требовать исходный вход проверки, её результат NEW и подтверждённую reservation из `prepare_write` этой A. Записать identity и content. Только после успешной [проверки verify_appended](source-core-capture-prune-configuration.md#проверка-записанного-witness) вернуть предварительный `SourceCaptureAppended` для [Artifacts.seal](dag-multidomain-patch-publication-draft.md#обязательства-artifacts-в-g0). | Отсутствие основания NEW или подмена reservation исключает запись. Расхождение фактических данных прерывает A с `PublicationInfrastructureError`. |
 
-**Граница проверок.** Между подготовкой и началом A состояние может измениться. Внутри A повторно проверяются изменяемые факты, без второго обхода графа неизменяемых тел. Проверенные mappings должны сохраняться до append. Внутренняя защита store от конфликта и повторной вставки сохраняется. Она не выбирает ветвь DAG повторно. Для подтверждения append требуется связь с тем же артефактом и попыткой. Один сериализованный результат эту связь не доказывает.
+**Граница проверок.** Между подготовкой и началом A состояние может измениться. Внутри A повторно проверяются изменяемые факты, без второго обхода графа неизменяемых тел. Проверенные mappings должны сохраняться до append. Внутренняя защита store от конфликта и повторной вставки сохраняется. Она не выбирает ветвь DAG повторно.
 
-**OPEN.** Согласовать точную привязку результатов к A и reservation, публичные классы и сигнатуры, перенос field_issues и logic_issues через NodeError без потери адресов и порядка objects → collections. См. [проверку происхождения результатов](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок).
+**ACCEPTED · 2026-12-16.** Результат append относится к исходной [StagingReservation](../../backend/app/dataModel/artifacts/lifecycle/lease.py#L22) целиком. Повторять её поля в отдельной модели не требуется. DAG передаёт в seal подтверждение append и соответствующую reservation. Один сериализованный результат не удостоверяет их связь с A.
+
+**OPEN.** Показать привязку фактических RETURN к входу seal по [правилам Engine](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок). Согласовать публичные классы и сигнатуры, перенос field_issues и logic_issues через NodeError без потери адресов и порядка objects → collections.
 
 ### C3. Publication core
 
@@ -113,6 +110,6 @@ SourceCapturePreparationInput содержит witness и обязательны
 1. PROPOSED — один world, capture без объектов, одна версия коллекции и [SourceCollectionBody](../../backend/app/dataModel/sourceVersioning/sourceCollection.py) с members=(). Один use с зависимостью от этой версии даёт непустой proof. Source должен предъявить descriptor, collection_order, member descriptor и физический формат Rb с key/version, codec и регистрацией. Пустой состав сохраняет собственные revision и ref. Отсутствие исходящих физических зависимостей нужно обосновать.
 2. Проверить на реальных локальных данных создание, отдельное committed-чтение после открытия БД заново и closure Rw/Rc/Rb. Отсутствующий вход Rb отличается от подтверждённого удаления. Один proof в двух группах сохраняет позиции. Этот пример не покрывает невыбранные mappings, непустые объекты или чужие форматы. Для доказательства G1 нужен отдельный согласованный пример с невыбранным mapping.
 3. Сменить ревизию между prepare и записью. Отклонить NEW без новых строк, разрешить точный исторический REPLAY без обращения к latest. При двух конкурентных запросах на один uid допустима одна вставка. При ином содержимом ожидать конфликт. Проверить, что удалённое содержимое не восстанавливается.
-4. Для Source сверить identity, content и вычисленный ref с фактически записанными строками. Для внешних ожиданий и отсутствия промежуточных checkpoint в A применять [границу Engine §4.2](dag-transactional-python-node.md#42-срок-жизни-checkpoint-и-отмена). Общие испытания перечислены в [Engine §5](dag-transactional-python-node.md#сквозная-проверка). Конкретные команды и файлы тестов закрепить в G4 по согласованным классам.
+4. Для Source проверить [фактическую запись и неизменность witness](source-core-capture-prune-configuration.md#проверка-записанного-witness). Для внешних ожиданий и отсутствия промежуточных checkpoint в A применять [границу Engine §4.2](dag-transactional-python-node.md#42-срок-жизни-checkpoint-и-отмена). Общие испытания перечислены в [Engine §5](dag-transactional-python-node.md#сквозная-проверка). Конкретные команды и файлы тестов закрепить в G4 по согласованным классам.
 
 **Статус.** Сценарии описывают будущие проверки. Вложенные исполнители и контракты ещё требуют подтверждения. Приёмка реализации не проводилась.
