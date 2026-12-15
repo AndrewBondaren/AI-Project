@@ -83,6 +83,7 @@ class PackRenderReadFacade:
     def read_locations_index(self, world: World) -> LocationsIndexWire:
         if not self._ctx.has_pack_for(world):
             return LocationsIndexWire()
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Render from the verified V2 index after reader cutover.
         path = self._ctx.reader_for(world).paths.locations_index_path()
         if not path.is_file():
             return LocationsIndexWire()
@@ -158,6 +159,7 @@ class PackRenderReadFacade:
         entry = reader.manifest.location_entry(location_uid)
         if entry is None or not entry.terrain_path:
             return False
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Check terrain membership in the admitted V2 manifest.
         return reader.paths.location_terrain_path(location_uid).is_file()
 
     def try_location_terrain(
@@ -206,6 +208,7 @@ class PackRenderReadFacade:
         entry = reader.manifest.settlement_structure_entry(location_uid)
         if entry is None or not entry.structure_path:
             return False
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Check settlement membership in the admitted V2 manifest.
         return reader.paths.settlement_structure_path(location_uid).is_file()
 
     def try_settlement_structure(

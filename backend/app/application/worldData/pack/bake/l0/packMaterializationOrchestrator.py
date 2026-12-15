@@ -173,6 +173,7 @@ class PackMaterializationOrchestrator:
             raise ValueError("validation cannot materialize a pack")
         relief_templates = await _load_relief_templates(self._relief_loader, world)
         templates = mountain_template_inputs(relief_templates)
+        # LEGACY REMOVE(GEN-DAG-1) Retire inline capture and planning once DAG supplies the L0 inputs.
         entry = SurfacePlanningEntry(self._planning, self._capture)
         collector = HydrologyDiagnosticCollector()
         captured = entry.capture_view(world, locations, mode=ResolutionMode.RUNTIME,
@@ -182,6 +183,7 @@ class PackMaterializationOrchestrator:
         if prepared is None:
             raise ValueError("surface terrain context unavailable")
         surface_bundle, working = prepared
+        # LEGACY REMOVE(GEN-DAG-1) Replace this Regions read with the same request snapshot supplied via DAG.
         if self._region_state_repo is None:
             raise ValueError("region state repository required for materialization")
         region_states = await load_region_state_snapshot(self._region_state_repo, world_uid)
@@ -217,6 +219,7 @@ class PackMaterializationOrchestrator:
         )
 
         locations_index = build_locations_index(locations, world)
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-04) Publish the index with the V2 candidate at L0 cutover.
         writer.write_locations_index(locations_index)
 
         # Incremental: still bake all planned tiles (overwrite) so content stays consistent
@@ -252,6 +255,7 @@ class PackMaterializationOrchestrator:
         elif climate_fine_tiles:
             climate_result = PersistResult.from_counts(climate_fine_tiles, climate_fine_tiles)
 
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-04) Retire inline publication when L0 uses V2 activation.
         if self._publisher is not None:
             await self._publisher.publish(
                 captured, writer, mountain_templates=templates, resolve_ctx=request_ctx,

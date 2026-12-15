@@ -23,7 +23,7 @@
 | …/proof/closure | SourceProofClosureCollector — проверка полного exact closure по данным, переданным через DAG | Owning результат Artifacts; без hidden IO и borrowed scope | Дочитывание чужого storage, latest fallback, неполный closure |
 | …/revision | next_revision — единственная pure функция revision arithmetic; SourceRevisionTransitionBuilder исключён как wrapper | Existing revision/hash values; pure | Commit, projector, самостоятельный выбор latest или второй arithmetic owner |
 | …/mutation | Batch validation/preparation, scoped apply, outcome resolution — отдельные владельцы | Typed prepared changes; подтверждённые writer/terminal ports | Один service скрывает preparation/apply/recovery; provisional выдаётся как committed |
-| …/capture | Candidate relation checks; SourceCaptureFinalizer.finalize — atomic witness finalization | Общие relation checks, exact read/retention binding | Constructor объявлен finalization; второй mapping validator; fabricated witness |
+| …/capture | SourceCaptureFinalizer.finalize проверяет семантику кандидата, identity и revisions | Материализованные значения и наблюдения Source | Прямой вызов чужого домена, самостоятельный commit или выдача кандидата за committed witness |
 | …/operations | Отдельный public owner каждой операции | Собственные internal collaborators; прямой DAG caller после согласования | Public→public вызовы, mode switch, внешняя оркестрация |
 | db/repositories/sqlite/sourceVersioning (proposal) | Exact revision/witness persistence adapters | Принятые scoped DB ports; только оговорённые effects | Новый transaction/receipt/holder engine, обход owning writer |
 
@@ -39,7 +39,7 @@ Proof public owners — пять отдельных классов из source-c
 
 Mutation public proposals — отдельные apply и recover из source-core-mutation-contract.md §8.1. Preparation возвращает provisional changes, только подтверждённый terminal даёт Applied/Refused. Новая исполняющая попытка — pregame-only; historical terminal replay после gameplay допустим по immutable binding. После gameplay commit принадлежит Snapshot. Source не проектирует новый scoped маршрут для обхода DAG-запрета.
 
-Capture finalize — internal операция по [CURRENT materialized composition](source-core-capture-prune-configuration.md#current-finalization-composition--2026-12-12). Witness-only `finalize(witness, lease)` — историческая неполная signature, не текущий executable контракт: нужны materialized candidate operands и разрешённые observation/write bindings. Публичный capture acquisition этим не определён. Прежняя adoption/preflight SRP relocation отозвана согласно source-s1-s2-adoption-disposition.md; pure coverage остаётся обязанностью Source, acquire/handoff — вне Source. Ни одного нового DAG NodeId эта архитектура не назначает.
+По [решению пользователя от 2026-12-13](source-core-capture-prune-configuration.md#current-finalization-composition--2026-12-12) общей атомарной записью владеет Publication core. Source отвечает за семантику capture, проверки identity/revisions и собственные строки. Историческая signature `finalize(witness, lease)` отозвана. Публичная граница и согласованный способ атомарного применения открыты. Adoption/preflight отозваны, acquire/handoff вне Source.
 
 ### Открытые решения целой архитектуры и порядок их завершения
 
@@ -61,7 +61,7 @@ Capture finalize — internal операция по [CURRENT materialized compos
 |---|---|---|
 | АР-1 | Завершить единую таблицу public/internal owners, exact constructors и error boundary; свести proof operation delta и request traversal | Proof POJO и A0→D приняты; public/request signatures предложены. Owning key binding — INT-TERRAIN, не fake success |
 | АР-2 | Довести revision/mutation/recovery до полного roster классов, методов, prepared values и единого error contract | SourceRevisionChanges/outcomes и apply/recover proposals есть; terminal/phase/writer ports — INT-ARTIFACTS-TERMINAL/INT-WRITER |
-| АР-3 | Определить Source capture acquisition boundary и relation/finalization ownership без дублирования | Internal finalize принят как design; внешний acquisition authority не назначать Source без согласования |
+| АР-3 | Уточнить границу Source capture и способ применения проверенных данных | Ответственность разделена, исполняемый контракт OPEN |
 | АР-4 | Определить собственные revision/prune candidate inputs/results/errors, отделить eligibility от авторитетного освобождения | Exact usage/prune owner и root/hold binding — INT-ARTIFACTS-RETENTION; bool free не authority |
 | АР-5 | Определить lifecycle Source configuration и отдельно все C/R/U/D данных и настроек; назвать concrete owners/methods/POJO либо предъявить исключение пользователю | Immutable registry не является автоматически принятым CRUD исключением |
 | АР-6 | Свести все решения в единую актуальную редакцию, проверить обязательную матрицу и последовательность реализации целого ядра | Не объявлять PASS по одному наличию таблиц или tests принятых частей |
@@ -102,7 +102,7 @@ Source фиксирует identity/revisions исходных объектов, 
 | …/operations | Пять отдельных proof operation owners | Разделение согласовано, exact names/constructor wiring и контрактная дельта ещё не frozen |
 | …/revision | RevisionTransitionBuilder: previous+semantic hash → revision | Proposal; не пишет историю и не вызывает projector |
 | …/mutation | Валидация request, внутренний revision batch, применение через port, outcome resolution — отдельные обязанности | Proposal; public apply/recover и outcome distinctions описаны, не приняты целиком |
-| …/capture | Candidate checks и atomic finalizer; retention adoption отдельно | Spec задаёт internal finalize/adopt; новые разделения ещё подлежат сверке |
+| …/capture | Семантика кандидата, identity/revisions и строки Source | Общая запись вне Source, adoption отозван |
 | …/proof/closure и read ports | Exact чтение/closure evaluation | Архитектура IO-интеграции, не pure ядро; не выдаёт fake refs |
 | db/repositories/sqlite/sourceVersioning | Scoped persistence adapters | Отложено; не выбирать за Snapshot transaction binding |
 

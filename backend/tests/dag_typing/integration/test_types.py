@@ -9,6 +9,27 @@ import unittest
 
 
 class TypeTests(unittest.TestCase):
+    def test_finally_binding_analysis(self):
+        root = Path(__file__).resolve().parents[4]
+        # No await or call precedes the binding. Pyright conservatively treats
+        # the assignment itself as a possible exceptional edge into finally.
+        for before_try in (False, True):
+            source = ("def probe() -> None:\n" +
+                      ("    live: list[int] = []\n    try:\n        pass\n" if before_try else
+                       "    try:\n        live: list[int] = []\n") +
+                      "    finally:\n        print(live)\n")
+            with self.subTest(before_try=before_try), tempfile.TemporaryDirectory(dir=root) as temporary:
+                fixture = Path(temporary) / "probe.py"
+                fixture.write_text(source, encoding="utf-8")
+                result = subprocess.run(
+                    ["node", str(root / "node_modules/pyright/index.js"), str(fixture), "--outputjson"],
+                    cwd=root, capture_output=True, text=True, timeout=90,
+                )
+                diagnostics = json.loads(result.stdout)["generalDiagnostics"]
+                self.assertEqual(result.returncode, 0 if before_try else 1, result.stdout)
+                self.assertEqual([(d["range"]["start"]["line"], d.get("rule")) for d in diagnostics],
+                                 [] if before_try else [(4, "reportPossiblyUnboundVariable")])
+
     def test_unchanged_metadata_strict_baseline(self):
         root = Path(__file__).resolve().parents[4]
         record = root / "backend/app/dataModel/engine/dag/records.py"

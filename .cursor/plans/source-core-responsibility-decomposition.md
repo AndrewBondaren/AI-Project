@@ -15,7 +15,7 @@
 | SourceProofNormalizer с private normalization в selector | Риск двух реализаций canonical grouping | Один normalizer; single/group admission используют один алгоритм без повторного кода |
 | SourceProofSelector: union_groups/select/match_groups | Построение union, извлечение subset и проверка соответствия — разные преобразования | Group union builder, selection extractor, group matcher; общий enumeration атомов один |
 | SourceProofReadBinding | Capture read, collection read и object integrity скрыты в одном binding | Отдельные read/verification ports по виду значения. Concrete backend/dispatch — интеграция |
-| SourceCaptureFinalizer | Атомарность смешивается с codec, SQL и holder implementation | Один владелец атомарной finalize-операции; проверка кандидата и инфраструктурные реализации отделены. Транзакцию нельзя разрезать на независимо коммитящие стадии |
+| SourceCaptureFinalizer | Риск смешать проверку кандидата с управлением общей записью | Source проверяет кандидата и отвечает за собственные строки. Общей атомарной записью владеет Publication core. Независимые commits стадий запрещены |
 | Общий mutation/recovery service | Новое изменение и восстановление исхода имеют разные основания | Отдельные владельцы подготовки revision и восстановления outcome; не повторять mutation автоматически при unknown outcome |
 
 ## 2. Pure proof-компоненты
@@ -65,7 +65,7 @@ Closure evaluation — одна общая внутренняя ответств
 | SourceRevisionAppender | append: append immutable transition через Source port | Scope-bound write, concrete binding deferred INT-WRITER | Не commit, не вычисляет semantic policy, не вызывает owning writer |
 | SourceCaptureAssembler | assemble: построить capture из готовых exact mappings | Предъявленные body/collection revisions; pure | Не выбирает latest и не запускает producers |
 | SourceCaptureCandidateChecker | check: проверить полноту/связность кандидата capture | Предъявленные значения и Source checks | Не утверждает committed finalization |
-| SourceCaptureFinalizer | finalize: выполнить одну атомарную finalize-операцию | Candidate checker и infrastructure ports; write integration deferred | Не реализует codec/SQL/holders, не даёт partial success, не запускает recovery |
+| SourceCaptureFinalizer | finalize проверяет семантику кандидата, identity и revisions | Collector и предъявленные наблюдения Source | Нет чужих портов, управления транзакцией, recovery или подтверждения commit |
 | SourceCaptureRetentionBinding (отозван) | Исторический adopt; не целевой метод Source | Acquire/handoff — внешняя граница варианта А через DAG | Реализация этого owner либо перенос acquire в переименованный Source класс — отказ |
 | SourceRevisionPrunePolicy | evaluate: определить допустимость explicit prune | Предъявленные revision/root/hold facts; pure | Не удаляет artifact bytes и не снимает holders самостоятельно |
 | SourceMutationOutcomeResolver | resolve: определить исход операции по authoritative receipt | Receipt-read port; recovery integration deferred | Не повторяет mutation при unknown outcome и не выдаёт unknown за отказ/успех |

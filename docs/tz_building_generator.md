@@ -8,7 +8,7 @@ defaults параметров — в POJO. Вложенность не треб�
 UID-ссылкой. Исторические name-based SQL/JSON library snippets ниже не
 отменяют UID identity и новое разделение доменов.
 
-> **Архитектура нод:** ноды structure-домена пишут только в `state.structure_context: StructureContext` — типизированный контекст на `ExecutionState`. `shared_context` не использовать как канал передачи данных. См. `tz_engine_node_context.md`.
+> **Архитектура нод.** Данные между нодами передаются через типизированные Input/Output согласованного DAG-контракта. `StructureContext` остаётся контекстом вычисления. Не добавлять доменные поля в `ExecutionState` и не передавать результаты через `shared_context`. См. [контекст Engine](tz_engine_node_context.md).
 
 ## Участок: главное здание (locked)
 
@@ -2137,8 +2137,8 @@ class StructureGeneratorService:
         *,
         ground_z:         int | None = None,     # None → building.map_z
         foundation_depth: int        = 0,        # для z_offset < 0
+        ctx:              LocationContext | None = None,
         facing:           Facing | None = None,  # None → авторский фрейм; кардинал → направление главного входа
-        building_band:    str | None = None,     # economic tier band участка → TierResolver (§8.5b)
     ) -> StructureLayout: ...
 ```
 
@@ -2215,9 +2215,9 @@ Builders лестниц работают в авторском фрейме; и�
 
 ---
 
-## 11. BuildingAssembler и домен `structure`
+## 11. BuildingAssembler и подсистема `structure` в Locations
 
-`BuildingAssembler` — слой **здания**: полностью владеет тем, что есть в одном здании (`BuildingBodyTemplate` — envelope, резолвнутая `StructureTemplate`, `StructureContext`), и **управляет** сборкой, сам ничего не строя. Три делегирования в домен `structure` (геометрия):
+`BuildingAssembler` — слой **здания**: полностью владеет тем, что есть в одном здании (`BuildingBodyTemplate` — envelope, резолвнутая `StructureTemplate`, `StructureContext`), и **управляет** сборкой, сам ничего не строя. Три делегирования внутри [домена Locations](tz_locations.md#граница-домена-locations) в подсистему `structure` (геометрия):
 
 | Поддомен | Код | Делает |
 |---|---|---|
@@ -2255,10 +2255,10 @@ class StructureContext:
     porch_material:      str | None = None  # Fallback: building.parent_floor_material
     porch_has_roof:      bool = False       # Навес над крыльцом → создаёт NamedLocation
     ground_z:            int | None = None  # None → building.map_z
-    building_band:       str | None = None  # PlotLayoutTemplate.economic_tier_band; None → tier мира
+    location_ctx:        LocationContext | None = None
 ```
 
-Envelope-поля (`foundation_*`, `roof_*`, `porch_*`, `slope_step`) — копия полей `BuildingBodyTemplate` участка; runtime-поля (`facing`, `ground_z`, `building_band`) — из посадки (`AreaSlot`, `NamedLocation.map_z`, чертёж участка).
+Envelope-поля (`foundation_*`, `roof_*`, `porch_*`, `slope_step`) — копия полей `BuildingBodyTemplate` участка; runtime-поля (`facing`, `ground_z`, `location_ctx`) — из посадки (`AreaSlot`, `NamedLocation.map_z`, контекст локации).
 
 ---
 
@@ -2464,44 +2464,13 @@ L-shape (все rect комнаты): coverage=0.7, aspect=1.3  → hip
 
 ---
 
-Крыша строится в самом конце — после того как `BuildingGeneratorService` вернул полный layout с реальным footprint.
+Стены, фундамент и крыша рассчитываются внутри одной операции геометрии Locations. Крыша рассчитывается последней. Отдельные вызовы DAG для этих вычислений не требуются.
 
 ---
 
 ### 11.4 Интерфейс
 
-```python
-class BuildingAssembler(BaseBuildingAssembler):   # kind "building"; сигнатура — контракт ABC
-
-    def assemble(
-        self,
-        world:         World,
-        building:      NamedLocation,
-        body:          BuildingBodyTemplate,   # envelope здания на участке
-        structure:     StructureTemplate,      # body.structure, резолвнутая caller'ом (area / debug route)
-        context:       StructureContext,       # §11.1: envelope из body + runtime
-        terrain_cells: list[MapCell] | None = None,
-        # terrain_cells актуален только для ground-based зданий.
-        # Для корабля, космического корабля, среза мегаздания — None:
-        # нет terrain под зданием, foundation_type = "hull" | "none"
-    ) -> StructureLayout:
-        layout = StructureGeneratorService().generate_from_template(
-            world, building, structure,
-            ground_z=context.ground_z, foundation_depth=fd,
-            facing=context.facing, building_band=context.building_band,
-        )
-        if context.foundation_type != "none":
-            layout.cells.extend(self._generate_foundation(layout, context, terrain_cells))
-        if context.roof_type != "none":
-            layout.cells.extend(self._generate_roof(layout, context))
-        return layout
-```
-
-`terrain_cells` — запрашиваются вызывающим кодом до вызова ассемблера для ground-based зданий:
-```
-terrain_cells = map_cell_repo.get_surface_cells(world_uid, footprint_xy_list)
-```
-Для `foundation_type in ("hull", "none")` — `terrain_cells = None`; ассемблер не читает рельеф.
+Единое описание действующего вызова, передачи контекста, порядка сборки и объединения клеток приведено в [иерархии ассемблеров, §6.5](tz_assembler_hierarchy.md#65-интерфейс-buildingassembler). Сейчас `StructureAreaAssembler.assemble` передаёт полученные `terrain_cells` в `BuildingAssembler` без проверки типа фундамента. Целевое требование к поставщику входа для `hull` и `none` — передать `terrain_cells = None`. Для наземного фундамента данные поверхности предоставляет вызывающая сторона. Ассемблер не читает репозиторий.
 
 ---
 
@@ -2532,7 +2501,7 @@ terrain_cells = map_cell_repo.get_surface_cells(world_uid, footprint_xy_list)
 Контекст собирает вызывающий уровень из двух источников:
 
 - **Envelope** — поля `BuildingBodyTemplate` участка (`main_building`: `foundation_type`, `roof_type`, `foundation_depth`, материалы, `porch_*`). Это замена прежнего `default_structure_context` на участке: envelope принадлежит зданию, не чертежу участка и не структуре.
-- **Runtime** — `StructureAreaAssembler` при посадке: `facing = slot.facing`, `ground_z = building.map_z` после clamp, `building_band = plot.economic_tier_band`.
+- **Runtime** — `StructureAreaAssembler` при посадке: `facing = slot.facing`, `ground_z = building.map_z` после clamp, `location_ctx` из контекста здания.
 - При ручном размещении здания (debug route / UI) — caller подставляет body и runtime сам; `BuildingAssembler` источник не различает.
 
 ---

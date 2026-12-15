@@ -1,6 +1,8 @@
 # Source: остаток архитектуры на 2026-11-24
 
-## CURRENT — ядро и контракты, 2026-12-12
+## CURRENT — ядро и контракты, 2026-12-13
+
+**Решение пользователя по capture-finalize.** Общая атомарная запись принадлежит Publication core. Source отвечает за семантику capture, проверки identity/revisions и собственные строки. [Внутренний проект](source-core-capture-prune-configuration.md#контракт-source-для-capture--2026-12-13) определяет результат, наблюдение и методы хранения. [Пакет междоменной сверки](source-core-public-boundaries.md#обмен-через-публичные-методы) требует только публичных методов через DAG. Предложения не приняты. Открыты конкретные foreign types, способ согласованного чтения и атомарного применения, приёмка. Нижние статусы ревью фиксируют состояние до этой дельты.
 
 **Независимое ревью плана — CHANGES REQUIRED.** Пользователь передал пять findings из видимого review-чата. После них внесены авторские исправления: module suffix открытых pipelines сохранён внутри отдельных папок; after-graph checker возвращает tuple issues (failure собирает runner); лишний SourceRevisionTransitionBuilder исключён в пользу next_revision; scoped finalizer recipe заменён текущей materialized composition; дополнены пропущенные declaration/inspector/store/backend/helper карточки. Это не повторный independent PASS. Остаются собственные OPEN: full transitive roster, exact SourceContractInspector schema diagnostics/signature, finalizer revision-observation check и constructor/executable binding; внешние capability/IO типы отдельно. До закрытия собственных gaps и повторной приёмки переход к новой реализации не обоснован.
 

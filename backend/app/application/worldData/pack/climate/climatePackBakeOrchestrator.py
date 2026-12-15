@@ -301,6 +301,7 @@ class ClimatePackBakeOrchestrator:
             world.world_uid,
             tile_gx,
             tile_gy,
+            # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Use pinned L0 parent light for the fine climate bake.
             reader=WorldPackReader(writer.paths),
             cache=writer.parent_light_cache,
             tile_macro=tile_macro,

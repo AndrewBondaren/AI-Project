@@ -37,6 +37,7 @@ def has_pack(
     db_path: str,
 ) -> bool:
     """True when manifest exists at resolved pack root (and optional default fallback)."""
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Retire both disk probes when V2 publication determines presence.
     resolved = pack_root_for_world(world, paths, db_path=db_path)
     if (resolved / "manifest.json").is_file():
         return True

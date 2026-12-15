@@ -10,6 +10,39 @@ Error delta 2026-11-25: собственный mapping state-admission/completen
 
 Layout актуализирован 2026-11-21 и синхронизирован со spec §9.1: пять concrete owners ниже — выбранная целевая структура. Историческое предложение 15 ноября о замене единого класса больше не требует повторного выбора. DRAFT относится к оставшимся техническим bindings, не layout. Код не разрешён; POJO/semantics/errors/wire IDs этой синхронизацией не изменяются.
 
+## Обмен через публичные методы
+
+Решение пользователя 2026-12-13. Любое междоменное взаимодействие проходит через публичные методы соответствующих доменов по маршруту Engine CALL → leaf → один public method → результат в DAG → следующий CALL. DAG определяет маршрут. Нет прямых вызовов между доменами в обоих направлениях, включая public-to-public, callbacks, DI и чужой storage. Store, collector, checker, SQL, backend, scope и writer не являются точками междоменного входа. Внутренние действия одной записи нельзя превращать в отдельные commits через CALL.
+
+**Пакет для сверки, не принятый API.** Для capture предлагается A/operations/SourceCapturePreparationPipelineOpenPipeline/capturePreparationPipelineOpenPipeline.py. A и D определены в [каталоге](source-core-class-method-pojo-catalog.md). Это отдельная подготовка, вне пяти proof-операций. Constructor принимает finalizer: SourceCaptureFinalizer, store: SourceCaptureFinalizationStore, revisions: SourceRevisionReadBinding. Доступ к собственным согласованным наблюдениям только через внутреннюю read boundary Source. Получение read scope внутри неё требует подтверждения, передача scope от DAG или другого домена исключена.
+
+| Публичный метод Source | Данные, результат и ответственность | Критерий |
+|---|---|---|
+| async prepare_capture(self, request: SourceCapturePreparationInput) -> SourceCapturePreparation или SourceFailure | Строгий admission, наблюдение identity по uid, для новой попытки — current mappings. Один вызов [finalize](source-core-capture-prune-configuration.md#контракт-source-для-capture--2026-12-13). FINALIZE_CAPTURE | Нет записи и выдачи committed ref. Идентичный replay не зависит от latest |
+| async read_witness(self, request: SourceCaptureRef) -> SourceCaptureWitness или SourceFailure | Отдельный проект A/operations/SourceCaptureWitnessReadPipelineOpenPipeline/captureWitnessReadPipelineOpenPipeline.py, constructor принимает store: SourceCaptureFinalizationStore. Строгое чтение собственных committed facts по полному ref через observe_ref. READ_EXACT | Только подтверждённый read snapshot. None, ABSENT, STAGED_ONLY дают CAPTURE_NOT_FINALIZED. CONTENT_REMOVED даёт MISSING_BODY. PRESENT требует точного world, ref и пересчёта witness. Предъявленный отдельно POJO не удостоверяет источник |
+
+Оба метода предназначены для прямого вызова из DAG при согласованном сценарии. read_witness не вызывается из proof или prepare_capture. Необходимость отдельного публичного чтения сверить с координатором на отсутствие дублирования имеющегося публичного producer. Для двух методов отсутствующий scope не заменяется ambient transaction. Infrastructure, cancel и unknown проходят без перекодирования. Новые публичные методы и имена пока предложения.
+
+**Входы.** D/capture/SourceCapturePreparationInput/definition.py — witness: SourceCaptureWitness и обязательные материализованные данные для его capture_body. Выход и ограничения [SourceCapturePreparation](source-core-capture-prune-configuration.md#контракт-source-для-capture--2026-12-13). Для proof предложены отдельные полные входы D/proof/ИмяКласса/definition.py. В каждом request хранит существующий POJO целиком, data — обязательный результат согласованной материализации. Тип data и гарантии происхождения во всех входах ожидают владельцев. Нельзя реализовать поле через Any, raw tuple, необязательный default или локальную копию foreign POJO. При появлении согласованного типа сохранить original paths относительно объявленного публичного корня.
+
+| Метод существующего проекта §1 | Предлагаемый полный вход → поле request | Результат и SourceOperation | Проверка перед выдачей |
+|---|---|---|---|
+| admit | SourceProofAdmissionInput → SourceProofInput | SourceProofResult, ADMIT | Нормализация declared usage, все исходные адреса повторов |
+| read | SourceProofMaterializedReadInput → SourceProofReadInput | SourceProofResult, READ | Canonical persisted proof без исправлений, полное замыкание |
+| admit_groups | SourceProofGroupAdmissionInput → SourceProofGroupsInput | SourceProofGroupsResult, ADMIT_GROUPS | Union и selections по исходному порядку групп |
+| verify_groups | SourceProofGroupVerificationInput → SourceProofGroupsVerifyInput | SourceProofGroupsResult, VERIFY_GROUPS | Раздельные expected и presented, точное равенство union, selections и closure. Вернуть проверенный результат |
+| select | SourceProofSelectionInput → SourceProofSelectInput | SourceProofResult, SELECT | Самостоятельный subset с исходными позициями и полным замыканием выбранных captures |
+
+Для всех пяти методов async, один именованный вход, альтернатива успеху — [SourceFailure](../../backend/app/dataModel/sourceVersioning/sourceErrors.py) с указанным operation. [Существующие типы и поля](source-core-existing-values-inventory.md). Сначала проверки request и независимых ошибок, затем допустимое преобразование, [проекция исходных позиций](source-core-occurrence-mapping.md), [collector](source-x-read-internal-boundary.md) и postconditions. Верификация групп не является безусловным вторым вызовом после admission.
+
+| Обязательство к сверке | Выход публичного метода → вход через DAG | Критерий отказа |
+|---|---|---|
+| Владелец полного набора и Artifacts | Полная конечная опись, защищённые BLOB и необходимые SQL_ROWS с корреляцией по полному ref, допустимым origin и сроку защиты → data | Неизвестный producer, конфликтующие дубликаты, окно GC или отсутствие обязательного значения исключают успех. Root ref сам не перечисляет набор |
+| Source и владельцы форматов | Для proof подтверждённый witness → Rw, capture_body → Rc, полный capture v1 → все mappings и тела, включая невыбранные, затем обязательные рёбра по parent ref и версии вплоть до листьев. Для новой подготовки старт с Rc без требования committed Rw | Нет подмены latest, чужого декодирования в Source или discovery в DAG. Пропуск operand даёт предложенный MATERIALIZED_INPUT_INCOMPLETE, physical missing требует authoritative ответа |
+| Publication core | SourceCapturePreparation → через DAG публичный вход общей атомарной записи. witness и witness_ref задают точную identity, capture — ожидаемые версии и тела, body_refs — требуемую защиту. Нужен подтверждённый исход с точным SourceCaptureRef либо owning отказ | Изменение revision до записи должно исключить stale commit. Нельзя повторно вызвать Source из Publication либо принять подготовку как право на запись. При unknown нужна сверка durable исхода |
+
+Адресный вопрос координатору — предъявить публичные методы участвующих владельцев, точные именованные Input/Output/Error, соответствие полей, способ атомарного сравнения и применения собственных строк Source без прямого вызова, защиту до завершения, судьбу предварительных holds и восстановление после потери ответа. При невозможности обеспечить это публичными границами оставить запись OPEN. Завершённый replay результата DAG не создаёт новой authority для pending execution после restore. Согласование контракта и независимая проверка предшествуют реализации.
+
 ## 1. Пять отдельных публичных классов
 
 **P1 АР-1 — НЕ ЗАКРЫТ, уточнение ревью 2026-11-22.** Ниже приняты имена пяти owners и операции, но proof-only signatures не являются окончательными входами выбранного materialized-data пути. Наличие constructors в §2 не закрывает этот дефект. Не реализовывать эти signatures как полный public boundary с ambient data, hidden IO, optional data=None или fake closure.
@@ -215,7 +248,7 @@ Closure evaluation — общий internal алгоритм из spec, а не �
 |---|---|---|
 | Revision classification/transition | Разделены pure решение и append; semantic evidence приходит готовым | Конкретные Source input/result/error и инварианты seq/hash/unchanged, без выдуманного owning projector |
 | Mutation/recovery | Новое изменение и разрешение unknown outcome — отдельные обязанности | Отдельные публичные классы, методы и точные POJO; error/preflight/receipt/логирование, без автоматического retry mutation |
-| Capture | SourceCaptureFinalizer — internal atomic finalization по [CURRENT](source-core-capture-prune-configuration.md#current-finalization-composition--2026-12-12); witness-only signature §12.2 отозвана как executable вход | Materialized candidate operands, own revision observation и foreign permitted write bindings; полная signature OPEN, public acquisition не назначен |
+| Capture | SourceCaptureFinalizer проверяет кандидата и identity/revisions по [CURRENT](source-core-capture-prune-configuration.md#current-finalization-composition--2026-12-12). Собственные строки остаются у Source | Общая атомарная запись принадлежит Publication core. Прямые междоменные вызовы запрещены. Signature §12.2 отозвана, публичный контракт OPEN |
 | Explicit prune | Source policy отделена от Artifacts GC | Exact request/decision/error для pure policy; holders и Source root — INT-ARTIFACTS-RETENTION |
 | Descriptor configuration | Existing immutable SourceDescriptorRegistry | Точный lifecycle конфигурации/операции в архитектуре; отсутствие runtime CRUD не объявлять исключением из обязательных критериев без основания |
 

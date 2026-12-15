@@ -26,6 +26,7 @@ class StagedClimateFields:
             addresses.insert(0, (manifest.climate_coarse_ref, None))
         holder = OperationHolder(lease=lease)
         for ref, origin in addresses:
+            # LEGACY REMOVE(PA-3) Replace storage access when Artifacts supplies verified bytes under the lease.
             async with self._catalog.guard(ref):
                 if not await self._catalog.is_sealed(ref) or not await self._holders.is_held(ref, holder):
                     raise ValueError("candidate operation must hold the sealed climate field")

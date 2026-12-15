@@ -1,16 +1,312 @@
 # DAG: общая карта междоменных процессов и контрактов
 
+## Бизнес-смысл записи по доменам · 2026-12-14
+
+**ACCEPTED · Один домен — один патч на операцию записи.** Каждый домен, который вносит изменения, включает их все в один патч и отвечает за его содержание. У патча один производитель, даже если изменено несколько объектов или использованы данные из разных источников.
+
+### Как патчи доходят до Snapshot
+
+1. **До PatchSet** каждый домен передаёт через Engine DAG свой патч в типизированной секции. Патчи разных доменов остаются раздельными. DAG сохраняет их принадлежность и передаёт готовые секции в порядке, заданном сценарием.
+2. **Сборка.** `write_changes` через `CALL assemble_patch_set` передаёт секции и контекст операции в `PatchSetAssembler.assemble`. PatchSet проверяет общие связи и порядок, объединяет секции в единый неизменяемый набор и возвращает его в DAG. В наборе сохраняются содержание и принадлежность каждого патча.
+3. **Публикация.** Только после успешной сборки `write_changes` через `CALL apply_snapshot` передаёт весь PatchSet в Snapshot. Snapshot проверяет актуальность исходного состояния и атомарно публикует изменения всех участников. При отказе сборки DAG не вызывает Snapshot.
+
+Например, в [совместном сценарии](dag-write-nodes-implementation.md#L5) Subject A готовит один патч с изменениями объекта, Lifecycle — один патч с изменениями жизненного цикла, Time — один патч с изменением времени. Итого три доменных патча, один PatchSet и одна атомарная публикация.
+
+| Участник | За что отвечает |
+|---|---|
+| Домен-производитель патча | Определяет цель и смысл изменения, проверяет свои предметные правила. Если нужно подтвердить происхождение результата, именно производитель указывает, какие объекты, коллекции и версии он фактически использовал. |
+| Source | Проверяет заявленные версии и связи данных. Source Capture фиксирует конкретный набор исходных версий. Связь этих данных с конкретным изменением объясняет производитель патча. |
+| Artifacts | Хранит и защищает содержимое, на которое ссылаются домены. При чтении проверяет право доступа, доступность и целостность данных. |
+| Engine DAG | Через CALL получает подготовленные секции, передаёт их вместе с контекстом операции в PatchSet и после успешной сборки передаёт результат в Snapshot. При отказе останавливает зависимые вызовы. |
+| PatchSet | Проверяет общую структуру, связи и заданный порядок секций. Возвращает единый неизменяемый набор изменений либо отказ. Сборка не записывает изменения в хранилище. |
+| Snapshot, включая Publication | Проверяет актуальность исходного состояния, применяет секции с участием их владельцев и атомарно публикует общий результат. |
+
+**OPEN · подключение Source Capture.** Владелец сценария определяет потребность в подтверждении исходных версий. Число доменных патчей не определяет число Capture. Место получения готового или создания нового Capture в конкретном сценарии относится к [интеграции после G0](source-capture-dag-contracts.md#e-порядок-уточнения-и-критерии-закрытия).
+
+**ACTUAL — представление данных.** [`DomainSection.patches`](../../backend/app/dataModel/patch/sections/section.py#L34) допускает несколько элементов. [`LifecycleSectionBuilder`](../../backend/app/application/lifecycle/publication/sectionBuilder.py#L23) создаёт по элементу на каждый переход в одной секции. По принятому бизнес-правилу все эти переходы в пределах одной операции составляют один доменный патч. Текущий формат секции и порядок переходов сохранены.
+
+Основания — [границы DAG, PatchSet и Snapshot](../../docs/tz_patch_system.md#L115), [состав доменной секции](../../backend/app/dataModel/patch/sections/section.py#L30) и [ответственность производителя за использованные данные](source-proof-v2-contract-spec.md#L234).
+
+## Навигация по плану
+
 Размещение каждой описанной ноды, её POJO, регистрации и родительских связей: [единый реестр](dag-node-layout-register.md). Реестр различает существующие файлы и целевые пути; размещение не закрывает OPEN контрактов и не означает production wiring.
 
 Порядок поставки нод, локальные gates и проверки: [план реализации](dag-write-nodes-implementation.md). Диаграмма задаёт контракты процесса; этот отдельный план не объявляет отсутствующие bindings принятыми.
 
-Архитектурное уточнение: write_changes управляет только prepare → assemble → apply; prepare_changes связывает объявленные доменные ветви, но не повторяет dispatch settings orchestrator. Только prepare_world_time_settings_changes выбирает single/batch и concrete single leaf. Все section leaf вызывают owning producer; native patch/header/dependencies создаёт домен. Сбор успешных outputs в prepare_changes — транспорт, не нормализация/проверка/сборка PatchSet. Exact CALL/mapping и запреты закреплены в плане реализации, подраздел «Обязательная граница оркестрации». G3/G5 остаются OPEN до named wrappers и корреляции; утечка логики в parent не допускается как временная реализация.
+## Общая диаграмма записи по нодам · 2026-12-14
 
-## Актуальный общий write flow — Time, настройки Time и Lifecycle, 2026-11-21
+**ACCEPTED** — `write_changes` вызывает подготовку, затем сборку PatchSet и только после её успеха применение Snapshot. Состав секций задаёт конкретный сценарий. **ACTUAL / локальный PASS** — [совместная запись Subject A, Lifecycle и Time](dag-write-nodes-implementation.md#L5) в тестовой композиции и [самостоятельная запись Time](dag-write-nodes-implementation.md#L49). **OPEN** — подключение реальных производителей входов, Physics и сквозной production-сценарий N5. За текущими статусами и порядком вызовов обращаться к этому разделу и плану реализации. Ниже сохранена история согласований.
 
-Этот раздел обновлён после синхронизации владельцев Lifecycle/PatchSet/Snapshot и имеет приоритет над прежними OPEN/картой ниже. Прежние Time-диаграммы далее сохраняются как локальный IC-1, а не полный перечень участников. Порядок общий: write_changes → prepare_changes → assemble_patch_set → apply_snapshot. Lifecycle/Time подключаются по выбранному сценарию, не обязательны для любой записи.
+### Карта всего процесса
 
-**Scope:** вариант А Lifecycle, готовые typed inputs, mock_lifecycle_world и synthetic A/B. Production domains/producers/SQL adapters, read_world, bulk, checkpoint и пересекающиеся переходы вне текущего scope. Вариант Б над теми же leaf — [lifecicle-todo.md](lifecicle-todo.md), не блокер А. Проверены и синхронизированы три стыка fingerprint API/фаза/admitted view: PASS документационной сверки, не runtime PASS/code-go. Остальные конкретные регистрации/manifest и aggregate node wrappers завершаются в своих границах; не объявлять весь DAG реализованным.
+Сплошные стрелки показывают зависимости локальной записи. Пунктир показывает условные подключения, включая ещё не согласованные участки. Выходы предыдущих шагов получает DAG. Только вызывающая нода решает, какой CALL делать дальше. Положение ветвей на схеме не задаёт порядок между ними.
+
+```mermaid
+flowchart TD
+    REQ["Запрос изменения мира<br/>operation_id и ожидаемая публикация"] --> OP["Подготовка операции · §3<br/>open_operation → L, допуск проверяется отдельно"]
+    REQ --> DOM["Входы доменов · §1<br/>изменения, подтверждения и исходное время"]
+    REQ -.->|"по сценарию"| PHY["Physics · OPEN<br/>закреплённые данные → расчёт → эффекты в DAG"]
+    PHY -.->|"через DAG к владельцам изменений"| DOM
+    OP -.->|"новые тела"| STAGE["Artifacts · §3<br/>prepare → begin → stage"]
+    OP -.->|"если нужен witness"| CAP["Source Capture G0 · §3<br/>Подключение к записи · OPEN"]
+    STAGE -.->|"готовые тела под L"| CAP
+    STAGE -.->|"если Capture не нужен"| FIN["finish_preparation<br/>все refs операции · READY / CLOSED"]
+    CAP -.->|"когда готовы все refs операции и L ещё действует"| FIN
+    OP -->|"локальный тест без новых тел"| FIN
+    FIN --> W["write_changes"]
+    DOM --> W
+    W -->|"CALL 1"| PRE["Подготовка выбранного сценария · §§1–2"]
+    PRE -->|"совместный маршрут"| MIX["prepare_changes<br/>Lifecycle → Time + готовая Subject A"]
+    PRE -->|"только время"| TIME["prepare_time_changes<br/>advance → section"]
+    PRE -.->|"другая конфигурация"| CFG["Настройки Time<br/>single или batch → section"]
+    MIX --> Q["Готовый вход сборки у write_changes"]
+    TIME --> Q
+    CFG -.->|"требуется совместимая сборка"| Q
+    Q -->|"CALL 2"| ASM["assemble_patch_set"]
+    ASM -->|"PatchSet через write_changes · CALL 3"| APPLY["apply_snapshot · §4"]
+    APPLY --> RES["Сохранённый или новый результат<br/>COMMITTED / CONFLICT / REJECTED"]
+    PRE -->|"отказ подготовки"| STOP["Остановить зависимые вызовы<br/>вернуть причину"]
+    ASM -->|"отказ сборки"| STOP
+    APPLY -->|"ошибка, отмена или неизвестный исход"| ERR["Сохранить категорию исхода<br/>без автоматического повтора"]
+    classDef proposed fill:#fff3d6,stroke:#aa731a,color:#50320a
+    class CAP,PHY proposed
+```
+
+### 1. От подготовки операции до результата
+
+Диаграмма показывает зависимости данных и последовательность для **совместной записи**. Синим выделены связывающие ноды, зелёным — исполнительные. Стрелки CALL идут через Engine. Стрелки RETURN возвращают управление вызвавшей ноде. Повтор имени с пометкой resume означает продолжение того же вызова. Блоки до входа в DAG показывают подготовку вызывающей стороны. Их взаимный порядок и параллельность диаграмма не назначает.
+
+```mermaid
+flowchart TD
+    subgraph INPUT["Входы совместной записи · до запуска write_changes"]
+        OP["operation_id, world, preparation_fingerprint"] --> OPEN["Artifacts.open_operation → lease L"]
+        OPEN --> ST["При необходимости staging под L<br/>В совместном тесте список пуст"]
+        ST --> FIN["finish_preparation со всеми удерживаемыми refs<br/>Операция READY, admission CLOSED"]
+        BASE["Одна исходная публикация мира<br/>и ожидаемые версии игроков"] --> SUB["Subject A · подготовить изменения<br/>секция, admissions и эффекты"]
+        SUB -->|"admission + intent + capture"| LC["Lifecycle.prepare_create<br/>готовый переход с change_uid"]
+        SUB -->|"секция, её fingerprint и эффекты"| EV["Связать эффекты Subject A с переходом"]
+        LC --> EV
+        BASE --> CLK["TimeCapture + duration + operation_id<br/>PrepareAdvance"]
+        EV --> LR["PrepareLifecycleSectionAB<br/>changes + domain_evidence + контекст"]
+        SUB -->|"готовая subject_section"| REQ["TimeLifecycleChangesInput"]
+        LR --> REQ
+        CLK --> REQ
+        BASE -->|"контекст сборки"| REQ
+    end
+    FIN -->|"предусловие в хранилище"| W["write_changes"]
+    REQ -->|"явный вход"| W
+    W -->|"1 · CALL"| P["prepare_changes"]
+    P -->|"1.1 · CALL section_request"| L["engine.lifecycle.prepare_section<br/>Lifecycle.prepare_section"]
+    L -->|"RETURN LifecycleSectionAB"| P1["prepare_changes · resume"]
+    P1 -->|"1.2 · CALL time_request"| T["prepare_time_changes"]
+    T -->|"1.2.1 · CALL"| ADV["prepare_time_advance<br/>Time.prepare_advance"]
+    ADV -->|"RETURN TimeAdvanceProposal"| TR["prepare_time_changes · resume"]
+    TR -->|"1.2.2 · CALL proposal + исходный контекст"| SEC["prepare_time_section<br/>Time.prepare_section"]
+    SEC -->|"RETURN TimeAdvanceSection"| TR2["prepare_time_changes · resume"]
+    TR2 -->|"RETURN"| P2["prepare_changes · resume<br/>Subject A, Lifecycle, Time в этом порядке"]
+    P2 -->|"RETURN TimeLifecycleAssemblyInput"| W1["write_changes · resume"]
+    W1 -->|"2 · CALL"| AS["assemble_patch_set<br/>PatchSetAssembler.assemble"]
+    AS -->|"RETURN TimeLifecyclePatchSet"| W2["write_changes · resume"]
+    W2 -->|"3 · CALL"| AP["apply_snapshot<br/>WorldSnapshotService.apply"]
+    AP -->|"RETURN TimeLifecycleSnapshotApplyResult"| W3["write_changes · resume"]
+    W3 --> OUT["TimeLifecycleWriteOutput → вызывающая сторона"]
+    L -.->|"отказ"| STOP["Вернуть исходный отказ через родителей<br/>Следующий CALL не запускать"]
+    ADV -.->|"отказ"| STOP
+    SEC -.->|"отказ"| STOP
+    AS -.->|"PatchSetAssemblyRefused"| STOP
+    classDef parent fill:#e0ecff,stroke:#396cb0,color:#132f59
+    classDef leaf fill:#dff5e9,stroke:#23805b,color:#123f30
+    classDef refusal fill:#ffeedc,stroke:#ba7125,color:#693400
+    class W,W1,W2,W3,P,P1,P2,T,TR,TR2 parent
+    class L,ADV,SEC,AS,AP leaf
+    class STOP refusal
+```
+
+[Подготовка операции](../../backend/tests/lifecycle/support/timeLifecycleComposition.py#L111) и [формирование запроса](../../backend/tests/lifecycle/test_time_lifecycle_write_chain.py#L102) выполняются в тестовой обвязке. Вход содержит четыре значения — `section_request`, `subject_section`, `time_request`, `assembly_input`. Статус CLOSED проверяется по состоянию операции. Lease не передаётся пятым полем. `change_uid` идентифицирует переход Lifecycle, общий `operation_id` связывает запись.
+
+Восемь разных нод видны в [корне записи](../../backend/tests/lifecycle/support/nodes/writeChanges/writeTimeLifecycleChangesNode.py), [совместной подготовке](../../backend/tests/lifecycle/support/nodes/writeChanges/prepareTimeLifecycleChangesNode.py) и [подготовке времени](../../backend/app/application/engine/nodes/time/prepareTimeChangesNode.py). Секции и зависимости создают домены. Только [assemble_patch_set](../../backend/tests/lifecycle/support/nodes/patchSet/assembleTimeLifecyclePatchSetNode.py) собирает PatchSet. Только [apply_snapshot](../../backend/tests/lifecycle/support/nodes/snapshot/applyTimeLifecycleSnapshotNode.py) вызывает публичное применение. Отмена, объявленная ошибка и сбой исполнения сохраняют свои каналы.
+
+### 2. Какие ветви меняются в других сценариях
+
+**Time без Lifecycle · ACTUAL.** У [WriteTimeChangesNode](../../backend/app/application/engine/nodes/time/writeTimeChangesNode.py#L20) ключ CALL `prepare_changes` адресует сразу `prepare_time_changes`. Отдельного вызова совместной подготовки нет. После получения секции сам родитель переносит её и исходный контекст в `TimePatchSetAssemblyInput`.
+
+```mermaid
+sequenceDiagram
+    participant W as write_changes · Time
+    participant T as prepare_time_changes
+    participant A as prepare_time_advance
+    participant S as prepare_time_section
+    participant P as assemble_patch_set
+    participant X as apply_snapshot
+    W->>T: CALL PrepareAdvance
+    T->>A: CALL prepare_advance
+    A-->>T: Proposal или отказ
+    opt Только после успешного advance
+        T->>S: CALL prepare_section
+        S-->>T: TimeAdvanceSection или отказ
+    end
+    T-->>W: Результат подготовки
+    opt Только при наличии секции
+        W->>P: CALL TimePatchSetAssemblyInput
+        P-->>W: TimePatchSet или отказ
+        opt Только после сборки
+            W->>X: CALL TimePatchSet
+            X-->>W: TimeSnapshotApplyResult
+        end
+    end
+```
+
+**Настройки Time и переходы Lifecycle.** Ниже показаны доступные варианты подготовки. Сплошные связи показывают путь данных внутри варианта, пунктир — место подключения по сценарию. Выполнение всех вариантов подряд не предусмотрено. В совместной записи из §1 переход уже подготовлен, а ветвь настроек отсутствует.
+
+```mermaid
+flowchart TD
+    PC["prepare_changes · выбранный сценарий"] -.->|"команды настроек"| TS["prepare_world_time_settings_changes"]
+    TS -->|"одна команда · один CALL"| SINGLE["prepare_hours_change<br/>prepare_calendar_create / update / select / remove<br/>prepare_epoch_create / update / remove"]
+    TS -->|"несколько команд · один CALL"| BATCH["prepare_time_settings_batch<br/>Time.prepare_batch в порядке команд"]
+    SINGLE --> RET["RETURN через родителя настроек<br/>PreparedTimeSettingsChange или отказ"]
+    BATCH --> RET
+    RET -->|"после успеха через prepare_changes"| SS["prepare_time_settings_section<br/>Time.prepare_section"]
+    SS --> SET["WorldTimeSettingsSection"]
+    PC -.->|"если требуется переход"| LX["Lifecycle · одна операция<br/>create / replacement / end / reactivate"]
+    LX -->|"подготовленный переход"| LI["changes + domain_evidence + контекст"]
+    PC -.->|"если переходы уже готовы"| LI
+    LI -->|"CALL через родителя"| LS["engine.lifecycle.prepare_section"]
+    LS --> LIFE["LifecycleSectionAB"]
+```
+
+[Диспетчер настроек](../../backend/app/application/engine/nodes/time/timeSettings/prepareWorldTimeSettingsChangesNode.py#L104) выбирает один из восьми методов или пакетный метод. [Нода секции](../../backend/app/application/engine/nodes/time/timeSettings/prepareTimeSettingsSectionNode.py) вызывается отдельно после успеха. Для Lifecycle в тестовой регистрации четыре вида переходов для A и B и одна общая нода секции. [Реестр семейств](dag-node-layout-register.md#L47) различает принадлежность и вызов. Общая production-композиция этих вариантов остаётся OPEN.
+
+### 3. Артефакты и Source Capture до закрытия подготовки
+
+**ACTUAL.** [Ноды Artifacts](../../backend/app/application/engine/nodes/artifacts) используют [сервис подготовки](../../backend/app/application/artifacts/staging/artifactStaging.py#L43). В §1 тест завершает подготовку с пустым набором без Capture. Подключение G0 к реальной записи остаётся OPEN.
+
+#### Маршрут G0
+
+**ACCEPTED · 2026-12-14.** Эта схема задаёт порядок доменных вызовов и границы попытки Source Capture. Стрелка между методами означает возврат результата в связывающую ноду и её следующий CALL через Engine. Внешняя нода управляет подготовкой и восстановлением. Внутри одной физической транзакции Snapshot через Publication ветвь выбирает транзакционная нода. При отказе зависимые вызовы прекращаются.
+
+**Граница проверки.** Входы G0 уже предоставлены. Реализация внешних производителей кандидата, идентификаторов, прав, полного набора и бюджетов относится к [последующей интеграции](source-capture-dag-contracts.md#e-порядок-уточнения-и-критерии-закрытия). Проверка входов обязательна. [L](dag-transactional-python-node.md#31-что-именно-подтверждает-каждая-идентичность) — допуск подготовки, C — стабильный идентификатор операции Capture, A — физическая попытка. По [составу данных Source](source-capture-dag-contracts.md#c1-исходный-набор-и-artifacts) B включает Rc и все обязательные Rb, H добавляет к B ссылку на свидетельство Rw.
+
+**PROPOSED · 12 нод.** Синим показана внешняя связывающая нода, фиолетовой рамкой — транзакционная. Зелёным обозначены десять исполнительных нод, три снаружи и семь внутри. Фиолетовые блоки инфраструктуры и соседние операции в число нод G0 не входят.
+
+```mermaid
+flowchart TD
+    OP["Artifacts.open_operation"] --> L["Caller · получена L"]
+    L --> CONTENT{"Нужно подготовить новое тело?"}
+    CONTENT -->|"да"| PA["prepare_artifact → prepare_stage<br/>PreparedArtifact"]
+    PA --> BA["BeginArtifactStageNode → begin"]
+    BA -->|"разрешено"| SA["stage_artifact → stage<br/>запись, проверка, seal"]
+    BA -->|"уже подтверждено"| REF["Подтверждён seal для ArtifactRef<br/>актуальность hold проверяется отдельно"]
+    SA --> REF
+    REF -->|"следующее тело по сценарию"| CONTENT
+    CONTENT -->|"все нужные тела готовы"| NEED{"Требуется Source Capture?"}
+    NEED -->|"нет"| FIN["Caller · finish_preparation<br/>полный набор операции → READY / CLOSED"]
+    NEED -.->|"да · G0"| SC["SourceCaptureNode · ResumablePythonNode<br/>witness, C, L, полный B, права и бюджеты"]
+    SC -->|"Fresh"| READ["CALL Artifacts.read_verified<br/>полный набор B"]
+    READ --> PRE["CALL Source.prepare_capture"]
+    PRE -->|"CALL композиции · допуск попытки A"| BEGIN
+    subgraph TX["TransactionalPythonNode · Source Capture · попытка A"]
+        BEGIN["Engine → Snapshot / Publication · BEGIN"] --> AD["CALL Publication.admit"]
+        AD -->|"новый C"| CHECK["CALL Source.check_capture"]
+        CHECK -->|"NEW"| RW["CALL Artifacts.prepare_write"]
+        RW --> APP["CALL Source.append_capture"]
+        APP --> SEAL["CALL Artifacts.seal"]
+        CHECK -->|"REPLAY"| PROT["CALL Artifacts.check_protection"]
+        SEAL --> PC["CALL Publication.prepare_commit"]
+        PROT --> PC
+        PC --> COM["Commit → CAS Engine → физический COMMIT<br/>подтверждение и cleanup"]
+        AD -->|"прежний terminal C того же запроса"| OLD["Откат новой A · прежний результат C"]
+    end
+    COM -->|"исход и очистка подтверждены"| OK["SourceCaptureRef → внешний caller"]
+    COM -.->|"результат сохранён, осталась очистка"| CLEAN["Завершить только очистку A"]
+    TX -.->|"отказ, ошибка или отмена до допуска commit"| ABORT["Engine → Publication · ROLLBACK<br/>без следующего CALL"]
+    OLD --> BARRIER["Engine · подтвердить исход A · §4.3<br/>Барьер после отката · PENDING → CLOSED_NO_COMMIT"]
+    ABORT --> BARRIER
+    TX -.->|"исход неизвестен"| BARRIER
+    BARRIER -->|"повреждена обязательная привязка запроса · §4.4"| FAULT["Остановить продолжение без повтора<br/>Сохранить данные для разбора"]
+    BARRIER -->|"привязка проверена, нет достоверного результата · §4.4"| REC["CALL Publication.read"]
+    BARRIER -->|"результат подтверждён и сохранён, осталась очистка"| CLEAN
+    BARRIER -->|"успех подтверждён, очистка завершена"| OK
+    BARRIER -->|"неуспех подтверждён, очистка завершена"| STOP["Сохранить исходный канал · Engine §4.2<br/>Доменный отказ, инфраструктурная ошибка или отмена"]
+    CLEAN -->|"успех и очистка подтверждены"| OK
+    CLEAN -->|"неуспех и очистка подтверждены"| STOP
+    REC -->|"CaptureCommitted · очистка завершена"| OK
+    REC -->|"CaptureCommitted сохранён, осталась очистка"| CLEAN
+    REC -->|"конфликт привязки, очистка завершена"| STOP
+    REC -->|"конфликт привязки сохранён, осталась очистка"| CLEAN
+    REC -->|"нарушение целостности"| FAULT
+    REC -->|"неизвестный исход"| HOLD["Остановить повтор эффектов"]
+    REC -->|"CaptureRetryAllowed"| AGAIN["Caller может запросить новый допуск<br/>тот же C и исходная подготовка"]
+    OK -.->|"только при действующей L и готовности всей операции"| FIN
+    FIN --> W["write_changes · продолжение по §1"]
+    classDef parent fill:#e0ecff,stroke:#396cb0,color:#132f59
+    classDef leaf fill:#dff5e9,stroke:#23805b,color:#123f30
+    classDef infra fill:#ede4ff,stroke:#7541a3,color:#362052
+    class SC parent
+    class READ,PRE,REC,AD,CHECK,RW,APP,SEAL,PROT,PC leaf
+    class BEGIN,COM,OLD,ABORT,BARRIER,CLEAN infra
+    style TX stroke:#7541a3,stroke-width:3px
+```
+
+На схеме [Engine §4.3](dag-transactional-python-node.md#43-атомарный-допуск-и-исход-попытки) определяет переходы попытки A, [§4.4](dag-transactional-python-node.md#44-восстановление-без-гонки) — условия чтения после барьера, [§4.2](dag-transactional-python-node.md#42-срок-жизни-checkpoint-и-отмена) — канал возврата после очистки.
+
+#### Обязательства Artifacts в G0
+
+| Операция | Что проверяет и гарантирует | Когда остановиться |
+|---|---|---|
+| `read_verified` | До первого физического чтения в пределах защищённого доступа проверить PREPARING, OPEN, актуальный fence L, право чтения и защиту **всего B**. Передать Source [проверенные данные](source-capture-dag-contracts.md#c1-исходный-набор-и-artifacts). | [Повторный open_operation может вернуть закрытую L](../../backend/tests/snapshotCore/storage/artifacts/test_leases.py#L161). Само наличие L или hold не даёт права чтения. Недопустим частичный результат. |
+| `prepare_write` | Только при NEW проверить защиту B внутри A, зарезервировать Rw и приобрести один writer под L. Вернуть [StagingReservation](../../backend/app/dataModel/artifacts/lifecycle/lease.py#L22). | При утрате допуска, конфликте дескриптора или занятом writer исключить append. |
+| `seal` | Требовать подтверждённый [append Source](source-capture-dag-contracts.md#c2-source) той же A и reservation. После seal Rw подтвердить защиту H, освободить только приобретённый этой попыткой writer и вернуть точный ArtifactRef. | Без подтверждения записи исключить seal. До подтверждения освобождения writer запрещён успешный RETURN. |
+| `check_protection` | При REPLAY подтвердить доступность и удержание H без изменения Artifacts. | Отсутствующий hold означает отказ. Не создавать reservation, writer, append, seal или новые удержания. |
+
+**Переиспользование.** Обе ветви используют общие проверки допуска, fence и удержаний. При входе в A заново сверяются изменяемые условия. [Запрет RELEASE при OPEN](../../backend/app/db/migrations/0001_initial.sql#L2100) и [запрет повторного открытия](../../backend/app/db/migrations/0001_initial.sql#L2114) обеспечивают непрерывность для той же подтверждённой L и fence. Передача event_id через DAG не требуется. Сохранить различия отказов допуска, занятости, недоступности, инфраструктурной ошибки, отмены и неизвестного исхода.
+
+**ACTUAL и ограничение реализации.** Обычный [seal](../../backend/app/application/artifacts/staging/artifactStaging.py#L57) получает writer самостоятельно. В G0 повторное получение исключено. Проверить переиспользование [seal_in_scope](../../backend/app/db/repositories/sqlite/artifacts/catalogStore.py#L193) и операций [writer](../../backend/app/db/repositories/sqlite/artifacts/leaseWriter.py#L85) в общей A по [критериям доступа Engine](dag-transactional-python-node.md#5-что-закрыть-до-решения-о-реализации). Обычный staging вне G0 сохраняет все гарантии. **OPEN** — точные публичные контракты и возможность использовать проверку записанных строк Source без повторного IO при подтверждённом происхождении результата и неизменности строк до seal.
+
+#### Границы результата
+
+- [Source](source-capture-dag-contracts.md#c2-source) отвечает за смысл NEW и REPLAY. [Publication](publication-source-capture-transaction.md#публичные-операции-publication) отличает их от возврата прежнего результата C. [Engine](dag-transactional-python-node.md#32-порядок-публичных-вызовов-g0) обеспечивает допуск, выход и восстановление A.
+- [Прежний результат C](publication-source-capture-transaction.md#привязка-и-результат) и готовность всей подготовки проверяются раздельно. Для [finish_preparation](../../backend/app/db/repositories/sqlite/artifacts/leaseAdmission.py#L98) вызывающей стороне нужен полный набор удержаний операции, включая результаты вне H. Если зависимое вычисление добавляет артефакты, их подготовка должна завершиться до CLOSED. Конкретный внешний потребитель относится к интеграции.
+- [Восстановление staging](artifacts-dag-orchestration-contracts.md#L123) и разрешение исхода Capture — разные операции. Отказ или неизвестный исход staging не запускает автоматический recover, повтор или закрытие подготовки.
+
+### 4. Что происходит внутри apply_snapshot
+
+**ACTUAL.** Одна нода вызывает [WorldSnapshotService.apply](../../backend/app/application/worldSnapshot/service/worldSnapshotService.py#L32). На схеме ниже показана внутренняя работа Snapshot. Ни один блок внутри метода не добавляет DAG-ноду. Предварительная проверка артефактов и получение права публикации предшествуют общей транзакции применения.
+
+```mermaid
+flowchart TD
+    IN["PatchSet → admission и fingerprint"] --> CLAIM["Publication · claim по operation_id и привязке"]
+    CLAIM -->|"точное совпадение с terminal"| REPLAY["Вернуть сохранённый результат<br/>без повторного apply"]
+    CLAIM -->|"новый владелец"| VERIFY["Уникальные refs из заголовков патчей<br/>защита и проверка каждого, сбор диагностик"]
+    subgraph UOW["Одна транзакция применения Snapshot"]
+        BEGIN["BEGIN · проверить собранные диагностики"] --> EXPECT["Ожидаемые версии мира и игроков"]
+        EXPECT --> DEP["Опубликованные зависимости и источники секций"]
+        DEP --> VALID["Проверить зависимости подготовленных секций<br/>и validate всех участников"]
+        VALID --> BASE["Загрузить оставшиеся базы C2"]
+        BASE --> APPLY["Применить очередную секцию"]
+        APPLY --> C2["Сразу проверить receipt этой секции"]
+        C2 -->|"есть ещё секции"| APPLY
+        C2 -->|"все прошли"| META["Записать metadata"]
+        META --> HELD["Прочитать holds → пересечение с retained refs<br/>передать удержание снимкам"]
+        HELD --> CAS["CAS публикации"]
+        CAS --> TERM["Записать terminal COMMITTED"]
+    end
+    VERIFY --> BEGIN
+    TERM --> ACK["COMMIT подтверждён → вернуть результат"]
+    UOW -.->|"доменный отказ или конфликт CAS"| RB["Подтверждённый rollback"]
+    RB --> REF["Отдельно записать и вернуть<br/>REJECTED или CONFLICT"]
+    UOW -.->|"исход не подтверждён"| UNK["UnknownCommitOutcome<br/>не выдавать успех или отказ"]
+```
+
+Порядок [применения секций, передачи удержания и CAS](../../backend/app/application/worldSnapshot/service/snapshotAttemptSteps.py#L86) сохраняется. Проверка источников секций при apply не запускает создание Source Capture. Ошибки инфраструктуры и отмена сохраняются отдельно. Отмена после commit не доказывает откат. [Локальные проверки](../../backend/tests/lifecycle/test_time_lifecycle_write_chain.py#L408) охватывают остановку зависимых CALL, восстановление пяти стадий, откат, потерю подтверждения и повторное получение terminal.
+
+### 5. Границы общего процесса
+
+- **Physics · OPEN.** [Карта причинных зависимостей](dag-write-nodes-implementation.md#L523) предусматривает расчёт по закреплённым данным, возврат эффектов в DAG и подготовку изменений владельцами затронутых доменов. Связанные эффекты требуют совместной публикации. Расчёт по новому состоянию возможен после подтверждения публикации. Точный порядок относительно Time и Lifecycle и публичные контракты ещё не утверждены.
+- [Первичное чтение и подготовка Pack](interdomain-adjacent-processes.md) остаются самостоятельными процессами. Publication входит в Snapshot. [Настройки Time](dag-write-nodes-implementation.md#L575) и [Source proof](source-core-public-boundaries.md#L46) подключаются по требованиям конкретного потребителя. Сохранённый результат подготовки не заменяет проверку актуальных прав.
+
+## История общей схемы · 2026-11-21
+
+Ниже сохранены исходные карточки и схемы для сопоставления решений. Пометки OPEN о нодах Time, регистрации, типах входов, восстановлении и совместной записи отражают состояние на дату соответствующего раздела. Актуальные локальные результаты приведены в §§1–4 выше.
 
 ### Ноды, семейства и публичные контракты
 

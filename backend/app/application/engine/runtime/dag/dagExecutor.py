@@ -282,8 +282,8 @@ class DAGExecutor:
                 raise RestoreFailure(f"missing prior-phase output for '{node}'")
             earlier.append(prior_output)
         state.begin_phase(revision, pass_number)
+        live: list[tuple[InvocationCoordinator, Claim]] = []
         try:
-            live: list[tuple[InvocationCoordinator, Claim]] = []
             if durable is None:
                 await self.run_invocation(plan, state.catalog.execution_id, root, revision, options.store,
                                           owner=runtime_uid(), workers=options.workers,

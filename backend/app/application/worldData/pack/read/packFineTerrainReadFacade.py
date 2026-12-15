@@ -132,6 +132,7 @@ class PackFineTerrainReadFacade:
                 "location_uid": location_uid,
                 "listed_in_manifest": False,
             }
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Replace the disk probe once V2 terrain admission is available.
         blob_on_disk = bool(entry.terrain_path) and reader.paths.location_terrain_path(location_uid).is_file()
         payload: dict[str, Any] = {
             "ok": True,

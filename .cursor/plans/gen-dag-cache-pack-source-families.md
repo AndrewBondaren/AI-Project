@@ -1,10 +1,14 @@
 # GEN-DAG: семейства Cache, Pack и Source
 
-## CURRENT: диаграммы локального Pack-ядра — 2026-12-12
+## CURRENT: граница чтения Pack — 2026-12-13
 
-По согласованию с пользователем сохранены [диаграммы семейств Pack, ответственности нод и привязки публичных методов](pack-dag-family-method-diagrams.md): `read_pack` / `write_pack` → Engine CALL → 14 operation-нод → по одному публичному методу `PinnedManifestReader` / `PackPreparationService`. Согласована схема интеграции; точные POJO, регистрации, lifecycle/restore и пооперационная готовность требуют отдельных карточек. Это не полная implementation-приёмка и не разрешение писать код. Генераторные связи не назначены; текущие Source-разделы и принятые срезы других доменов не меняются.
+По решению пользователя прямой вызов Pack → Artifacts запрещён. Прежняя привязка `read_verified_pack_manifest → PinnedManifestReader.read_verified` отклонена из-за вложенного вызова backend. [Исправленная карта чтения](pack-dag-family-method-diagrams.md#pack-read-boundary) и [условия согласования](#pack-read-cutover) имеют приоритет над прежними схемами 3/11, включая §6.1–6.5. Название LOCAL14 сохраняет ссылку на исходный срез. Число read-нод после разделения пока не утверждено. Состав 11 write-операций, Source и порядок генератора не меняются.
 
-**Коррекция после независимого ревью, 2026-12-12:** текущий предложенный пакет Pack определён в [CURRENT LOCAL14](#pack-local14-current); исторические Pack-объявления 5/25 ниже не задают его unions, размещение или One/All. По поручению пользователя исправляются наши документы; F1/F3 переданы Pack 2, F2 относится к существующему Engine-долгу `DAG-TYPING-ERROR-01/LIVE-01`. [Отчёт ревью](pack-dag-local14-independent-review-2026-12-12.md) сохраняет исходный вердикт. Уточнение документов не закрывает runtime evidence и не разрешает реализацию.
+**Результаты ревью 2026-12-12** относятся к исходному составу 3/11. Документальные замечания O2 и O3 закрывались для той схемы. Для изменённого чтения повторно проверить [O1](pack-dag-family-method-diagrams.md#local14-read-operands), регистрацию и ресурсы. [Матрица Pack 2](pack-local-responsibility-matrix.md#L239) и [первичный отчёт](pack-dag-local14-independent-review-2026-12-12.md) предшествуют этой корректировке. F1/F3 исправлены, адресные проверки прошли. F2 закрыт пользователем, повторный Pyright DAG дал 0 диагностик. Полная приёмка [LOCAL14](#pack-local14-current) остаётся открытой.
+
+## CURRENT: Source Capture — 2026-12-13
+
+[Междоменные контракты capture и открытые вопросы G0–G5](source-capture-dag-contracts.md) фиксируют решение об одной связывающей ноде и одной leaf на каждый публичный контракт. Publication core владеет общей атомарной записью. Подготовка Source отделена от пяти proof-операций. Точный способ исполнения записи, материализация, независимое чтение и восстановление остаются OPEN. Схема не утверждает новые NodeId или реализацию.
 
 ## CURRENT: граница Source DAG — решение пользователя 2026-12-12
 
@@ -28,7 +32,7 @@
 | Owning public цель | Input → result по owning контракту | Actual / следующий ограниченный шаг |
 |---|---|---|
 | PinnedManifestReader.resolve | ManifestPinRead → ManifestAddress или ManifestReadRefusal | Метод найден в application/worldData/pack/read/pinnedManifestReader.py; зафиксировать exact node wrapper/error/caller/registration, не создавать повторный reader |
-| PinnedManifestReader.read_verified | ManifestStorageRead → VerifiedManifestBytes или ManifestReadRefusal | Метод найден; node card cold branch и один public call, без чтения storage из DAG |
+| PinnedManifestReader.read_verified | ManifestStorageRead → VerifiedManifestBytes или ManifestReadRefusal | AS-IS. Запрещён как цель leaf. [Физическое чтение и допуск результата](#pack-read-cutover) разделены |
 | PinnedManifestReader.admit_cached | ManifestCachedRead → VerifiedManifestBytes или ManifestReadRefusal | Метод найден; node card hit branch. Не вызывать безусловно вместе с read_verified |
 | PackPartReadPipelineOpenPipeline.read_part | Specializations и owning absent/refusal из §6.1 | PROJECT; подтвердить конкретный public target и readiness до кода binding. Ни manifest bytes, ни legacy facade не заменяют typed part contract |
 | PackPreparationService.describe_metadata и Pack write roster | Owning requests/results CRUD roster | Проверять readiness отдельно по каждому методу. Не выдавать наличие одного метода за готовность всех команд read_pack/write_pack |
@@ -188,13 +192,13 @@ flowchart LR
 | Команда read_pack / leaf-кандидат | Публичный метод | Input → success / отказ | Статус |
 |---|---|---|---|
 | Разрешить manifest / resolve_pack_manifest | PinnedManifestReader.resolve, async | ManifestPinRead → ManifestAddress или ManifestReadRefusal | EXISTING |
-| Прочитать manifest из storage / read_verified_pack_manifest | PinnedManifestReader.read_verified, async | ManifestStorageRead → VerifiedManifestBytes или ManifestReadRefusal | EXISTING |
+| Прежнее чтение manifest из storage / read_verified_pack_manifest | PinnedManifestReader.read_verified, async | ManifestStorageRead → VerifiedManifestBytes или ManifestReadRefusal | AS-IS, регистрация запрещена |
 | Допустить cached manifest / admit_cached_pack_manifest | PinnedManifestReader.admit_cached, async | ManifestCachedRead → VerifiedManifestBytes или ManifestReadRefusal | EXISTING |
 | Описать metadata текущего state / describe_pack_metadata | PackPreparationService.describe_metadata, sync | PackMetadataSubjectsInput → tuple[PackMetadataDescription, ...]; PackPreparationFailure(error: PackPreparationError) | PROJECT дополнения metadata usage/basis; старый subject-only output не закрывает новый маршрут, exact binding требует приёмки |
 
 Existing manifest types находятся в dataModel/worldPack/read/pinnedManifest.py; reader — application/worldData/pack/read/pinnedManifestReader.py. Metadata types и уточнения: [CRUD roster](pack-data-crud-roster.md), [актуальная admission boundary](pack-source-admission-boundary.md), [metadata POJO](pack-metadata-dependency-pojo.md).
 
-read_verified и admit_cached — альтернативные операции cold/hit маршрута. «Все чтения» не означает безусловный запуск обеих веток или включение describe_metadata без preparation state: полный состав определяется согласованной командой и её предусловиями. Cache hit/miss выбирается DAG; повторный pin admission принадлежит Pack. Manifest bytes read не заменяет typed read_part. Включение этого Cache-маршрута внутрь конкретной верхней read_pack-ноды ещё требует отдельного CALL/deps binding; прямой Pack → Cache запрещён.
+Чтение через Artifacts и допуск готовой записи Cache — альтернативные ветки. При попадании физическое чтение не запускается. Для готового адреса повторный resolve не назначается автоматически. Автоматический выбор ветки и полный состав чтения остаются OPEN. Прямые Pack → Cache и Pack → Artifacts запрещены. Чтение manifest не заменяет typed read_part.
 
 ### Source
 
@@ -224,7 +228,7 @@ write_source остаётся структурно предусмотренно�
 |---|---|---|---|
 | read_cache | «ключ»: конкретный CacheKey[T]; «весь состав»: согласованный типизированный набор ключей | Для ключа — CacheLookup[T]; для состава — композиция результатов с однозначной связью с каждым запросом | Каждый ключ → read_cache_entry → get(key) |
 | write_cache | Закрытый выбор «create»/«update» с CacheEntry[T] либо «evict» с CacheKey[T] | Соответствующий CacheCreateResult / CacheUpdateResult / CacheEvictResult, вариант соответствует команде | Только соответствующая leaf-нода; никакого автоматического update→create |
-| read_pack | «part» с одним из семи concrete inputs; «resolve», «storage», «cached», «metadata» с owning input; «весь состав» с согласованными read requirements | Соответствующий owning result/outcome; для полного состава — именованная композиция результатов одного согласованного pinned scope | Команда → конкретная leaf из §6.1; для всех частей возможно несколько вызовов read_pack_part |
+| read_pack | Одна команда. Для manifest см. [границу чтения](#pack-read-cutover). Part, metadata и полный состав вне LOCAL14 | Результат выбранной операции с исходной корреляцией | Для cold требуется несколько Engine CALL. Старая storage leaf исключена |
 | write_pack | Закрытая команда каждой операции текущего Pack CRUD roster с её именованным owning Input | Owning результат именно выбранной операции; state/candidate/activation/release не смешиваются | Leaf на соответствующий открытый метод; порядок нескольких команд принадлежит принятому DAG workflow |
 | read_source | Owning requests admit/read/admit_groups/verify_groups/select из §6.1; точные варианты DAG command и all profile требуют приёмки | SourceProofResult либо SourceProofGroupsResult по выбранной операции; SourceFailure сохраняется | Leaf → owning метод; точные новые имена/NodeId не назначены |
 | write_source | OPEN: текущий owning API не предъявляет write operation | OPEN | Нет разрешённой публичной цели; не реализовать пустую успешную заглушку |
@@ -291,7 +295,7 @@ flowchart TB
   R["read_pack<br/>IN: typed read-команда или полный состав<br/>OUT: owning результат или агрегат"]
   P["read_pack_part<br/>Concrete PartReadInput → PartReadResult<br/>или PackPartAbsent / PackPartReadRefusal"]
   A["resolve_pack_manifest<br/>ManifestPinRead → ManifestAddress<br/>или ManifestReadRefusal"]
-  V["read_verified_pack_manifest<br/>ManifestStorageRead → VerifiedManifestBytes<br/>или ManifestReadRefusal"]
+  V["Cold: границы CALL на согласовании<br/>см. CURRENT LOCAL14"]
   C["admit_cached_pack_manifest<br/>ManifestCachedRead → VerifiedManifestBytes<br/>или ManifestReadRefusal"]
   M["describe_pack_metadata<br/>PackMetadataSubjectsInput → metadata descriptions<br/>ERROR: PackPreparationError"]
   R --> P
@@ -301,7 +305,7 @@ flowchart TB
   R --> M
   P --> PP("PROJECT: PackPartReadPipelineOpenPipeline.read_part<br/>7 concrete семейств: §6.1")
   A --> PA("PinnedManifestReader.resolve")
-  V --> PV("PinnedManifestReader.read_verified")
+  V -.-> PV["Artifacts: защищённое чтение<br/>затем Pack: допуск результата"]
   C --> PC("PinnedManifestReader.admit_cached")
   M --> PM("PROJECT: PackPreparationService.describe_metadata")
 ```
@@ -417,9 +421,30 @@ ReadCacheEntryOutput.key нужен для связи miss с запросом: 
 
 <a id="pack-local14-current"></a>
 
-### CURRENT LOCAL14: точный предложенный пакет Pack
+### CURRENT LOCAL14: состав Pack и пересмотр чтения
 
-Статус: **PROPOSED для согласования exact contracts**, согласованная схема — 3 read + 11 write leaf и два parent. Ни число классов, ни исправление O1–O4 в документах не означают freeze или независимый PASS. [Диаграммы и локальная lifecycle/resource-приёмка](pack-dag-family-method-diagrams.md#local14-review-corrections) дополняют этот раздел. Owning методы/алгоритмы остаются в Pack; Source, production generator и public persist-root/acquire/first-CALL binding вне локальной доставки.
+**Статус на 2026-12-13.** Старая cold-привязка отклонена. Для чтения требуется повторная совместная проверка карты, вложенных вызовов и контрактов. Предложение по 11 чистым операциям записи остаётся независимым. [Проверки lifecycle и ресурсов](pack-dag-family-method-diagrams.md#local14-review-corrections) дополняют этот раздел. Production generator, публичный вход между сохранением root и первым CALL, Source exchange и завершение публикации остаются за пределами локальной поставки.
+
+<a id="pack-read-cutover"></a>
+
+#### Разделение чтения manifest
+
+[Текущий reader](../../backend/app/application/worldData/pack/read/pinnedManifestReader.py#L34) после проверки адреса сам вызывает `ReadableBlobBackend.read_verified`. Один внешний вызов Pack из leaf оставляет внутри запрещённый переход. Нельзя регистрировать этот путь через DI, Protocol, callback или переименование метода. Тот же запрет действует для spatial reads из [трассировки Pack](pack-artifacts-boundary-trace.md). Они вне LOCAL14.
+
+**На согласование владельцам и координатору.** Одна внешняя команда может требовать нескольких последовательных CALL. Семейство управляет переходами через Engine. Каждая operation-нода вызывает ровно один публичный метод своего владельца. Ниже роли, без назначения новых NodeId, родства и порядка генератора.
+
+| Участок | Производитель → вход → результат | Ответственность и условие остановки |
+|---|---|---|
+| Адрес | При необходимости отдельный CALL Pack → `PinnedManifestReader.resolve(ManifestPinRead)` → `ManifestAddress(ref, key)` либо `ManifestReadRefusal` | Сохранить исходного владельца pin. Если адрес уже передан в `ManifestStorageRead`, до IO нужна owning проверка соответствия адреса, включая key, этому pin. При расхождении остановка до IO. Кто обеспечивает эту проверку без повторной оркестрации в Pack, OPEN |
+| Cold, только без готовой записи Cache | CALL в семейство Artifacts → его operation-нода → [предложенный ArtifactReadOpenPipeline[A].read_verified](artifacts-public-staging-dag.md#L406). `ArtifactReadInput[A]` получает `ref=address.ref`, `max_bytes=pin.max_bytes`, кандидат `authority=pin` типа `ManifestPinRead`. Результат `ArtifactReadOutput[A](request, payload)` | Artifacts подтверждает актуальные полномочия, exact ref, seal/hold и лимит до IO, защищает чтение до завершения, проверяет размер и digest. Специализация A, публичная операция и типы отказа не приняты. Один holder или восстановленный DTO не удостоверяет право чтения |
+| Cold, только после успеха Artifacts | CALL Pack с исходными pin, address и полным коррелированным результатом Artifacts → `VerifiedManifestBytes(ref, payload)` либо `ManifestReadRefusal` | Pack 2 предъявляет публичный метод, Input/Result/Error и проверку связи request/ref/bytes, world, версии и содержимого manifest. Публичной операции для готовых bytes пока нет. Частный `_admit`, имитация CacheHit и повторный IO запрещены |
+| Hit | CALL Pack → `PinnedManifestReader.admit_cached(ManifestCachedRead)` с готовой `CacheHit.entry` → `VerifiedManifestBytes` либо `ManifestReadRefusal` | Сохранить проверку полномочий, адреса, ключа, размера, digest и семантики. Ноль физических чтений в ветке. Отказ не переключает ветку автоматически |
+
+**До регистрации.** Владелец pin и Artifacts предъявляют механизм непрерывной защиты исходного pin и admission для resolve, cold и hit. Для [существующего guard](../../backend/app/db/repositories/sqlite/worldPack/pinnedManifestGuard.py#L21) проверить вложенный путь до `ExecutionPins.hold_open`. Любой переход в чужой домен требует согласованного CALL. Отдельные проверки до и после IO не закрывают гонку с close/GC. Нельзя переносить контекст guard через checkpoint или держать открытый SQL scope между CALL. При отмене дождаться drain до освобождения защиты. Child сохраняет исходные store/execution/invocation/logical_read_key/pin_id/world_uid.
+
+**Continuation и ошибки.** Для cold согласовать конкретные target, фазу ожидания, ключ каждого CALL, точные типы ответа и связь с исходным запросом. Проверить restore между чтением и допуском. Завершённое чтение повторно не запускать, сохранённые bytes не дают полномочий на новое IO. Неверный target, тип или корреляция останавливают переход. Отказ Artifacts сохраняет owning причину и исключает вызов Pack admission. `ManifestReadRefusal` остаётся результатом Pack. Отмена, corruption и инфраструктурная ошибка не превращаются в miss. Общий error enum не вводится.
+
+**Условие приёмки.** Pack 2 и Artifacts предъявляют точные публичные контракты и ошибки, владелец pin подтверждает lifetime. Pack DAG обновляет типы команд, продолжение, CALL targets, фабрики, регистрацию и проверки O1–O3. Координатор проверяет цепочку, затем пользователь принимает изменённую карту. До этого read-композиция OPEN. Обязательные примеры — подмена ref/key/owner до IO, неверные bytes и бюджет, закрытие pin и отмена во время IO, restore после ответа Artifacts, отсутствие повторного чтения и прямых междоменных вызовов.
 
 #### Операции, классы и owning reuse
 
@@ -428,7 +453,6 @@ ReadCacheEntryOutput.key нужен для связи miss с запросом: 
 | NodeId / kind | X | Input.request | Один публичный метод | Output.value |
 |---|---|---|---|---|
 | resolve_pack_manifest | ResolvePackManifest | ManifestPinRead | PinnedManifestReader.resolve | ManifestAddress \| ManifestReadRefusal |
-| read_verified_pack_manifest | ReadVerifiedPackManifest | ManifestStorageRead | PinnedManifestReader.read_verified | VerifiedManifestBytes \| ManifestReadRefusal |
 | admit_cached_pack_manifest | AdmitCachedPackManifest | ManifestCachedRead | PinnedManifestReader.admit_cached | VerifiedManifestBytes \| ManifestReadRefusal |
 | start_empty_pack | StartEmptyPack | PackPreparationEmptyInput | PackPreparationService.start_empty | PackPreparationState |
 | write_pack_wilderness_chunk | WritePackWildernessChunk | PackWildernessChunkInput | PackPreparationService.write_wilderness_chunk | PackPreparationState |
@@ -444,7 +468,7 @@ ReadCacheEntryOutput.key нужен для связи miss с запросом: 
 
 Owning источники: [manifest POJO](../../backend/app/dataModel/worldPack/read/pinnedManifest.py), [preparation Inputs](../../backend/app/dataModel/worldPack/preparation/operations.py), [state](../../backend/app/dataModel/worldPack/preparation/state.py), [error](../../backend/app/dataModel/worldPack/preparation/errors.py). Ответственность каждой leaf — передать request в указанный метод один раз и вернуть его outcome. Batch не превращается в цикл single-chunk CALL; внутренние validators/guards не становятся DAG-нодами. Leaf не получает Source service, не выбирает следующую операцию и не управляет execution drain/close.
 
-`PackReadCommand` / `PackReadItemOutput` — закрытые discriminated unions трёх read Inputs / Outputs таблицы; `PackWriteCommand` / `PackWriteItemOutput` — одиннадцати write Inputs / Outputs. Discriminator — `kind`. Никакого общего union всего Engine.
+`PackReadCommand` / `PackReadItemOutput` остаются OPEN до согласования cold. Две приведённые read-строки описывают существующие методы, их вложенные зависимости требуют проверки. Удаление старой привязки из таблицы не отменяет требование холодного чтения. `PackWriteCommand` / `PackWriteItemOutput` — закрытые unions одиннадцати write Inputs / Outputs с discriminator `kind`.
 
 | Дополнительный класс | Все поля | Самостоятельная ответственность |
 |---|---|---|
@@ -452,47 +476,49 @@ Owning источники: [manifest POJO](../../backend/app/dataModel/worldPack
 | ReadPackOutput | result: PackReadItemOutput | Результат этого family invocation |
 | WritePackInput | command: PackWriteCommand | Вход одного write family invocation |
 | WritePackOutput | result: PackWriteItemOutput | Результат этого family invocation |
-| ReadPackPending | operation: Literal из трёх read NodeId | Выбранный target для корреляции одного завершённого CALL |
+| ReadPackPending | OPEN для нескольких CALL | Одного operation недостаточно для восстановления cold. Требования приведены [выше](#pack-read-cutover) |
 | WritePackPending | operation: Literal из одиннадцати write NodeId | То же для write; не хранит копию state/request |
 | PackPreparationNodeError(NodeError) | error: PackPreparationError | Existing NodeError boundary с неизменной owning диагностикой |
 
-Итого предложены 28 operation POJO + 4 family POJO + 2 pending + 1 adapter = 35 новых классов моделей. Для новых POJO: strict, frozen, extra=forbid, revalidate_instances=always; перечисленные поля обязательны, без новых defaults. Настройки существующих owning POJO не меняются. Дополнительные One wrappers не нужны: один command уже выражен family Input. All остаётся отдельным OPEN с неутверждёнными составом/порядком/error policy и не регистрируется в LOCAL14.
+Прежний расчёт 35 моделей относится к исходной схеме. Пересчитать после согласования read-контрактов. Для новых POJO сохраняются strict, frozen, extra=forbid, revalidate_instances=always, обязательные поля без новых defaults. Дополнительные One wrappers не нужны. All остаётся отдельным OPEN вне LOCAL14.
 
 #### Parent, continuation и ошибки
 
-`ReadPackNode: ResumablePythonNode[ReadPackInput, ReadPackOutput, Never, ReadPackPending]`; `WritePackNode: ResumablePythonNode[WritePackInput, WritePackOutput, PackPreparationNodeError, WritePackPending]`. Parent зависит только от exact contracts/targets и Engine API, не от Pack services.
+Для `ReadPackNode` точные I/O/E и continuation открыты до сверки ошибок Artifacts и этапов cold. Предложение для записи — `WritePackNode: ResumablePythonNode[WritePackInput, WritePackOutput, PackPreparationNodeError, WritePackPending]`. Parent зависит только от exact contracts/targets и Engine API.
+
+Для чтения `ManifestReadRefusal` сохраняется в value. Распространять прежнее E=`Never` на составную cold-команду до согласования ошибок Artifacts запрещено. Ниже одношаговый алгоритм относится только к записи.
 
 `start(input)` выбирает по concrete command ровно один target и возвращает `Call` с `CallKey("operation")`, исходным operation Input и pending.operation. `resume(state, event)` использует `CallResults.get` с тем же key и exact target; проверяет concrete Output и совпадение kind с pending.operation, затем возвращает `Complete` с family Output. Неверный key/target/type/kind — runtime contract failure, не Pack refusal. Resume не выбирает новую domain-операцию. Нужны положительные и отрицательные проверки корреляции до и после checkpoint.
 
-Read E=`Never`, `error_types=()`; `ManifestReadRefusal` сохраняется в value. Write E=`PackPreparationNodeError`, `error_types=(PackPreparationNodeError,)`; leaf перехватывает только `PackPreparationFailure`, помещает исходный `error` в adapter и передаёт через existing `PythonNodeError`. Parent сохраняет тот же объявленный error. Cancellation и infrastructure/runtime failures следуют existing Engine boundary, не превращаются в domain failure или успех. Набор error codes не дублируется.
+Для записи E=`PackPreparationNodeError`, `error_types=(PackPreparationNodeError,)`. Leaf перехватывает только `PackPreparationFailure`, помещает исходный `error` в adapter и передаёт через existing `PythonNodeError`. Parent сохраняет тот же объявленный error. Cancellation и infrastructure/runtime failures следуют existing Engine boundary. Набор error codes не дублируется.
 
 #### O2: contracts, registrations, factories и composition
 
-Для каждого из 16 NodeId: `ContractId("engine.pack.<NodeId>")`, `ContractVersion("1")`; concrete I/O/E — из таблиц выше. `reads=()`, node `deps=()`; у leaf `calls=()`, у read/write parent — exact targets только своих 3/11 leaf. Parent continuations: `engine.pack.read_pack.pending` / `engine.pack.write_pack.pending`, версия `1`, model — соответствующий Pending. Leaf continuation=None. `retry_policy`, `error_policy`, `input_wait`, `validator` — None; `lifecycle=None` только для materialized outcome, который не предъявляется как live authority. Для всех nodes `phase=ExecutionPhase.PRE_LLM`, `skip_on_replan=False`. Это явное локальное предложение phase, не назначение generator order. Без explicit Input `prepare_input(view)` завершает вызов ошибкой до domain effect: скрытого чтения недостающего request нет.
+Для 12 нод записи предложены `ContractId("engine.pack.<NodeId>")`, `ContractVersion("1")`, concrete I/O/E из таблиц выше. `reads=()`, node `deps=()`, у leaf `calls=()`, у parent только 11 write targets. Continuation родителя — `engine.pack.write_pack.pending`, версия `1`, model `WritePackPending`. Leaf continuation=None. `retry_policy`, `error_policy`, `input_wait`, `validator` — None. `lifecycle=None` только для materialized outcome без live authority. Предложены `phase=ExecutionPhase.PRE_LLM`, `skip_on_replan=False`. Без explicit Input `prepare_input(view)` завершает вызов ошибкой до domain effect. Для read согласовать targets, версии, phase и continuation по [новой карте](pack-dag-family-method-diagrams.md#pack-read-boundary).
 
 | Место нового объявления | Состав / точная обязанность |
 |---|---|
-| `application/engine/nodes/pack/read/contracts.py` | 4 concrete NodeContract и 3 typed CallTarget; targets построены из тех же contract I/O/error/id/version, без второй схемы; не импортирует executable classes |
-| `application/engine/nodes/pack/write/contracts.py` | 12 concrete NodeContract и 11 typed CallTarget с тем же правилом |
-| `application/engine/nodes/pack/read/registration.py` | `register_pack_read_nodes(registry: NodeRegistry) -> None`: три `register_python`, один `register_resumable`, existing PythonNodeExecutor |
+| `application/engine/nodes/pack/read/contracts.py` | OPEN. Для внешнего CALL переиспользовать принятый target семейства Artifacts, без копирования контракта в Pack |
+| `application/engine/nodes/pack/write/contracts.py` | 12 concrete NodeContract и 11 typed CallTarget из тех же contract I/O/error/id/version, без второй схемы и импортов executable classes |
+| `application/engine/nodes/pack/read/registration.py` | OPEN. Регистрировать только согласованные Pack-ноды. Семейство Artifacts регистрирует его владелец |
 | `application/engine/nodes/pack/write/registration.py` | `register_pack_write_nodes(registry: NodeRegistry) -> None`: одиннадцать `register_python`, один `register_resumable`, existing PythonNodeExecutor |
-| `application/engine/nodes/pack/C/implementation.py` | Каждый из 16 node classes C — в своей папке; только объявленная роль parent или leaf |
-| `application/engine/nodes/pack/C/factory.py` | Для read leaf `make_<NodeId>_node(reader: PinnedManifestReader) -> XNode`; для write leaf `(service: PackPreparationService) -> XNode`; `make_read_pack_node() -> ReadPackNode`, `make_write_pack_node() -> WritePackNode` без domain dependencies |
-| `composition/packNodes/PackNodeBindings/implementation.py` | Предложенный request-local `PackNodeBindings(reader: PinnedManifestReader, service: PackPreparationService)`: только создание нод через перечисленные factories |
+| `application/engine/nodes/pack/C/implementation.py` | Каждый новый класс C в своей папке, только объявленная роль parent или leaf |
+| `application/engine/nodes/pack/C/factory.py` | Для write leaf `make_<NodeId>_node(service: PackPreparationService) -> XNode`, `make_write_pack_node() -> WritePackNode` без domain dependencies. Read factories OPEN |
+| `composition/packNodes/PackNodeBindings/implementation.py` | Предложенный request-local `PackNodeBindings` создаёт ноды через factories. Для записи требуется `PackPreparationService`. Состав read-зависимостей OPEN. Передача backend Artifacts в Pack запрещена |
 | `dataModel/engine/nodes/pack/read/C/model.py` | Каждый read operation/family/pending класс C отдельно |
 | `dataModel/engine/nodes/pack/write/C/model.py` | Каждый write operation/family/pending класс C отдельно |
 | `dataModel/engine/nodes/pack/errors/PackPreparationNodeError/model.py` | Только error adapter |
 | `dataModel/engine/nodes/pack/read/aliases.py`, `write/aliases.py` | По два alias union; новых классов здесь нет |
 
-Все пути таблицы относительны `backend/app/`. Existing классы не переносятся. Factory — функция в папке класса, не дополнительный facade. `PackNodeBindings` — один дополнительный composition-класс сверх 16 nodes, не новый executor или POJO. Его метод точно соответствует existing `ExecutionBindings.make_node[I: BaseModel, O: BaseModel, E: NodeError](registration: NodeRegistration[I, O, E]) -> BaseNode[I, O, E]`: closed dispatch по 16 NodeId, concrete factory result допускается через existing `registration.validate_node`; неизвестный NodeId отклоняется. Checked admission уже существует в [NodeRegistration](../../backend/app/application/engine/registration/nodeRegistration.py); нового cast/Any/getattr/универсального DTO не требуется. Factory не вызывает Pack методы. Constructor только сохраняет существующие service dependencies, не создаёт reader/cache/pin lifecycle. Допустимость полного typed dispatch должна быть подтверждена проверкой типов будущей реализации, не выводится из этой схемы.
+Все пути таблицы относительны `backend/app/`. Existing классы не переносятся. Factory — функция в папке класса. Для `PackNodeBindings` предложена сигнатура `ExecutionBindings.make_node[I: BaseModel, O: BaseModel, E: NodeError](registration: NodeRegistration[I, O, E]) -> BaseNode[I, O, E]`. Закрытый выбор по согласованным NodeId, проверка результата фабрики через [NodeRegistration.validate_node](../../backend/app/application/engine/registration/nodeRegistration.py), неизвестный NodeId отклоняется. Никаких cast/Any/getattr и общих DTO. Factory не вызывает Pack методы. Constructor только сохраняет зависимости, не создаёт reader/cache/pin lifecycle. Требуется проверка типизации всей цепочки.
 
-Composition вызывает обе registration-функции явно, затем existing GraphCompiler с этим `ExecutionBindings`; import не регистрирует production nodes. Локальный план выбирает `invocation_root=read_pack` либо `write_pack`; leaf доступны CALL и не становятся самостоятельными обязательными roots. Никакой новой связи detailed_initialization или generator caller это не задаёт. Критерий отказа composition: неправильный класс/NodeId/contract, отсутствующий factory/target или незаявленный dependency; ошибка до domain call.
+Composition явно регистрирует зависимости выбранного семейства перед GraphCompiler. Для локальной записи достаточно `invocation_root=write_pack` с её targets. Сборка `invocation_root=read_pack` ожидает согласования всей цепочки. Leaf доступны через CALL. Связь с генератором не назначается. Неправильный класс/NodeId/contract, отсутствующий factory/target или незаявленная зависимость вызывают отказ до domain call.
 
-Проверки после отдельного code-go: `backend/tests/spatial_pack/nodes/test_pack_contracts.py` (roster/registration/phase/reuse), `test_pack_calls.py` (реальные 14 methods через CALL, correlation/error transport), `test_pack_read_lifecycle.py` (O1), `test_pack_state_transport.py` (O3). Каждому новому test helper class — своя папка; existing fixtures переиспользуются. Это будущий roster, файлов пока нет. Empty fake nodes не являются evidence. [O1/O3](pack-dag-family-method-diagrams.md#local14-review-corrections) задают конкретный сценарий и ограничения доказательств.
+После отдельного разрешения реализации предусмотрены `backend/tests/spatial_pack/nodes/test_pack_contracts.py` (roster/registration/phase/reuse), `test_pack_calls.py` (реальные методы через CALL, корреляция, ошибки, отсутствие прямых вызовов), `test_pack_read_lifecycle.py` (O1), `test_pack_state_transport.py` (O3). Каждому новому test helper class — своя папка. Existing fixtures переиспользуются. Пустые ноды не дают доказательств. [O1/O3](pack-dag-family-method-diagrams.md#local14-review-corrections) задают сценарий и границы проверки.
 
 #### O4: disposition исторических операций
 
-Historical read 5 = current 3 + `read_pack_part`, `describe_pack_metadata` (обе — отдельная future integration). Historical write 25 = current 10 single operations + следующие 15 future/out LOCAL14; текущий `write_pack_wilderness_chunks` добавлен как отдельный existing batch public operation. Это не удаление owning API и не назначение обязательной последовательности.
+Из исторических пяти read-ролей `read_pack_part` и `describe_pack_metadata` отнесены к будущей интеграции. Для трёх исходных manifest-ролей действует [корректировка чтения](#pack-read-cutover). Historical write 25 = current 10 single operations + следующие 15 future/out LOCAL14. Текущий `write_pack_wilderness_chunks` добавлен как отдельная existing batch public operation. Owning API сохраняется.
 
 | Historical NodeId вне LOCAL14 | Disposition |
 |---|---|
@@ -512,7 +538,7 @@ Historical read 5 = current 3 + `read_pack_part`, `describe_pack_metadata` (об
 | activate_pack | Future: самостоятельная accepted operation, не скрытая стадия write |
 | release_pack | Future: самостоятельная accepted operation, не автоматический finally leaf |
 
-Решения пользователя, которые ещё нужны перед freeze: minimal one-command profile с перечисленными exact declarations/registration/composition/phase; root-owner policy только для локального fixture по O1. Технические evidence gates: Pack F1/F3, existing Engine typing F2, lawful lifecycle fixture, transport/resource измерения и независимая повторная проверка пакета. UUID scoped PASS сохраняется. Production seam NONE/NOT IMPLEMENTED — отдельная интеграционная задача, не blanket blocker pure writes.
+Перед реализацией чтения требуется согласовать [новую границу](#pack-read-cutover) и владение pin исходным root в локальном тесте. Для приёмки реализации предстоит проверить реальные CALL и восстановление каждой принятой операции, отмену, защиту pin, перенос ошибок и расход ресурсов. Адресные результаты UUID, batch и типизации Engine сохраняются. Публичное подключение между сохранением root и первым CALL остаётся отдельной задачей и не блокирует локальную проверку чистых операций записи.
 
 ### HISTORICAL Pack read: прежние объявления 5/One/All
 

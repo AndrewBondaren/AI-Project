@@ -34,6 +34,7 @@ class PackReadContext:
     def paths_for(self, world: World) -> WorldPackPaths:
         return WorldPackPaths.for_world(world, self._db_path)
 
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Retire the root-keyed reader cache when callers pin a publication.
     def reader_for(self, world: World) -> WorldPackReader:
         paths = self.paths_for(world)
         key = str(paths.root)
@@ -53,6 +54,7 @@ class PackReadContext:
     def has_pack_for(self, world: World) -> bool:
         return resolve_has_pack(world, self._default_paths, db_path=self._db_path)
 
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Bind coarse and tile cache entries to their V2 climate refs.
     def climate_field(self, world: World) -> ClimateFieldWire | None:
         key = str(self.paths_for(world).root)
         if key not in self._climate_cache:

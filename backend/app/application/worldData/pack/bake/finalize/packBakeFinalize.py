@@ -33,6 +33,7 @@ async def finalize_pack_on_world(
     ctx = ResolveContext()
     # Prepare authored settings on a detached row before publishing the manifest.
     apply_world_column(updated, "world_map_cells_per_tile", manifest.world_map_cells_per_tile, ctx)
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-04) Retire this manifest write and world path update at V2 cutover.
     writer.save_manifest()
     try:
         path = writer.pack_storage_path(db_path=db_path, existing=current.terrain_pack_path)

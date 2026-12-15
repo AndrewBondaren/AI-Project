@@ -22,6 +22,7 @@ def resolve_relative_pack_root(rel: str, db_path: str | Path) -> Path:
     if app_settings.world_pack_root:
         pack_parent = Path(app_settings.world_pack_root).resolve().parent
         candidate = (pack_parent / path).resolve()
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Drop manifest discovery once callers use the published V2 ref.
         if (candidate / "manifest.json").is_file():
             return candidate
     return (db_parent / path).resolve()

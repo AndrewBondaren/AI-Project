@@ -1,5 +1,7 @@
 # DAGEngine — распределение реализации по доменам
 
+**Приоритет № 1 для G0 Source Capture, 2026-12-13** — [архитектурная проработка подкласса PythonNode для общей транзакции](dag-transactional-python-node.md). Отдельная задача с ограниченным применением. Изменение общих контрактов Engine и реализация пока не согласованы.
+
 Предложение для согласования. Область — весь [DAGEngine](../../backend/app/application/engine/runtime/dagEngine.py), включая поведение до F4. Контракты поведения заданы в [ТЗ engine §§7–10](../../docs/tz_engine_node_context.md) и [плане durable invocation, включая F2–F4](./dag-invocations-bake-admission.md).
 
 ## Публичная граница

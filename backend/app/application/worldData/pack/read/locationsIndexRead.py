@@ -9,6 +9,7 @@ from app.dataModel.worldPack.wire.locationsIndexWire import LocationsIndexWire
 
 
 def load_locations_index(paths: WorldPackPaths) -> LocationsIndexWire | None:
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Read the verified V2 index once callers supply its ref.
     path = paths.locations_index_path()
     if not path.is_file():
         return None

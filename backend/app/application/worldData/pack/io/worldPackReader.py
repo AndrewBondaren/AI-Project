@@ -52,6 +52,7 @@ class WorldPackReader:
         self._manifest: WorldPackManifest | None = None
         self._manifest_stamp: ManifestStamp | None = None
 
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Replace mtime and size checks with pinned manifest identity.
     def _disk_manifest_stamp(self) -> ManifestStamp | None:
         path = self._paths.manifest_path()
         if not path.is_file():
@@ -71,6 +72,7 @@ class WorldPackReader:
         self._manifest_stamp = None
 
     def load_manifest(self) -> WorldPackManifest:
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Retire mutable path lookup when readers use pinned manifests.
         path = self._paths.manifest_path()
         if not path.is_file():
             raise FileNotFoundError(f"manifest not found: {path}")
@@ -90,6 +92,7 @@ class WorldPackReader:
         return self._paths
 
     def has_pack(self) -> bool:
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Check the active V2 publication for Pack presence.
         return self._paths.manifest_path().is_file()
 
     def read_world_map_tile(self, gx: int, gy: int) -> tuple[int, list[WorldMapCellWire]]:
@@ -102,6 +105,7 @@ class WorldPackReader:
     def read_wilderness_chunk(self, gx: int, gy: int, cx: int, cy: int) -> FineTerrainChunkWire:
         if self._fine_terrain_cache is None:
             return self._load_wilderness_chunk(gx, gy, cx, cy)
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Bind chunk cache hits to the admitted V2 ref.
         return self._fine_terrain_cache.get_wilderness_chunk(
             (gx, gy, cx, cy),
             lambda: self._load_wilderness_chunk(gx, gy, cx, cy),
@@ -110,6 +114,7 @@ class WorldPackReader:
     def read_location_terrain(self, location_uid: str) -> FineTerrainChunkWire:
         if self._fine_terrain_cache is None:
             return self._load_location_terrain(location_uid)
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Bind location cache hits to the admitted V2 ref.
         return self._fine_terrain_cache.get_location_terrain(
             location_uid,
             lambda: self._load_location_terrain(location_uid),
@@ -118,6 +123,7 @@ class WorldPackReader:
     def read_settlement_structure(
         self, location_uid: str, *, registry: WorldTransitionTypeRegistry | None = None,
     ) -> SettlementStructureWire:
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Parse verified settlement bytes after V2 read cutover.
         path = self._paths.settlement_structure_path(location_uid)
         if not path.is_file():
             raise FileNotFoundError(f"pack blob not found: {path}")
@@ -144,12 +150,14 @@ class WorldPackReader:
             raise ValueError(f"expected climate blob at {path}")
         return parse_climate_field_payload(payload)
 
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Replace tile and chunk file probes with V2 membership checks.
     def climate_tile_exists(self, gx: int, gy: int) -> bool:
         return self._paths.climate_tile_path(gx, gy).is_file()
 
     def chunk_exists(self, gx: int, gy: int, cx: int, cy: int) -> bool:
         return self._paths.wilderness_chunk_path(gx, gy, cx, cy).is_file()
 
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Migrate both grade sidecar lookups to verified V2 reads.
     def read_grade_cell_slots_tile(self, gx: int, gy: int):
         from app.application.worldData.pack.io.gradeSlotSidecar import load_grade_slot_sidecar
 
@@ -174,6 +182,7 @@ class WorldPackReader:
             raise ValueError(f"expected fine_terrain blob at {path}")
         return parse_fine_terrain_chunk_payload(payload)
 
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Decode verified bytes once callers resolve blobs by V2 ref.
     def _decode_file(self, path: Path) -> tuple[int, dict]:
         if not path.is_file():
             raise FileNotFoundError(f"pack blob not found: {path}")

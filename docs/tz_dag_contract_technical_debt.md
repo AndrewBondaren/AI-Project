@@ -104,7 +104,7 @@ Pack nodes, acquire/root/drain composition, batch JSON и остальные Pac
 результат проверки и отдельные долги ниже, не разрешает исправление Engine.
 Заголовок и author evidence выше отражают состояние до независимого ревью;
 актуальный локальный вердикт: **exact UUID correction — independent review PASS**.
-Полная типизация Engine — **FAIL gate**, причины отдельно в DAG-TYPING-ERROR-01
+На момент проверки UUID типизация Engine не прошла, причины отдельно в DAG-TYPING-ERROR-01
 и DAG-TYPING-LIVE-01. Пользовательская приёмка всего DAG/Pack этим не объявляется.
 
 Новых дефектов в четырёх файлах UUID-среза не обнаружено. Runtime delta — только
@@ -159,13 +159,15 @@ HEAD на момент фиксации — `a3a246a45db6f6bd875598d9a20de1bb0d6
 Единый checklist: scope/источники узкой дельты, размещение тестов, ответственность,
 reuse, сохранение error semantics, runtime/wire, адресные эксплуатационные проверки
 и воспроизводимость — PASS в описанных границах. Новая агрегация ошибок/адресов — N/A.
-Типизация полной цепочки — FAIL по DAG-TYPING-ERROR-01; отдельная диагностика LIVE
-требует расследования. Полная архитектурная приёмка Pack/DAG — OPEN вне этого среза:
+При проверке UUID типизация не прошла из-за ERROR и LIVE. Обе записи закрыты
+13 декабря в разделе Engine F2 ниже. Полная архитектурная приёмка Pack/DAG — OPEN вне этого среза:
 широкие исторические планы pin/bake прочитаны частично и PASS им не присвоен.
 Production Pack nodes, public lifecycle binding, batch JSON, Source materialized
 read, all-read policy, generator/Physics не проверялись и этим долгом не закрываются.
 
-## DAG-TYPING-ERROR-01 — потеря owning error type в payload helper (P2, OPEN, 2026-12-12)
+## DAG-TYPING-ERROR-01 — потеря owning error type в payload helper (P2, CLOSED, 2026-12-13)
+
+Независимая приёмка PASS, см. Engine F2 ниже. Далее описано исходное состояние 2026-12-12.
 
 **Классификация и владелец.** Подтверждённый existing дефект статического контракта
 Engine invocation transport. Нарушено требование [единого checklist, типизация всей
@@ -208,7 +210,7 @@ UUID echo-тест с Never error не покрывает declared-error transpo
 **Граница допустимого будущего исправления.** Требуется сохранить связь concrete
 expected model → result в обеих ветках helper и до consumers, сохранив existing
 registry, live identity guards, JSON validation, error carriers и CALL correlation.
-Это критерий результата, не принятый patch design или code-go. Нельзя заменить
+Порядок реализации определён ниже в разделе «Engine F2». Нельзя заменить
 owning error строкой/словарём, ослабить bound или скрыть ошибки анализатора.
 
 **Критерии закрытия.** (1) Positive static assertions на concrete error/input/output
@@ -217,9 +219,11 @@ owning error строкой/словарём, ослабить bound или ск
 (4) адресный declared-error CALL/restore и live identity-required error path с
 сохранением типа, payload, correlation и отказом на foreign/stale identity;
 (5) existing transport/stop regressions и независимое ревью. Общий Pyright gate
-не объявлять зелёным, пока не разрешена и DAG-TYPING-LIVE-01. Исправление не выполнялось.
+не объявлять зелёным, пока не разрешена и DAG-TYPING-LIVE-01.
 
-## DAG-TYPING-LIVE-01 — possibly-unbound live в cleanup (INVESTIGATE, OPEN, 2026-12-12)
+## DAG-TYPING-LIVE-01 — possibly-unbound live в cleanup (CLOSED, 2026-12-13)
+
+Независимая приёмка PASS, см. Engine F2 ниже. Далее описано исходное состояние 2026-12-12.
 
 **Классификация.** Подтверждена диагностика анализатора, runtime-баг НЕ подтверждён;
 приоритет runtime-дефекта не назначен. Владелец — Engine, метод
@@ -247,7 +251,44 @@ runtime reproducer либо обоснование ограничения ана
 в finally, сохранив порядок ownership/release/end_phase и исходные исключения;
 проверить адресные exception/cancellation paths. Устранить диагностику без
 ignore/cast/Any и повторить общий typing gate. До расследования не записывать
-runtime FAIL и не объявлять hypothetical утечку claim доказанной. Изменений кода нет.
+runtime FAIL и не объявлять hypothetical утечку claim доказанной.
+
+## Engine F2 — план исправления DAG-TYPING-ERROR-01 и DAG-TYPING-LIVE-01
+
+**2026-12-13 · CLOSED · независимая приёмка PASS.** [Исполнитель](codex://threads/01a26be2-ce9d-75d0-bf2d-1792a13b5c5e)
+сохранил тип результата в [payload](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py:75)
+и перенёс инициализацию [live](../backend/app/application/engine/runtime/dag/dagExecutor.py:285)
+перед try. [Независимый ревьюер](codex://threads/01a26b39-e548-78b0-a942-c1fbb2069e5c)
+подтвердил обе правки и закрыл P3 в [test_types.py](../backend/tests/dag_typing/integration/test_types.py:28).
+Обработка результата внутри subTest сохраняет исходную ошибку при сбое подготовки
+или запуска проверки. Открытых замечаний по F2 нет.
+
+Ревьюер проверил шесть сценариев отказа, три теста типизации и 50 runtime-тестов.
+Координатор повторил команду Pyright из п. 3 и получил 0 ошибок, 0 предупреждений,
+0 информационных сообщений. Приёмка ограничена Engine F2.
+
+Исходный план от 2026-12-12 выполнен.
+
+1. В `InvocationCoordinator.payload[T: BaseModel](..., expected: type[T]) -> T`
+   сохранить связь ожидаемой модели с результатом для live и JSON. Сохранить
+   проверки типа, wire, attempt, revision и step. Проверить передачу declared
+   error через `event → CallFailure → ReturnedCall` и `catalog.close_error`.
+2. В `DAGExecutor._run_workflow_phase` проверить причину пятой диагностики
+   на минимальном примере. Перенести инициализацию `live` сразу после
+   `begin_phase`, перед `try`. Сохранить порядок clear_live, release и
+   end_phase, передачу исключений и отмены. Runtime-сбой пока не воспроизведён.
+3. Расширить существующие проверки типизации и invocation только для критериев
+   двух записей выше. Включить восстановление declared error из checkpoint,
+   сохранение идентичности live error и отказ на чужую или устаревшую identity.
+   Проверить cleanup при исключении и отмене. Из корня выполнить
+   `node node_modules/pyright/index.js -p backend/tests/dag_typing/typing/pyrightconfig.json`.
+   Требуются ноль диагностик основного запуска и точные ожидаемые ошибки
+   отрицательных примеров в отдельной проверке.
+
+Границы правки runtime — только два указанных метода. Сохранить формат
+checkpoint, контракты нод, существующие модели ошибок и правила CALL.
+Исключены подавления диагностик, обходы через Any или cast, изменения
+Pack, Source, UUID и конфигурации анализатора.
 
 ## DAG-SNAPSHOT-01 — публичная цепочка apply (OPEN, 2026-12-06)
 

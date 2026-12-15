@@ -592,10 +592,12 @@ Witness и каждый ref полного closure удерживаются яв
 
 ### 10.5. Ответственность реализации и приёмка среза
 
+Для capture и proof действует [публичная граница от 2026-12-13](source-core-public-boundaries.md#обмен-через-публичные-методы). Строки SourceProofReadBinding, shared exact reader и SourceCaptureRetentionBinding ниже отражают прежний проект. Они исключены из текущего маршрута. Collector принимает материализованные значения. Storage-адаптеры не вызываются другими доменами.
+
 | Concrete кандидат / модуль | Ответственность и зависимости | Критерий отказа |
 |---|---|---|
 | SourceDescriptorBindingRegistry / application/worldData/sourceVersioning/contracts/descriptorBindings.py | Immutable composition binding descriptor → owning key validator/projector/codec; без чтения latest и mutable runtime регистрации | Unknown descriptor принят, key изменён нормализацией, доменная модель импортирована в source identity POJO |
-| SourceCaptureFinalizer / application/worldData/sourceVersioning/capture/captureFinalizer.py (§12.2) | Один finalize(request: SourceCaptureWitness, lease) владеет replay/new ветвью и полной transaction/writer последовательностью | Caller собирает стадии, latest проверяется при successful replay, unknown commit выдаётся за rollback |
+| SourceCaptureFinalizer / application/worldData/sourceVersioning/capture/SourceCaptureFinalizer/definition.py | [finalize](source-core-capture-prune-configuration.md#контракт-source-для-capture--2026-12-13) проверяет кандидат по материализованным данным и наблюдениям Source, возвращает SourceCapturePreparation или SourceFailure | Управляет transaction/writer, проверяет latest при exact replay или выдаёт подготовку за подтверждённый commit |
 | SourceCaptureFinalizationStore / application/worldData/sourceVersioning/capture/finalizationStore.py | Internal scope-bound append/exact-read finalize record; использует готовые mappings и existing commit scope, не планирует capture | Свой commit, выдача ref до commit, назначение seq или retry workflow |
 | SourceCaptureWitnessBackend / application/worldData/sourceVersioning/capture/witnessBackend.py | Owning SQL_ROWS format adapter поверх finalization store; exact committed read/verify и guarded deletion | Staged либо caller-supplied witness признан finalized; общая seal-проверка вместо проверки Source record |
 | SourceProofReadBinding / proof/readBinding.py | Witness → capture → bodies exact read через owning bindings | latest fallback, чтение staged record, самостоятельная финализация |
@@ -630,6 +632,8 @@ Adoption (§12.1) вычисляет exact closure от request.proof внутр
 **Граница pregame mutation:** данный binding заимствует уже легитимную preparation lease. Source не открывает новую операцию под ложным PACK_ACTIVATION. Отдельная pregame запись revision/latest до такой preparation всё ещё требует принятого staging owner по §5; это зависимость шага 3, не неопределённость holder уже подготовленного capture. Создавать новый OperationKind или обходить ledger этой правкой не разрешается.
 
 ### 11.2. Storage ports, общий scope и вложенные вызовы
+
+**Уточнение 2026-12-13.** Для capture действует [внутренний проект Source](source-core-capture-prune-configuration.md#контракт-source-для-capture--2026-12-13). Старые find/read и scoped composition ниже исторические. Сохраняются immutable identity, replay и различение GC. Список имеющихся storage-методов не разрешает междоменные вызовы. Общая атомарная запись принадлежит Publication core. [Обмен только через публичные методы и DAG](source-core-public-boundaries.md#обмен-через-публичные-методы).
 
 Existing contracts/реализации:
 

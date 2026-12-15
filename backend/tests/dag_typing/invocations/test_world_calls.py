@@ -2,7 +2,7 @@ import asyncio
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Never
@@ -37,6 +37,12 @@ from app.application.engine.runtime.validation.contractValidator import Contract
 from app.application.engine.runtime.validation.nodeValidator import NodeValidator
 from app.dataModel.engine.dag.identity import CallKey, ContractId, ContractVersion, ExecutionId, NodeId, PlanRevision
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
+from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
+from app.application.engine.runtime.invocations.memoryExecutionStore import MemoryExecutionStore
+from app.application.engine.runtime.invocations.stepEffect import StepEffect
+from app.application.engine.runtime.dag.executionState import ExecutionState
+from app.application.engine.runtime.execution.nodeOutcome import LevelDecision
+from app.dataModel.engine.dag.executionPhase import ExecutionPhase
 from app.application.engine.runtime.invocations.ownedExecution import ExecutionStopping
 from app.dataModel.engine.dag.invocations.record import CompletedOutcome, FailedOutcome, InvocationGraph
 from app.db.repositories.sqlite.dagExecutions.executionStore import SQLiteExecutionStore
@@ -311,6 +317,187 @@ class FailOnceTransform(Transform):
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_declared_error_checkpoint_restore(self):
+        for sqlite in (False, True):
+            with self.subTest(sqlite=sqlite), tempfile.TemporaryDirectory() as directory, ExitStack() as resources:
+                path = Path(directory) / "errors.sqlite"
+                db = resources.enter_context(closing(sqlite3.connect(path)))
+                if sqlite:
+                    schema = Path(__file__).resolve().parents[3] / "app/db/migrations/0001_initial.sql"
+                    db.executescript(schema.read_text("utf-8"))
+                store = SQLiteExecutionStore(db) if sqlite else MemoryExecutionStore()
+                executor, plan = runtime(Group)
+                key, revision = ExecutionId("error-restore"), PlanRevision("1")
+                checkpoint = store.checkpoint
+
+                async def pause(claim, version, status, blob):
+                    saved = await checkpoint(claim, version, status, blob)
+                    graph = InvocationGraph.model_validate_json(blob)
+                    if any(r.error_index is not None for r in graph.records.values()):
+                        raise Crash()
+                    return saved
+
+                with patch.object(store, "checkpoint", pause), self.assertRaises(Crash):
+                    await executor.run_invocation(plan, key, Group.id, revision, store,
+                                                  owner="before", workers=1, invocation_limit=16)
+                graph = await CheckpointCodec.restore((await store.load(key)).blob, plan)
+                child = next(r for r in graph.records.values() if r.error_index is not None)
+                identity = child.identity()
+                self.assertEqual(child.call_key, CallKey("failed"))
+                self.assertEqual(child.caller_invocation_id, graph.root)
+                self.assertEqual(child.caller_step, 0)
+                self.assertEqual(child.error_index, 0)
+                error = TestNodeError.model_validate_json(child.terminal_payload())
+                self.assertEqual(error, TestNodeError(item_id=1))
+                if sqlite:
+                    db.close()
+                    store = SQLiteExecutionStore(resources.enter_context(closing(sqlite3.connect(path))))
+                observed = []
+                original = Group.resume
+
+                async def resume(node, state, event):
+                    result = event.get(CallKey("failed"), TRANSFORM)
+                    assert isinstance(result, CallFailure)
+                    self.assertIs(type(result.error), TestNodeError)
+                    self.assertEqual(result.error, error)
+                    with self.assertRaises(KeyError):
+                        event.get(CallKey("foreign"), TRANSFORM)
+                    with self.assertRaises(TypeError):
+                        event.get(CallKey("failed"), COUNT)
+                    observed.append(result.error)
+                    return await original(node, state, event)
+
+                with patch.object(Group, "resume", resume):
+                    terminal = await executor.run_invocation(plan, key, Group.id, revision, store,
+                                                            owner="after", workers=1, invocation_limit=16)
+                self.assertEqual(terminal.status, "SUCCEEDED")
+                self.assertEqual(observed, [error])
+                restored = await CheckpointCodec.restore((await store.load(key)).blob, plan)
+                self.assertEqual(restored.records[child.invocation_id].identity(), identity)
+
+    async def test_live_declared_error_admission(self):
+        _, plan = runtime(Group)
+        for corrupt in ("none", "missing", "wire", "type", "attempt", "revision", "step", "invocation"):
+            with self.subTest(corrupt=corrupt):
+                coordinator = InvocationCoordinator.create(plan, ExecutionId("live-error"), PlanRevision("1"),
+                                                           Group.id, 16, None, True)
+                parent = coordinator.graph.records[coordinator.graph.root]
+                coordinator.begin(parent)
+                coordinator.accept(parent, Call(CallKey("failed"), TRANSFORM,
+                                                TransformRequest(operation="count", value="failed"), Payload()))
+                child, = coordinator.ready()
+                coordinator.begin(child)
+                error = TestNodeError(item_id=7)
+                coordinator.finish(child, child.identity(), StepEffect(error=error))
+                coordinator.ready()
+                if corrupt == "missing":
+                    coordinator.clear_live()
+                elif corrupt == "wire":
+                    child.terminal = TestNodeError(item_id=8).model_dump_json()
+                elif corrupt == "type":
+                    coordinator._remember(child, "terminal", child.terminal_payload(), Payload())
+                elif corrupt == "attempt":
+                    child.attempt_counter += 1
+                elif corrupt == "revision":
+                    child.plan_revision = PlanRevision("foreign")
+                elif corrupt == "step":
+                    child.step_index += 1
+                elif corrupt == "invocation":
+                    from app.dataModel.engine.dag.identity import InvocationId
+                    child.invocation_id = InvocationId("foreign/transform")
+                if corrupt != "none":
+                    with self.assertRaises(RestoreFailure):
+                        coordinator.event(parent)
+                else:
+                    result = coordinator.event(parent).get(CallKey("failed"), TRANSFORM)
+                    assert isinstance(result, CallFailure)
+                    self.assertIs(result.error, error)
+                    self.assertEqual(child.caller_step, parent.step_index - 1)
+
+    async def test_workflow_live_error_and_cleanup(self):
+        error = TestNodeError(item_id=31)
+
+        class FailedRoot(Transform):
+            async def prepare_input(self, view):
+                return TransformRequest(operation="count", value="failed")
+
+            async def execute(self, input):
+                raise PythonNodeError(error)
+
+        for fault in ("none", "before", "after", "cancel-before", "cancel-after"):
+            with self.subTest(fault=fault):
+                registry, bindings = NodeRegistry(), GraphBindings()
+                contract = NodeContract(TransformRequest, TransformResult, TRANSFORM.contract_id,
+                                        TRANSFORM.version, (), error_types=(TestNodeError,))
+                registry.register_python(FailedRoot, FakeExecutor, contract)
+                bindings.nodes[FailedRoot.id] = FailedRoot()
+                compiler = GraphCompiler(registry, bindings, compile_rules=lambda _: (), evaluate_rules=lambda *_: True)
+                compiler.precompile()
+                plan = compiler.compile(GraphRuleState(), invocation_root=FailedRoot.id)
+                store = MemoryExecutionStore()
+                executor = DAGExecutor(NodeRunner(ContractValidator(), NodeValidator()), {FakeExecutor: FakeExecutor()},
+                                       invocation_options=InvocationOptions(store, workers=1, invocation_limit=16,
+                                                                            identity_required=True))
+                state = ExecutionState(ExecutionId("workflow-error"), registry)
+                events = []
+                coordinators = []
+                original_run = executor.run_invocation
+                original_clear = InvocationCoordinator.clear_live
+                original_release, original_end = store.release, state.end_phase
+                failure = asyncio.CancelledError("cancel") if fault.startswith("cancel") else RuntimeError("failure")
+
+                async def interrupt():
+                    if fault.startswith("cancel"):
+                        task = asyncio.current_task()
+                        assert task is not None
+                        task.cancel()
+                        await asyncio.sleep(0)
+                    raise failure
+
+                async def run(*args, **kwargs):
+                    if fault.endswith("before"):
+                        await interrupt()
+                    result = await original_run(*args, **kwargs)
+                    if fault.endswith("after"):
+                        await interrupt()
+                    return result
+
+                def clear(coordinator):
+                    events.append("clear")
+                    coordinators.append(coordinator)
+                    original_clear(coordinator)
+
+                async def release(claim):
+                    events.append("release")
+                    await original_release(claim)
+
+                def end():
+                    events.append("end")
+                    original_end()
+
+                with (patch.object(executor, "run_invocation", run),
+                      patch.object(InvocationCoordinator, "clear_live", clear),
+                      patch.object(store, "release", release), patch.object(state, "end_phase", end)):
+                    operation = asyncio.create_task(executor.run_python_phase(
+                        plan, state, ExecutionPhase.PRE_LLM, PlanRevision("1")))
+                    if fault == "none":
+                        self.assertEqual(await operation, LevelDecision.FAIL)
+                        self.assertIs(state.catalog.node_error(FailedRoot.id, contract), error)
+                    else:
+                        with self.assertRaises(type(failure)) as caught:
+                            await operation
+                        if fault.startswith("cancel"):
+                            self.assertTrue(operation.cancelled())
+                        else:
+                            self.assertIs(caught.exception, failure)
+                self.assertFalse(state.is_active)
+                self.assertEqual(events, ["end"] if fault.endswith("before") else ["clear", "release", "end"])
+                for coordinator in coordinators:
+                    self.assertFalse(coordinator._live)
+                if not fault.endswith("before"):
+                    claim = await store.claim(state.catalog.execution_id, "next", 300)
+                    await store.release(claim)
+
     async def test_external_cancel_during_cancellation_checkpoint(self):
         from app.application.engine.runtime.invocations.memoryExecutionStore import MemoryExecutionStore
 

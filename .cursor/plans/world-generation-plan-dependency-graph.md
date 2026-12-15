@@ -19,35 +19,61 @@
 полная production-приёмка не подтверждена этой сверкой. Это не оценка процента
 готовности всего домена и не утверждение, что при сером статусе кода нет.
 
-### 0.1. Первый граф — создание мира и генерация
+### 0.1. Генератор — переход на DAG-контракты (2026-12-12)
+
+Текущая работа — разобрать существующие маршруты генератора на публичные операции
+и согласовать их вызовы через Engine. По [решению GEN-DAG-1 от 16.11](gen-dag-1-post-geo-ws.md)
+для контрактов GEO нужны принятые source и публичные операции конкретного шага.
+Полная приёмка GEO нужна при переключении production. Диаграмма показывает
+зависимости работ. Родство и условные вызовы заданы в [реестре нод, §§1, 13, 16, 18](gen-dag-node-dependency.md).
 
 ```mermaid
 flowchart TD
-    GEO["GEO / Hydrology<br/>Контракт источника принят<br/>Production cutover отдельно"]
-    SP["Spatial / Pack<br/>Read и publication gates по owning-планам"]
-    PORTS["Публичные операции генератора<br/>GEN-PORTS / bake reads / surface preparation"]
-    ENG["Typed Engine<br/>Переиспользуется принятыми локальными цепочками"]
-    GEN["GEN-DAG-1 + GEN-DAG-NODE-DEPENDENCY<br/>Граф создания мира существует<br/>Полная production-приёмка не подтверждена"]
-    PUB["Pack / pregame publication<br/>Отдельный путь от Snapshot.apply"]
-    CUT["Production cutover + bake E2E<br/>Не закрыты локальным mixed PASS"]
-    WRITE["Общие механизмы записи — диаграмма 0.2<br/>Локальный mixed Scoped PASS"]
-    GEO --> PORTS
-    SP -. "нужные конкретному consumer ports" .-> PORTS
-    PORTS --> GEN
-    ENG --> GEN
-    GEO -. "GEO-ACCEPTED для cutover" .-> CUT
-    GEN --> CUT
-    PUB -. "pregame consumer binding" .-> GEN
-    WRITE -. "применимый runtime write binding" .-> GEN
+    JOINT["GEO ↔ Spatial<br/>EF-1 и SP-1 приняты документально"]
+    JOINT --> GEO["GEO-1 · Hydrology<br/>R1 + G1 выбраны · CRUD и pipelines на согласовании"]
+    JOINT --> SP["SPATIAL-1 · SP-P1 / P2R приняты<br/>SP-P2W частично · F6 технически проверен"]
+    GEO --> GATE["GEO-ACCEPTED · G10-A открыт"]
+    GATE --> H["SP-H · доказательство источника"]
+    H --> INDEX["SP-P3I · сборка корня воды"]
+    SP -->|"P0 и P1"| INDEX
+    INDEX --> ROOT["SP-P3W / P3 · публикация корня"]
+    SP -->|"после SP-P2"| ROOT
+    ENTRY["Pack V2 · условия активации"] --> ROOT
+    ROOT --> READ["SP-3 · базовое чтение воды"]
+    READ -. "только для чтения воды" .-> WATER["SP-3S / SP-R1 / SP-R2<br/>Интеграция чтения в игре · §4"]
+    GEO -. "контракты операций GEO" .-> CARDS
+    BAKE["GEN-BAKE-READ · чтение bake"] -. "контракты" .-> CARDS
+    SURF["GEN-SURFACE-PLAN · подготовка поверхности"] -. "контракты" .-> CARDS
+    CARDS["GEN-DAG-1 · GEN-P0<br/>Согласование графа и контрактов"] --> GEN["GEN-DAG-1 · интеграция генератора"]
+    BAKE -. "проверенные операции" .-> PORTS
+    SURF -. "проверенные операции" .-> PORTS
+    GEO -. "публичные операции GEO" .-> PORTS
+    FAM["Cache / Pack / Source<br/>Локальные семейства DAG"] -. "по потребителю" .-> PORTS
+    PORTS["GEN-PORTS · готовность нужных операций"] --> GEN
+    ENG["DAG-TYPING-1 · A1–A3"] --> GEN
+    GEN --> CUT["GEN-CUTOVER · переключение генератора"]
+    GATE --> CUT
+    CUT --> E2E["GEN-BAKE → SN-B-2 · сквозная проверка"]
     classDef done fill:#dff3e4,stroke:#278344,color:#163b20;
     classDef partial fill:#fff1cc,stroke:#b88716,color:#513b09;
     classDef open fill:#edf0f5,stroke:#8793a5,color:#344054;
-    class ENG,WRITE done;
-    class GEO,SP,PORTS,PUB partial;
-    class GEN,CUT open;
+    class JOINT,ENG done;
+    class GEO,SP,PORTS,FAM,CARDS,BAKE,SURF partial;
+    class GATE,H,INDEX,ROOT,ENTRY,READ,WATER,GEN,CUT,E2E open;
 ```
 
-Owning граф создания генератора — [GEN-DAG-1](gen-dag-1-post-geo-ws.md),
+Параллельно с GEN-P0 можно уточнять [чтение bake](generator-public-bake-reads.md),
+[подготовку поверхности](generator-public-surface-planning.md), GEO и Spatial.
+Для конкретного участка GEN-P0 нужен согласованный контракт, для его интеграции
+через GEN-PORTS — проверенная операция. Целиком завершать смежные планы до
+начала GEN-P0 не требуется. Отдельная ветка Spatial продолжается в §4.
+Там же показана связь с записью из §0.2 через SN-RUNTIME при наличии потребителя.
+Локальная приёмка записи не закрывает GEN-CUTOVER и SN-B-2.
+
+Основания — [GEO-1](geo-1-designed-water.md), [публичные операции GEO](geo-1-dag-public-contracts.md),
+[SPATIAL-1](spatial-distribution-domain.md), [границы F6 и SP-P3](spatial-next-slice-evidence-2026-11-24.md),
+[семейства Cache / Pack / Source](gen-dag-cache-pack-source-families.md).
+План создания генератора — [GEN-DAG-1](gen-dag-1-post-geo-ws.md),
 роли/контракты — [GEN-DAG-NODE-DEPENDENCY](gen-dag-node-dependency.md).
 Он не отменён и не сводится к новой задаче «создать generator wiring с нуля».
 Точные bootstrap/runtime зависимости остаются в §§3–5: pregame Pack activation
@@ -74,8 +100,7 @@ flowchart TD
     SNAP --> MIX
     MIX["Общий план нод записи<br/>✅ Mixed Time + subject A + Lifecycle<br/>Один publication commit · Scoped PASS"]
     MIX --> EVID["✅ Commit / rollback / C2 / CAS<br/>Unknown / cancel / reopen replay<br/>5 restore фаз · exact typing"]
-    MIX -. "конкретный handoff ещё требуется" .-> GEN["Граф генерации 0.1<br/>⬜ Production producer / consumer binding"]
-    GEN -.-> PROD["⬜ Общий production E2E / N5"]
+    SNAP -. "для конкретного потребителя записи из §0.1" .-> PROD["⬜ Production binding и E2E / N5"]
     ART -. "статус документа" .-> DOC["⚠ Синхронизация owning Artifacts/Snapshot plans<br/>Не повторная реализация"]
     SNAP -. "статус документа" .-> DOC
     classDef done fill:#dff3e4,stroke:#278344,color:#163b20;
@@ -83,7 +108,7 @@ flowchart TD
     classDef open fill:#edf0f5,stroke:#8793a5,color:#344054;
     class PATCH,TD,ART,SNAP,TIME,LC,MIX,EVID done;
     class DOC sync;
-    class GEN,PROD open;
+    class PROD open;
 ```
 
 | Owning план / участок | Подтверждённый статус и предел |

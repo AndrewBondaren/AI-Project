@@ -42,8 +42,10 @@ class WildernessRegionReadService:
         if self._region_state_repo is None:
             raise ValueError("region state repository required for outline")
         collector = HydrologyDiagnosticCollector()
+        # LEGACY REMOVE(GEN-DAG-1) Drop inline Planning once DAG supplies the outline inputs.
         _, working = self._entry.require_plan_inputs(
             world, locations, on_hydrology=collector.collect, wait=wait)
+        # LEGACY REMOVE(GEN-DAG-1) Consume the matching Regions snapshot via DAG.
         snapshot = await load_region_state_snapshot(self._region_state_repo, world.world_uid)
         inputs = prepare_landcover_inputs(working, snapshot)
         ctx = LandcoverCollectContext(world, tuple(locations),

@@ -31,6 +31,7 @@ from app.db.models.world import World
 
 
 def _locations_total(reader) -> int:
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Count locations from the admitted V2 index.
     path = reader.paths.locations_index_path()
     if not path.is_file():
         return 0
@@ -110,6 +111,7 @@ class PackLoadingProgressFacade:
         chunks_total = max(chunks_total, chunks_ready)
         refine_pct = progress_pct(chunks_ready, chunks_total)
 
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Derive coarse availability from the admitted publication.
         has_coarse = reader.paths.climate_coarse_path().is_file()
         any_fine = any(t.climate_status == "fine" for t in tiles)
         phase = _world_map_phase(tiles_pct, locations_pct, wilderness_pct)
@@ -122,6 +124,7 @@ class PackLoadingProgressFacade:
             if manifest.tiles:
                 if self._entry is None:
                     raise ValueError("surface planning dependencies required")
+                # LEGACY REMOVE(GEN-DAG-1) Drop the Planning probe once DAG supplies the extent status.
                 extent_status = self._entry.probe_extent(world, locations,
                     mode=ResolutionMode.RUNTIME, mountain_templates=(),
                     resolve_ctx=ResolveContext())

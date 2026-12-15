@@ -33,6 +33,7 @@ def load_parent_light(
     tile_macro: int,
 ) -> ParentLightTile | None:
     """Return baked L0 tile view. Cache hit or decode ``world_map.zst`` → put."""
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Bind parent tile reuse to the pinned V2 publication.
     hit = cache.get(world_uid, gx, gy)
     if hit is not None:
         return hit

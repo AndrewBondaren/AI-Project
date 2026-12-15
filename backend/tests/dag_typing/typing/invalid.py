@@ -4,6 +4,8 @@ from app.application.engine.contracts.invocation.callTarget import CallTarget
 from app.application.engine.contracts.invocation.resumeEvent import CallFailure, CallResults, CallSuccess
 from app.dataModel.engine.dag.identity import CallKey
 from typing import Never
+from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
+from app.dataModel.engine.dag.invocations.record import InvocationRecord
 from pydantic import BaseModel
 
 from app.application.engine.contracts.dagReadView import DAGReadView
@@ -224,6 +226,15 @@ from app.application.engine.contracts.invocation.inputWait import InputReceived,
 def wrong_wait(contract: InputWaitContract[NodeInput, NodeInput], event: InputReceived[NodeInput]) -> None:
     output: LeafOutput = event.get(contract)  # expect: reportAssignmentType
     print(output)
+
+
+def wrong_invocation_payload(coordinator: InvocationCoordinator, record: InvocationRecord,
+                             catalog: DAGContext, contract: NodeContract[NodeInput, LeafOutput, TestNodeError]) -> None:
+    foreign = coordinator.payload(record, "terminal", "{}", TestOtherError)
+    error: TestNodeError = foreign  # expect: reportAssignmentType
+    failure: CallFailure[TestNodeError] = CallFailure(foreign)  # expect: reportAssignmentType
+    catalog.close_error(record.identity(), foreign, contract)  # expect: reportArgumentType
+    print(error, failure)
 
 
 def wrong_validation() -> None:

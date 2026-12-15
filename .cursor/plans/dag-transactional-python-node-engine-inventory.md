@@ -1,0 +1,242 @@
+# Engine — инвентаризация механизмов для транзакционной композиции
+
+**2026-12-13 · Приложение к [плану TransactionalPythonNode, G0](dag-transactional-python-node.md).** Здесь собраны проверенные свойства кода, границы повторного использования и результаты экспериментов. Решения пользователя, порядок Capture и условия приёмки ведутся в основном плане.
+
+**Применимость подтверждена. Исполнимость G0 открыта.** Engine уже связывает типизированные вызовы, различает их экземпляры и восстанавливает граф. Publication уже умеет открыть и завершить физическую транзакцию. Для совместной работы этих механизмов ещё нужно связать исполнение нескольких CALL с одной попыткой, исключить частичный commit и безопасно восстановить исход.
+
+## 1. Границы исследования
+
+Инвентаризация через Python AST охватила все файлы `*.py` в трёх каталогах. Подсчитаны определения классов, включая вложенные. По коду и тестам детально прослежены пути, влияющие на G0. Предметные алгоритмы старых генераторов и LLM построчно не проверялись.
+
+| Каталог относительно backend | Файлы | Классы | Строки |
+|---|---:|---:|---:|
+| `app/application/engine` | 176 | 233 | 10 808 |
+| `app/dataModel/engine` | 23 | 86 | 849 |
+| `app/application/cancellation` | 8 | 7 | 213 |
+| **Всего** | **207** | **326** | **11 870** |
+
+Дополнительно изучены подключение Engine, SQLite ExecutionStore, Publication, Artifacts, Snapshot, Pack, Time и Lifecycle. Эти файлы в подсчёт не входят.
+
+| Путь | Что установлено |
+|---|---|
+| Текущее подключение приложения | [Контейнер](../../backend/app/core/container/engine.py#L204) создаёт LLMExecutionEngine. Его [порядок исполнения](../../docs/tz_engine_flow.md#L31) отличается от типизированного runtime. |
+| Типизированный runtime | [DAGEngine](../../backend/app/application/engine/runtime/dagEngine.py#L36) связывает admission, pass, recovery и interaction. [DAGExecutor.run_python_phase](../../backend/app/application/engine/runtime/dag/dagExecutor.py#L227) разделяет обычные уровни и маршрут с invocation_root. Предмет G0 — маршрут вызовов. |
+| Принятые операции | [Time](../../backend/app/composition/snapshotTime/nodeBinding.py#L20) уже объявляет цели CALL. [WorldSnapshotService.apply](../../backend/app/application/worldSnapshot/service/worldSnapshotService.py#L60) удерживает физическую запись внутри одной операции. Эти маршруты сохраняются. |
+
+Основания проверки — [ТЗ Engine §§6–10](../../docs/tz_engine_node_context.md#L85), [контракт invocation](dag-invocations-bake-admission.md#L24), [критерии DAG](../rules/dag-generator-interface.mdc#L10) и [единый чеклист](../rules/review-checklist.mdc).
+
+## 2. Карта повторного использования
+
+| Участок | Что уже есть | Что проверить или расширить для G0 |
+|---|---|---|
+| Объявление операции | [PythonNode](../../backend/app/application/engine/nodeTypes/pythonNode.py#L20) исполняет один метод. [ResumablePythonNode](../../backend/app/application/engine/nodeTypes/resumablePythonNode.py#L14) связывает start и resume через S | PublicNode наследует первую роль, TransactionalPythonNode — вторую. Новые типы пока не реализованы. |
+| Регистрация и DI | [NodeRegistry](../../backend/app/application/engine/registration/nodeRegistry.py#L21) допускает подклассы. [NodeRegistration.validate_node](../../backend/app/application/engine/registration/nodeRegistration.py#L27) проверяет isinstance и id. [ExecutionBindings](../../backend/app/application/engine/contracts/executionBindings.py#L105) создаёт экземпляр | Сохранить роль и режим при регистрации через базовый класс. Исключить подмену экземпляра и executor. Самостоятельный режим PublicNode определяется контрактом метода. |
+| Компиляция | [GraphCompiler](../../backend/app/application/engine/runtime/graphs/graphCompiler.py#L111) проверяет deps, чтения, фазы, сигнатуры CALL и циклы | Проверять состав, владельца и доступ через root, deps и динамический resume. Запретить вложение и вход в середину транзакции. |
+| Вызов и возврат | [NodeContract](../../backend/app/application/engine/contracts/nodeContract.py#L61), [CallTarget](../../backend/app/application/engine/contracts/invocation/callTarget.py#L27), [Call и Complete](../../backend/app/application/engine/contracts/invocation/nodeStep.py#L12), [CallResults.get](../../backend/app/application/engine/contracts/invocation/resumeEvent.py#L46) сохраняют связь I/O/E | Использовать существующие контракты. Декларация разрешённых вызовов не удостоверяет выполнение обязательных операций конкретной ветви. |
+| Координация | [InvocationCoordinator](../../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L177) учитывает попытки, принимает RETURN и проверяет адрес CALL. [InvocationRecord](../../backend/app/dataModel/engine/dag/invocations/record.py#L69) хранит статус, caller и результат | Изолировать внутренние шаги от общего сохраняемого графа. Не допускать самостоятельный retry участника и обход допуска при восстановлении. |
+| Публикация | [DAGContext.publish_batch](../../backend/app/application/engine/runtime/dag/context/dagContext.py#L196) проверяет записи каталога перед их совместной публикацией | Атомарная видимость результатов в памяти не обеспечивает атомарность записи в БД. Публиковать внешний O только после подтверждения исхода и обязательного завершения работ. |
+| Доступ к данным | [IPublicationCommitStore.transaction](../../backend/app/application/worldSnapshot/storage/commitStore.py#L9), [CommitScope и IDomainCommitBinding](../../backend/app/application/worldSnapshot/contracts/commitScope.py#L15), [SqliteScopeRegistry](../../backend/app/db/repositories/sqlite/shared/capabilities/scopeRegistry.py#L43), [ScopedSqliteAccess](../../backend/app/db/repositories/sqlite/shared/access/scopedAccess.py#L9) | Проверить подключение через инфраструктуру владельца без импортов доменов в Engine. Доказать допуск участника и разрешённого эффекта в текущей попытке. |
+| Возобновление | [ExecutionRecovery](../../backend/app/application/engine/runtime/invocations/recovery/executionRecovery.py#L35) удерживает lease и возвращает подтверждённый ответ execution. [confirm_closed](../../backend/app/application/engine/runtime/invocations/recovery/closeConfirmation.py#L6) повторно читает подтверждение Pack после потери ответа | Применим принцип проверки исхода перед повтором. Подтверждение закрытия Pack относится ко всему execution. Для Capture требуется отдельное установление исхода по C. |
+
+## 3. Применение результатов исследования к G0
+
+Целевую границу определяет [режим B в основном плане](dag-transactional-python-node.md#режим-b-и-границы-расширения). Эксперименты с обычным Complete относятся к существующему runtime. Для композиции согласованы [Commit и Rollback](dag-transactional-python-node.md#14-команды-завершения-и-доступ-участников). Условия чтения при восстановлении определяет [Engine §4.4](dag-transactional-python-node.md#44-восстановление-без-гонки), продолжение внешнего caller — [§4.8](dag-transactional-python-node.md#48-восстановление-ожидающего-caller). [Дополнительные пробы §8](#8-влияние-режима-b-на-действующие-исполнения) уточняют пределы повторного использования.
+
+1. **Checkpoint на границах композиции.** Внешний DAG видит один восстанавливаемый шаг. Внутренние CALL и resume исполняются последовательно в одной task. Обычные вызовы сохраняют правила continuation и освобождения worker [§6.1 ТЗ](../../docs/tz_engine_node_context.md#L99). В смешанном execution все ветви учитывают резерв и условия остановки. Исключение для внутренних шагов ещё нужно согласовать в ТЗ.
+2. **Проверяемый инфраструктурный доступ.** [SqliteArtifactScope.bind](../../backend/app/db/repositories/sqlite/artifacts/access/artifactScope.py#L42) уже позволяет заимствовать scope. Реестр проверяет task, соединение, срок жизни и права чтения или записи. Для Capture остаётся доказать точную связь операции C с подготовкой L и доступом к writer. Передавать scope, соединение или writer в CALL запрещено.
+3. **Типизированные обязательные результаты.** Engine может учитывать фактические допущенные RETURN текущей попытки. Значение этих результатов для выбранной ветви определяет владелец операции. [NodeValidationContext](../../backend/app/application/engine/runtime/validation/nodeValidationContext.py#L15) содержит выход и адрес попытки, но не историю всех обязательных эффектов. Механизм удостоверения фактов для prepare_commit открыт. Дублировать типы CALL и описывать второй алгоритм маршрутизации оснований нет.
+4. **Идентичность и срок хранения.** [Проекция transaction_uid](dag-transactional-python-node.md#13-детерминированный-transaction_uid-и-повтор-операции) и [атомарный допуск](dag-transactional-python-node.md#43-атомарный-допуск-и-исход-попытки) сопоставлены с действующими идентификаторами ниже.
+5. **Конкурентный доступ.** Независимые композиции могут исполняться параллельно. Конфликты записи проверяют хранилище и домены. Сериализация SQLite не требует глобальной остановки DAG. Оснований вводить универсальные блокировки объектов в Engine пока нет.
+
+### Идентификаторы и границы их действия
+
+| Идентификатор | Проверенное назначение | Ограничение |
+|---|---|---|
+| ExecutionId, InvocationId, PlanInstanceId | [PlanInstance.bind](../../backend/app/application/engine/runtime/invocations/planInstance.py#L14) и [allocate](../../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L93) различают вызовы одного NodeId | Одно execution может содержать несколько транзакций. |
+| caller, caller_step, CallKey | [accept](../../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L244) сопоставляет повтор dispatch с предыдущим вводом и целью | Адрес одного перехода не покрывает всю композицию. |
+| [ExecutionIdentity.result_key](../../backend/app/dataModel/engine/dag/identity.py#L44) | Ключ результата — execution_id, invocation_id, attempt | Счётчик растёт и при resume. Кандидат для корреляции — зафиксированный адрес внешней попытки до первого внутреннего CALL. |
+| [Claim](../../backend/app/application/engine/contracts/invocation/executionStore.py#L30) | owner_id и fence различают поколения владельца execution | Один claim может охватывать несколько активных вызовов. |
+| transaction_uid, C, L, capture_uid | В [кандидате Capture](dag-transactional-python-node.md#31-что-именно-подтверждает-каждая-идентичность) это ключ допуска, устойчивая операция, подготовка и объект Source соответственно | [Проба с двумя соединениями](#7-проверки-после-третьего-ревью) показывает предел уникальности по одному UID. Условия смены адреса попытки определены в [§4.3](dag-transactional-python-node.md#43-атомарный-допуск-и-исход-попытки). |
+
+**Проверка app.ids.** [runtime_uid](../../backend/app/ids/deterministicIds.py#L136) использует uuid4. [entity_uid](../../backend/app/ids/deterministicIds.py#L73) требует world_uid и закрытый [UidKind](../../backend/app/ids/uidKind.py#L10). У общего контракта транзакций нет обязательного мира. [Нормализация](../../backend/app/ids/deterministicIds.py#L46) допускает совпадение представлений параметра `x="a|y=b"` и пары `x="a", y="b"`. Ограничение [EntityUid](../../backend/app/dataModel/identity/uid.py#L8) разрешает такие символы.
+
+**Выбор G0.** [§1.3](dag-transactional-python-node.md#13-детерминированный-transaction_uid-и-повтор-операции) задаёт новый общий UidKind.TRANSACTION и app.ids.transaction_uid. В памяти проверен существующий [state_fingerprint](../../backend/app/ids/deterministicIds.py#L168) на структуре из contract_id и отображения именованных параметров. Все шесть перестановок трёх ролей Capture дали одинаковый отпечаток. При смене контракта или каждого из UID по отдельности отпечаток менялся. Пример с разделителями дал разные отпечатки. Для будущей функции добавить проверки дубликатов имён до преобразования пар в отображение, некорректных типов, совместимой смены версии, операции без мира и канонического UUID. Нового тега и функции в коде пока нет.
+
+[Таблица dag_executions](../../backend/app/db/migrations/0001_initial.sql#L2144) адресуется по execution_id и хранит текущий checkpoint. Историческая проверка всех ранее выданных UID исключена из требований. Отдельный бессрочный журнал для этой цели не нужен. ExecutionIdentity остаётся адресом вызова. Проверить одновременный допуск, поздние результаты и восстановление корреляции с операцией после потери ACK.
+
+## 4. Пять препятствий для исполнения
+
+Все пять имеют приоритет P1 для G0. Это ограничения при соединении существующих механизмов. Приведённые примеры не означают нарушения контракта обычных CALL.
+
+| Граница | Наблюдение и последствие | Проверка для приёмки |
+|---|---|---|
+| Одна task | [Планировщик](../../backend/app/application/engine/runtime/dag/dagExecutor.py#L138) назначает task каждому шагу. [Ветка resume](../../backend/app/application/engine/runtime/dag/dagExecutor.py#L203) обходит PythonExecutor. Scope привязан к task | От begin до выхода включая все resume сохраняется один владелец. Обёртка одного execute и workers=1 недостаточны. |
+| Гарантированный откат | [NodeRunner](../../backend/app/application/engine/runtime/execution/nodeRunner.py#L179) возвращает отказ или отмену значением. [Контекст Publication](../../backend/app/db/repositories/sqlite/snapshotCore/commitScope.py#L51) при обычном выходе инициирует commit | Откатить запись при отказе, пропущенном шаге, отмене между CALL и ошибке до допуска commit. Следующий CALL для отката не требуется. См. опыт ниже. |
+| Владение и последний CAS | [SQLiteExecutionStore](../../backend/app/db/repositories/sqlite/dagExecutions/executionStore.py#L27) отвергает уже открытую транзакцию. Сохранение обновляет lease. Есть также [внешний heartbeat](../../backend/app/application/engine/runtime/invocations/recovery/executionRecovery.py#L68) | Предъявить условную проверку owner, fence, revision, lease и отсутствия stop в той же физической записи. При потере владения исключить commit. Независимые БД без общей границы такой гарантии не дают. |
+| Потеря ACK и отмена | [Драйвер](../../backend/app/db/repositories/sqlite/shared/transactions/transactionDriver.py#L21) дожидается ответа worker. [cancel_execution](../../backend/app/application/engine/runtime/invocations/interaction/executionInteraction.py#L102) сохраняет отмену всего графа. См. [наблюдаемые исходы Publication](#отмена-и-исход-команды-publication). | Проверить [восстановление §4.4](dag-transactional-python-node.md#44-восстановление-без-гонки) по [сквозному сценарию](dag-transactional-python-node.md#сквозная-проверка), включая число вызовов чтения. |
+| Изоляция checkpoint | [OwnedExecution](../../backend/app/application/engine/runtime/invocations/ownedExecution.py#L42) сохраняет [весь граф](../../backend/app/application/engine/runtime/invocations/checkpointCodec.py#L19). Промежуточные записи A могут попасть в save соседней B или в [сохранение при отмене](../../backend/app/application/engine/runtime/dag/lifecycle/sessionRecovery.py#L55) | При прерванной A сохранить B и восстановить граф. Сохранить результат B, исключить возобновление A с середины и публикацию предварительного O. |
+
+### Минимальная предлагаемая дельта
+
+Использовать существующий DAGExecutor и одну task на попытку композиции. Внутренние шаги и подтверждения хранить в памяти попытки отдельно от общего InvocationGraph.records. Проверить повторное использование begin, finish, event и PythonNodeExecutor для допустимых переходов. Прямой вызов штатного run_resumable для команд выхода ограничен потерей типа команды (§8). На внешней границе публиковать один подтверждённый результат.
+
+**Что ещё требуется доказать после уточнений.** Участники проверяют предусловия до своего эффекта при порядке, заданном кодом композиции. При Rollback владелец подтверждает допустимость конкретного O отдельно от физического отката. Для повтора сопоставить [подтверждения Engine и владельцев](dag-transactional-python-node.md#44-восстановление-без-гонки) с [исходом C по журналу Publication](publication-source-capture-transaction.md#исход-операции-после-барьера). Проверки только внутри одного execution не доказывают взаимное исключение по UID между процессами. См. [сценарии приёмки](dag-transactional-python-node.md#доказательства-и-недостающие-проверки).
+
+Отдельный scheduler, параллельная иерархия результатов, новый TransactionManager и второй реестр scope пока не обоснованы. Существующий порт владельца расположен в WorldSnapshot. Как подключить его без зависимости общего Engine от WorldSnapshot, ещё предстоит доказать.
+
+## 5. Проверенные примеры
+
+Диагностические опыты выполнены в памяти на основе [тестового Pipeline](../../backend/tests/dag_typing/invocations/test_world_calls.py#L138) и [сборки runtime](../../backend/tests/dag_typing/invocations/test_world_calls.py#L198). Они не входят в число штатных тестов. Процесс не завершался аварийно, прерывание имитировалось после записи checkpoint.
+
+| Опыт | Наблюдение |
+|---|---|
+| Обычный Pipeline | Возвращён count=5. Для одного parent зарегистрированы три попытки, включая resume. |
+| Неверный тип в Complete или незаявленная цель | Получены FAILED и TypeError соответственно. |
+| Ранний Complete корректного типа | SUCCEEDED без единого дочернего вызова. |
+| Сразу format с проверяемым входом 77 | SUCCEEDED с count=77 при пропущенном count. |
+| Ошибка или отмена в дочернем вызове, обработанная вызывающей нодой | Внешняя нода смогла вернуть успешный Complete. Обработанная ошибка сама по себе не запрещает завершение обычного графа. |
+| Три одновременных вызова Transform через CallGroup | Три разные task и три адреса call-1/transform, call-2/transform, call-3/transform. Родитель завершился успешно при статусах детей FAILED, CANCELLED и SUCCEEDED. |
+| Откат SQLite после сохранения count, повторный запуск с identity_required=False | Выполнился только format. Ответ count=5 при пустой таблице. |
+| То же с identity_required=True | RestoreFailure до повторного вызова. [Живые объекты](../../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L58) полезны в пределах попытки. [Восстановление незавершённого исполнения](../../backend/app/application/engine/runtime/invocations/recovery/executionRecovery.py#L47) в этом режиме запрещено. |
+
+### Опыт с физическим откатом
+
+Тестовая leaf вставляла одну строку в SQLite в памяти перед возвратом либо исключением. Вызов [DAGExecutor._invocation_step](../../backend/app/application/engine/runtime/dag/dagExecutor.py#L187) выполнялся в SqlitePublicationCommitStore.transaction. В первом проходе контекст завершался обычным выходом после получения StepEffect. Во втором проходе при отмене, ошибке или отсутствии Complete проба принудительно выходила из контекста исключением. После выхода проверялось число строк конкретной попытки.
+
+| Исход leaf | Обычный выход | Явный откат при неуспехе |
+|---|---:|---:|
+| Успех | 1 | 1 |
+| Объявленная ошибка | 1 | 0 |
+| CancelledError из leaf | 1 | 0 |
+| RuntimeError из leaf | 1 | 0 |
+
+Условие опыта применялось к одной leaf. Для композиции промежуточный CALL допустим, обычный Complete в качестве команды завершения запрещён. Перед физическим commit по команде Commit требуются подтверждение владельца и последний CAS. Опыт не проверял новые команды, повторную внешнюю отмену или потерю ACK.
+
+### Штатные проверки и граница вывода
+
+Прогон 2026-12-13 из `backend` через `.venv/Scripts/python.exe -B -m unittest`. Сервер не запускался.
+
+| Набор | Прошло |
+|---|---:|
+| Все модули `test_*.py` в [dag_typing](../../backend/tests/dag_typing/), включая [точные диагностики Pyright](../../backend/tests/dag_typing/integration/test_types.py#L59) | 432 |
+| [Права доступа](../../backend/tests/snapshotCore/lifecycle/test_capabilities.py), [контекст попытки](../../backend/tests/snapshotCore/contracts/test_attempt_context.py), [транзакция Publication](../../backend/tests/snapshotCore/storage/publication/test_attempt_transaction.py), [Time](../../backend/tests/time/test_write_chain_sqlite.py), [Lifecycle](../../backend/tests/lifecycle/test_time_lifecycle_write_chain.py) | 29 |
+| Примеры A–D из [чеклиста](../rules/review-checklist.mdc#L23) — инварианты PatchSet, ошибки Artifacts, типизация и агрегация ошибок, проверка вариантов контрактов | 66 |
+| **Итого отдельных тестов** | **527** |
+
+В первом прогоне dag_typing прошли 429 из 430 тестов. Создание временной SQLite было запрещено правами каталога. Повторный запуск этого теста и двух оставшихся тестов Pyright с доступом к временным файлам прошёл. Повтор учтён один раз.
+
+Существующие тесты подтверждают поведение проверенных маршрутов, типизацию и перенос ошибок в этих сценариях. Для приёмки G0 остаются открытыми сквозные I/O/E Capture, доступ к общей записи, удостоверение обязательных эффектов, защита от потери владельца, восстановление и вторая независимая композиция. В [правиле DAG](../rules/dag-generator-interface.mdc#L59) ещё указана прежняя базовая нода. Согласование источников и критерии дальнейшей проверки собраны в [§5 основного плана](dag-transactional-python-node.md#5-что-закрыть-до-решения-о-реализации).
+
+## 6. Проверка предложений второго раунда
+
+Пробы 2026-12-13 в памяти относятся к [кандидату §4.3–4.6](dag-transactional-python-node.md#43-атомарный-допуск-и-исход-попытки). Использованы Python с `-B`, SQLite в памяти и текущие классы приложения. Новых производственных методов, миграции и тестовых файлов нет.
+
+| Проба | Результат и ограничение |
+|---|---|
+| Два соединения к общей SQLite, действующая [таблица execution](../../backend/app/db/migrations/0001_initial.sql#L2144) и [SQLiteExecutionStore.claim](../../backend/app/db/repositories/sqlite/dagExecutions/executionStore.py#L76) | Второй владелец одного execution отклонён. Два разных execution с одинаковым содержимым blob оба получили claim. Просроченный по fence release отвергнут. Renew внутри открытой записи на том же соединении отклонён. Это проверка текущего кода, не нового UID |
+| Модель резерва, два соединения и упрощённые таблицы активных попыток и эффектов | Исключения после вставки и после обновления checkpoint откатили обе записи. Устаревшая revision также не оставила резерва. Активный дубликат заблокирован, другой UID допущен. Старое освобождение не затронуло новую A. Модель проверяла атомарность изменения двух строк, без полноценного blob, checksum и планировщика |
+| Гонка при восстановлении | При двух раздельных чтениях «C нет» и «A завершена» оба ответа оказались истинными, хотя между чтениями появился C. При проверке отсутствия C после завершения ответ уже отрицательный. При занятом writer барьер не прошёл. После закрытия A поздний условный commit с нулём обновлённых строк откатил пробный эффект |
+| Отдельная модель последнего CAS и повторное открытие сериализованного образа SQLite в памяти | По отдельности изменены revision, fence, owner, срок lease и статус остановки. Во всех пяти случаях ноль изменённых строк и отсутствие эффекта после отката. После commit видны маркер и эффект, после rollback и повторного барьера — закрытая A без нового эффекта. Повтор барьера не меняет исход. При наличии прежнего C и откате новой A различимы обе записи |
+| Текущие [ContractValidator](../../backend/app/application/engine/runtime/validation/contractValidator.py#L66) и [InvocationCoordinator.encode](../../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L85) | В пробной frozen-модели сериализатор преобразовал C в c. Подкласс ошибки восстановился базовым типом. Обе повторные сериализации дали тот же JSON, сравнение конкретных классов и полей выявило обе потери. Контрольный SourceCapture с пустыми mappings сохранился. Два упрощённых входа с разным числом refs прошли отдельно, сравнение с производителем выявило сокращение набора |
+
+**Не доказано пробами.** Реальное падение процесса и файловая SQLite, взаимное исключение разных процессов, отмена при ожидании worker, подтверждение очистки, доступ через заимствованную GuardedConnection, полный SourceCapturePreparation и сквозной wire всех вариантов. Для проверки нужны точки отказа перед каждым переходом и после физического завершения до ACK, включая сам барьер и снятие резерва. Проверить также подмену родителя, потерю Rb при тех же UID, старый RETURN с CaptureRetryAllowed и попытку закончить stop до разрешения A.
+
+## 7. Проверки после третьего ревью
+
+Пробы 2026-12-13 относятся к [§4.7–4.9](dag-transactional-python-node.md#47-защита-исходной-операции). Использованы Python с `-B`, текущие классы приложения и изолированные модели SQLite в памяти. Схема репозитория не менялась.
+
+| Граница | Воспроизведено | Проверенный предел предложения |
+|---|---|---|
+| Операция C | Два соединения. После rollback строки результата C остался резерв u1/A. При уникальности только UID и A запрос с u2/B и прежним C записал другой результат | Дополнительный UNIQUE по области и C отклонил B вместе с его checkpoint, пропустил другой C, сохранил защиту до и после замены A → A2. Позднее освобождение A изменило ноль строк |
+| Остальные писатели | В упрощённых таблицах использована проверка перед INSERT. В состоянии PENDING обычная запись с тем же C и попытка Capture без WRITING отклонены. Другая операция прошла | После rollback перехода в WRITING вновь виден PENDING. При успешном переходе видны результат и COMMITTED. Не проверялись реальные таблицы, триггеры проекта, старые клиенты и перенос диагностик |
+| Родитель | На [Pipeline](../../backend/tests/dag_typing/invocations/test_world_calls.py#L138) ожидающий родитель не готов. Замена CALL на том же шаге отвергнута. После обычного восстановления незаконченный ребёнок снова стал READY | В пробе с принудительным шагом k+1 штатный кодек сохранил два разных адреса. Результат второго CALL доступен на k+2, но первый ребёнок остался RUNNING. Это подтверждает необходимость отдельного завершения исходного ожидания. Событие и атомарное разрешение не реализованы |
+| Значение на restore | Тестовая frozen strict модель с зависящим от режима JSON-валидатором восстановила C как c. Контрактная проверка пропустила оба значения | Отпечаток от типизированной проекции исходного объекта совпал в исходном режиме и разошёлся в изменённом. Проверены различия слота, шага, класса и bool против int. Полная проекция всех типов и интеграция с checkpoint не проверялись |
+
+Обычный [state_fingerprint](../../backend/app/ids/deterministicIds.py#L168) на сырых данных теряет различия tuple и списка, целочисленного и строкового ключа JSON. Свидетельство §4.9 использует предварительно размеченную структуру. Проверка wire не заменяет сверку происхождения и исхода операции.
+
+## 8. Влияние режима B на действующие исполнения
+
+Наблюдения независимого ревью и адресных проб 2026-12-13. Использованы действующий код, тестовые модели и SQLite в памяти. Эти результаты обосновывают [проверки совместимости](dag-transactional-python-node.md#проверки-совместимости-режима-b). Реализация режима B отсутствует.
+
+| Участок | Что воспроизведено | Вывод для проверки |
+|---|---|---|
+| [Реестр](../../backend/app/application/engine/runtime/graphs/graphCompiler.py#L85) и [checkpoint](../../backend/app/application/engine/runtime/invocations/checkpointCodec.py#L38) | В тестовой Pipeline добавление неиспользуемой регистрации изменило реестр, восстановление отклонено. Строгая модель отвергла дополнительное поле даже со значением null | Проверить изоляцию регистраций и формата по режиму и версии, сохранить проверку равенства прежних реестров |
+| [Команда выхода](../../backend/app/application/engine/runtime/execution/nodeRunner.py#L64) | Тестовый подкласс Complete с намерением commit превратился в обычный Complete. Штатный finish принял предварительное значение | Типизированная команда должна дойти до проверки выхода без преждевременного успеха |
+| [Лимит](../../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L93) | При трёх занятых адресах из четырёх снижение лимита до трёх блокировало соседний CALL. После восстановления с лимитом четыре сосед занял последнее место. При отказе accept успел изменить continuation | Локального уменьшения лимита в памяти недостаточно. Проверить восстановление остатка и публикацию шага целиком |
+| [Ответ](../../backend/app/application/engine/runtime/dag/lifecycle/passExecution.py#L139) и [ввод](../../backend/app/application/engine/runtime/invocations/inputWaitCoordinator.py#L57) | В тесте с преобразованием регистра резолвер вернул C. Без stop intent повтор дал c, с intent уже первый ответ дал c. В отдельной пробе сериализатор с делением на десять привёл 71 и 72 к одной квитанции при одном request_id, потребитель получил 7 | Сравнивать с исходным экземпляром. Примеры не доказывают потерю данных у конкретной рабочей модели |
+| [Продление lease](../../backend/app/db/repositories/sqlite/dagExecutions/executionStore.py#L160) | На двух соединениях общей SQLite в памяти BEGIN IMMEDIATE одной операции блокировал renew независимого execution. После rollback продление прошло | См. [пробы с WAL](#файловая-sqlite-и-физический-выход). Влияние на другой процесс остаётся OPEN |
+
+### Тип шага и срок доступа
+
+**ACTUAL · 15.12.2026 · изолированные пробы.** Виртуальный модуль Pyright в строгом режиме использовал проектные [ResumablePythonNode](../../backend/app/application/engine/nodeTypes/resumablePythonNode.py#L21) и [NodeStep](../../backend/app/application/engine/contracts/invocation/nodeStep.py#L58). Для [кандидата §4.1](dag-transactional-python-node.md#41-граница-типа-и-допуска) с подклассами Complete сужение start/resume прошло. Возврат обычного Complete из суженного шага дал `reportReturnType`, независимый от NodeStep класс результата при переопределении start — `reportIncompatibleMethodOverride`. Обе команды прошли как результат обычного NodeStep. Отдельная проба объявления протокола attempt и обращения к ACK из finally прошла без диагностик. Реализацию адаптера и сквозную типизацию это не проверяет.
+
+В SQLite в памяти после выхода из [SqliteArtifactScope.bind](../../backend/app/db/repositories/sqlite/artifacts/access/artifactScope.py#L42) в той же task [registry.check](../../backend/app/db/repositories/sqlite/shared/capabilities/scopeRegistry.py#L43) принял сохранённые права записи и производного чтения. Оба были отвергнуты после выхода из общей транзакции. В этом сценарии срок доступа совпал со сроком транзакции. Для [одного CALL режима B](dag-transactional-python-node.md#одноразовый-допуск-участника) нужен более короткий срок.
+
+### Файловая SQLite и физический выход
+
+**ACTUAL · 15.12.2026.** Временный файл с WAL, один процесс, один event loop. [Publication](../../backend/app/db/repositories/sqlite/snapshotCore/commitScope.py#L33) удерживала запись с паузой 60 мс. Через второе соединение выполнялся renew того же либо другого execution. Время ниже измерено от начала паузы до физического выхода Publication. Измеренные значения не задают нормативов длительности.
+
+| Вариант | Выход Publication | Результат renew |
+|---|---|---|
+| Синхронный SQLiteExecutionStore, ожидание занятости 250 мс | 347–364 мс | SQLITE_BUSY в обоих сценариях. При нулевом ожидании ошибка возникала сразу. |
+| Тот же SQL продления через отдельный [GuardedConnection](../../backend/app/db/guardedConnection.py#L15) | 69–74 мс | Успех во всех шести прогонах после освобождения записи. Полный адаптер не испытывался. |
+
+При lease 1 с и ожидании занятости 1,2 с синхронный вызов задержал выход до 1,384 с. К моменту проверки внутри записи lease истекла. После выхода renew версии 2 восстановил её при прежних owner и fence.
+
+#### Отмена и исход команды Publication
+
+**ACTUAL · 15.12.2026.** В [тесте отмены во время COMMIT](../../backend/tests/snapshotCore/storage/publication/test_atomicity.py#L285) отмена поступила, пока SQLite выполняла команду. После завершения команды [контекст Publication](../../backend/app/db/repositories/sqlite/snapshotCore/commitScope.py#L70) передал вызывающему `CancelledError`, а журнал операции `tick` содержал `COMMITTED`. [Отмена во время ROLLBACK](../../backend/tests/snapshotCore/storage/publication/test_atomicity.py#L318) также привела к `CancelledError`, но сохранилось прежнее состояние мира и в журнале не было итогового результата `tick`.
+
+**Модель выхода.** В отдельной пробе использованы реальный контекст Publication, модель условного обновления строки попытки и контрольная вставка. При отмене в добавленном ожидании после успешного CAS запись откатилась. Без промежуточного ожидания при той же постановке отмены запись зафиксировалась. В обоих случаях вызывающий получил CancelledError. При имитации потери ACK после COMMIT и после ROLLBACK возникал UnknownCommitOutcome. Новое соединение увидело строку только после COMMIT. Это проверка границы драйвера, без реализации режима B и журнала Capture.
+
+**Граница проверки.** 15.12.2026 прошли оба теста отмены, тесты потери подтверждения [COMMIT](../../backend/tests/snapshotCore/storage/publication/test_atomicity.py#L196) и [ROLLBACK](../../backend/tests/snapshotCore/storage/publication/test_atomicity.py#L240), [удержания lease до завершения отмены](../../backend/tests/dag_typing/invocations/test_world_calls.py#L587) и [повтора после сбоя до checkpoint](../../backend/tests/dag_typing/invocations/test_world_calls.py#L1201). Эти шесть тестов проверяют действующие механизмы по отдельности. Проверка их совместной работы в режиме B остаётся [OPEN](dag-transactional-python-node.md#сквозная-проверка).
+
+## 9. Повторный вход и конкурентная отмена
+
+Наблюдения на действующем Engine в памяти 2026-12-13. [Решение о допуске](dag-transactional-python-node.md#411-закрепление-режима-и-проверка-декларации) и [обработка отмены](dag-transactional-python-node.md#412-отмена-ожидающего-ребёнка-в-режиме-b) описаны в основном плане. Реализация режима B этими пробами не проверялась.
+
+| Граница | Проверенное поведение |
+|---|---|
+| [Повторный run](../../backend/app/application/engine/runtime/dag/lifecycle/executionAdmission.py#L61) | При прежнем execution_id и новом плане без invocation_root второй Engine дошёл до apply_effects и вернул другой успех. Сохранённый граф остался WAITING_INPUT с revision 12. Воспроизведено в независимом ревью при identity_required=False без stop intent. |
+| [SQLiteExecutionStore.create](../../backend/app/db/repositories/sqlite/dagExecutions/executionStore.py#L44) и [MemoryExecutionStore.create](../../backend/app/application/engine/runtime/invocations/memoryExecutionStore.py#L27) | Два последовательных вызова с одним ID и разными байтами вернули None. При повторном чтении в обоих хранилищах осталась первая запись с revision 0. Проверена семантика create при совпадении ключа. Гонка двух процессов остаётся OPEN. |
+| [Реестр и CALL](../../backend/app/application/engine/runtime/invocations/checkpointCodec.py#L35) | В тестовой Pipeline после dispatch count при прежних идентификаторах и версиях исключили будущий format из разрешённых целей. Равенство реестров сохранилось, decode принял граф. При исключении уже сохранённого count тот же decode отклонил граф. |
+| [Отмена ребёнка](../../backend/app/db/repositories/sqlite/dagExecutions/executionStore.py#L138) | В независимой пробе отмена изменила revision с 12 до 13 при прежнем fence 2. После resume получен cancelled/count=4. [Преобразование checkpoint](../../backend/app/application/engine/contracts/invocation/executionStore.py#L59) со старой строгой моделью отвергло дополнительное поле recovery даже со значением null. |
+
+## 10. Влияние допуска и остановки на Engine
+
+Основание — [§4.13](dag-transactional-python-node.md#413-допуск-ввода-и-отмены-до-первой-записи) и [§4.14](dag-transactional-python-node.md#414-остановка-и-выдача-ответа-без-рабочего-плана). Ниже указаны точки интеграции и цена для режима B. Обязательность изменения каждого перечисленного класса отдельно не установлена.
+
+| Граница | Действующий механизм и необходимая проверка | Влияние на обычный путь |
+|---|---|---|
+| [DAGEngine](../../backend/app/application/engine/runtime/dagEngine.py#L74) и [ExecutionInteraction](../../backend/app/application/engine/runtime/invocations/interaction/executionInteraction.py#L39) | Для активного B переиспользовать проверку заголовка, владельца и плана. До мутации сравнить полную декларацию с сохранённой. После claim или конфликта повторно проверить актуальность. Закрыть все четыре входа одним правилом. Возможна дополнительная компиляция и проверка отпечатка при вводе. | Сохранить публичные сигнатуры, права владельца и правила квитанций. Не переносить проверку всех деклараций в обычный InputWaitCoordinator. |
+| [ExecutionStore](../../backend/app/application/engine/contracts/invocation/executionStore.py#L69), [SQLite](../../backend/app/db/repositories/sqlite/dagExecutions/executionStore.py#L76) и [memory](../../backend/app/application/engine/runtime/invocations/memoryExecutionStore.py#L33) | Текущий claim меняет fence без ожидаемой revision. Повторное чтение после захвата не устраняет уже совершённую запись. Для B доказать атомарную проверку версии и отсутствия intent при рабочем захвате. Сохранить право отдельного владельца восстановления на захват при intent. Конкуренция может увеличить число повторных чтений. | Глобальный запрет claim при intent нарушил бы F2. Действующие CAS отмены и правила lease обычных графов сохранить. Не вводить новую очередь и общий запрет отмены. |
+| [ExecutionRecovery](../../backend/app/application/engine/runtime/invocations/recovery/executionRecovery.py#L114), [заголовок](../../backend/app/application/engine/runtime/invocations/recovery/checkpointHeader.py#L10) и [terminal replay](../../backend/app/application/engine/runtime/invocations/recovery/terminalReplay.py#L10) | Использовать ветви intent и finalized до проверки рабочего маршрута. Для выдачи B нужны устойчивые данные контракта и свидетельство, доступные без нод. Проверить также чтение результата победителя при конфликте claim. | Сохранить F2/F4, тип ExecutionStopIntent и протокол Pack. Повтор готового ответа обходится без нового claim. Изменение формата обычного checkpoint не требуется для этих проверок. |
+| Планировщик и исполнители | Изменение касается допуска, записи checkpoint и повторной выдачи. Проверить влияние повторных сверок на время ввода, отмены, объём записи и оставшуюся lease. Сравнить с исходной версией на тех же данных. | Новых оснований менять scheduler, workers, allocate, обычный CALL или Snapshot, Time и Lifecycle эти три замечания не дают. |
+
+**Проверки 2026-12-13.** Действующий Engine, Python с -B и SQLite в памяти на схеме 0001_initial.sql. Каждая операция ввода и отмены проверена на отдельном execution. В тестовой Pipeline после ожидания убран будущий FORMAT при неизменных версиях и равном реестре. Пары ниже обозначают (revision, fence).
+
+| Проба | Наблюдение |
+|---|---|
+| accept_input и resume_input | Из (6, 1) получены (7, 2) и (11, 3) соответственно. В обоих случаях ввод принят. Во втором случае TypeError об отсутствующей цели CALL возник уже после записи. |
+| cancel_waiting_child и cancel_execution | Из (6, 1) получены (7, 1) и (7, 2) соответственно. Проверки только в ExecutionAdmission не охватывают эти записи. |
+| Повтор отмены в AskAndFormat | До остановки и после ответа без intent повтор успешен без новой записи. При intent и после finalized получен InputConflict без изменения checkpoint. Проверены оба значения enable_stop_intent. |
+| Остановка с COMPLETED | При запрещённых compile и CheckpointCodec.restore тестовый Pack подтвердил CLOSED после имитации потери ответа close. Неподходящий тип ответа привёл к RestoreFailure при уже сохранённой final_revision 23. Совместимый повтор без claim вернул cancelled/count=4. Вызов close был один. |
+| Остановка с FAILED | После отмены execution обращение чужой сессии получило PermissionError без вызова close. При запрещённых compile и CheckpointCodec.restore исходная сессия завершила остановку через run. Повтор через resume без claim вернул тот же Failed с диагностикой execution cancelled. Вызов close был один. |
+
+Пробы проверяют действующую семантику и места возможных регрессий. Условный claim B, его формат, файловая конкуренция и затраты режима B остаются предметом приёмки.
+
+### Смена исполнителя и общая отмена
+
+В SQLite в памяти на действующем AskAndFormat первый экземпляр остановлен на Waiting. Второй принял тот же корректный ввод через resume_input. В таблице указано фактическое поведение текущего Engine с тестовым Pack. Целевые правила B заданы в [§4.11](dag-transactional-python-node.md#411-закрепление-режима-и-проверка-декларации).
+
+| При запуске | При возобновлении | Наблюдение |
+|---|---|---|
+| Pack | Без Pack, флаг выключен | Нет intent и finalized, close не вызван |
+| Pack | Без Pack, флаг включён | Есть intent, нет finalized и close |
+| Без Pack, флаг выключен | Pack | Есть intent и finalized, один close |
+| Pack | Pack | Есть intent и finalized, один close |
+| Без Pack, флаг выключен | Без Pack, флаг выключен | Нет intent и finalized, close не вызван |
+
+**Влияние на Engine.** [DAGEngine](../../backend/app/application/engine/runtime/dagEngine.py#L45) вычисляет stop_enabled для экземпляра. Для B до допуска проверить возможности исполнителя и применять закреплённую политику конкретного execution на всех проходах и при восстановлении. Переключение общего флага у работающего экземпляра может затронуть соседние исполнения. В checkpoint B нужны устойчивые сведения об обязательствах и принятой общей отмене. Представление и проверка совместимости остаются OPEN.
+
+**Граница повторного использования.** В отдельных пробах до ввода и после его принятия обычный cancel_execution оставил повтор общей отмены без новой записи. Поздний ввод, повтор квитанции и отмена ребёнка дали InputConflict. [InputWaitCoordinator.accept](../../backend/app/application/engine/runtime/invocations/inputWaitCoordinator.py#L61) уже проверяет graph.cancellation. В B до разрешения A это правило требуется и для [принятого запроса общей отмены](dag-transactional-python-node.md#413-допуск-ввода-и-отмены-до-первой-записи), когда окончательное закрытие графа ещё запрещено. Проверить этот запрос при допуске ввода, старта и commit, сохранив возможность чтения исхода и очистки. Новая очередь, изменение стандартных CALL и перенос транзакционной логики в общий обработчик ввода этими пробами не обоснованы.

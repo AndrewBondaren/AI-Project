@@ -7,6 +7,9 @@ from app.application.engine.contracts.invocation.inputWait import InputReceived,
 from app.dataModel.engine.dag.identity import CallKey, WaitId
 from typing import Never
 from typing import assert_type
+from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
+from app.dataModel.engine.dag.invocations.record import InvocationRecord
+from app.application.engine.contracts.invocation.resumeEvent import ReturnedCall
 from app.application.engine.contracts.executionBindings import ExecutionResult
 
 from app.dataModel.engine.dag.errors.nodeError import NodeError
@@ -326,3 +329,20 @@ def typed_return(results: CallResults, target: CallTarget[NodeInput, LeafOutput,
         assert_type(result.error, TestNodeError)
     if isinstance(result, CallSuccess):
         assert_type(result.output, LeafOutput)
+
+
+def typed_invocation_payload(coordinator: InvocationCoordinator, record: InvocationRecord,
+                             catalog: DAGContext, target: CallTarget[NodeInput, LeafOutput, TestNodeError],
+                             contract: NodeContract[NodeInput, LeafOutput, TestNodeError]) -> None:
+    assert_type(coordinator.payload(record, "input", "{}", NodeInput), NodeInput)
+    assert_type(coordinator.payload(record, "terminal", "{}", LeafOutput), LeafOutput)
+    error = coordinator.payload(record, "terminal", "{}", target.error_types[0])
+    assert_type(error, TestNodeError)
+    failure = CallFailure(error)
+    assert_type(failure, CallFailure[TestNodeError])
+    event = CallResults((ReturnedCall(CallKey("typed"), target, failure),))
+    result = event.get(CallKey("typed"), target)
+    if isinstance(result, CallFailure):
+        assert_type(result.error, TestNodeError)
+        assert_type(catalog.close_error(record.identity(), result.error, contract), None)
+    assert_type(catalog.node_error(record.node_id, contract), TestNodeError | None)

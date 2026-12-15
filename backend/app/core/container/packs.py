@@ -153,6 +153,7 @@ class PacksWiring:
         return cache
 
     def world_pack_reader_for(self, world: World) -> WorldPackReader:
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Retire world-path wiring when consumers use pinned reads.
         return WorldPackReader(self.world_pack_paths_for(world))
 
     def world_pack_paths(self, world_uid: str) -> WorldPackPaths:
@@ -166,4 +167,5 @@ class PacksWiring:
         )
 
     def world_pack_reader(self, world_uid: str) -> WorldPackReader:
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Retire UID-path wiring when consumers use pinned reads.
         return WorldPackReader(self.world_pack_paths(world_uid))

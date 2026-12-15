@@ -2,12 +2,14 @@
 
 ## 1. Структура
 
+Это иерархия внутренних вычислений [единого домена Locations](tz_locations.md#граница-домена-locations). Самостоятельные публичные операции запускает DAG.
+
 ```
 SettlementAssembler
     └── DistrictAssembler
             └── StructureAreaAssembler
-                    └── BuildingAssembler                  # здание целиком: контекст + оркестрация
-                            └── домен structure           # геометрия: geometry / foundation / roof (interior = наполнение, другой слой)
+                    └── BuildingAssembler                  # здание целиком: контекст и локальная сборка
+                            └── подсистема structure           # геометрия: geometry / foundation / roof (interior = наполнение, другой слой)
                                     └── StructureInteriorAssembler
 ```
 
@@ -73,8 +75,8 @@ SettlementAssembler
 **Подробнее:** [tz_building_generator.md](tz_building_generator.md) — раздел 11 (BuildingAssembler, StructureContext)
 
 ### BuildingAssembler
-**Знает:** всё об **одном здании**: `BuildingBodyTemplate` (envelope: тип основания/крыши, материалы, porch), `StructureTemplate` (уже резолвнутая ссылка `body.structure`), `StructureContext` (runtime: `facing`, `ground_z`, `building_band`), terrain_cells  
-**Делает:** владеет контекстом здания и **управляет** его сборкой — сам ничего не строит, три вызова в домен `structure`:
+**Знает:** всё об **одном здании**: `BuildingBodyTemplate` (envelope: тип основания/крыши, материалы, porch), `StructureTemplate` (уже резолвнутая ссылка `body.structure`), `StructureContext` (runtime: `facing`, `ground_z`, `location_ctx`), terrain_cells
+**Делает:** владеет контекстом здания и **управляет** его сборкой — сам ничего не строит, три внутренних вычисления в подсистеме `structure`:
 - геометрия здания (комнаты, стены, проходы, лестницы) → поддомен **structure / geometry** (`StructureGeneratorService`)
 - фундамент + крыльцо/ступени → поддомен **structure / foundation** (`FoundationBuilder`)
 - крыша → поддомен **structure / roof** (`RoofBuilder`)
@@ -84,14 +86,14 @@ SettlementAssembler
 **Может быть вызван вне иерархии** — для кораблей, данжей и других структур, способных к перемещению (`is_mobile=true`).  
 **Подробнее:** [tz_building_generator.md](tz_building_generator.md) — раздел 11
 
-### Домен `structure` — геометрия здания (три поддомена)
-Домен производит **клетки и объекты геометрии** по заданию `BuildingAssembler`; ни один поддомен не знает ни участок, ни другие поддомены.
+### Подсистема `structure` — геометрия здания (три поддомена)
+Подсистема производит **клетки и объекты геометрии** по заданию `BuildingAssembler`; ни один поддомен не знает ни участок, ни другие поддомены.
 
 **Не путать:** поддомен `geometry` (комнаты как геометрия) ≠ `interior` — наполнение интерьера (мебель, предметы) делает `StructureInteriorAssembler`, отдельный слой ниже.
 
 | Поддомен | Код | Вход | Выход |
 |---|---|---|---|
-| geometry | `StructureGeneratorService.generate_from_template` | `StructureTemplate`, `facing`, `building_band`, `ground_z`, `foundation_depth` | геометрия: комнаты (`NamedLocation`), стены, проходы, wall_openings, лестницы — `StructureLayout`. Раскладка в SOUTH-фрейме шаблона, затем rigid-body поворот под `facing` **до** эмиссии |
+| geometry | `StructureGeneratorService.generate_from_template` | `StructureTemplate`, `facing`, `ctx`, `ground_z`, `foundation_depth` | геометрия: комнаты (`NamedLocation`), стены, проходы, wall_openings, лестницы — `StructureLayout`. Раскладка в SOUTH-фрейме шаблона, затем rigid-body поворот под `facing` после расчёта клеток и переходов |
 | foundation | `FoundationBuilder` (`structure/foundation/`) | `StructureContext`, terrain surface, `ground_z`, клетки geometry | клетки фундамента / крыльца; v1-типы §6.7 |
 | roof | `RoofBuilder` (`structure/roof/`, `gableRoof.py`) | `StructureContext`, `ground_z`, клетки geometry | клетки крыши; v1-типы §6.7 |
 
@@ -174,13 +176,13 @@ class StructureContext:
     porch_material:      str | None = None # fallback: building.parent_floor_material
     porch_has_roof:      bool = False      # навес над крыльцом
     ground_z:            int | None = None # None → building.map_z
-    building_band:       str | None = None # economic tier band участка (PlotLayoutTemplate.economic_tier_band); None → tier мира
+    location_ctx:        LocationContext | None = None
 ```
 
 `facing` пробрасывается из `AreaSlot.facing` через `StructureAreaAssembler._derive_context`.
 `None` означает что шаблон сам определяет расположение входа (для изолированных структур без улицы) — генератор оставляет SOUTH-фрейм.
 
-`StructureContext` не хранится в `StructureTemplate` — тот описывает только геометрию. Envelope-поля (`foundation_*`, `roof_*`, `porch_*`) — это поля `BuildingBodyTemplate` участка; runtime-поля (`facing`, `ground_z`, `building_band`) — из `AreaSlot` / `PlotLayoutTemplate` / посадки.
+`StructureContext` не хранится в `StructureTemplate` — тот описывает только геометрию. Envelope-поля (`foundation_*`, `roof_*`, `porch_*`) — это поля `BuildingBodyTemplate` участка; runtime-поля (`facing`, `ground_z`, `location_ctx`) — из посадки и контекста локации.
 Источник сборки: `StructureAreaAssembler._derive_context(body, slot, building)` (city-пайплайн) или ручной выбор в UI.
 
 ---
@@ -259,50 +261,12 @@ basement:    z = -5, -4, -3    (ниже фундамента)
 
 ### 6.5 Интерфейс BuildingAssembler
 
-Контракт ABC `BaseBuildingAssembler`; ниже — реализация kind `building` (`BuildingAssembler`). Остальные kind (`ruins`, `vastHull`, `resourceExtraction`) обязаны принимать ту же сигнатуру.
+Действующий внутренний интерфейс для kind `building` реализует [BuildingAssembler.assemble](../backend/app/application/worldData/generators/assemblers/buildingAssembler/buildingAssembler.py#L65) по контракту `BaseBuildingAssembler`. Остальные kind (`ruins`, `vastHull`, `resourceExtraction`) обязаны принимать ту же сигнатуру. Описание фиксирует поведение для проверки переноса в DAG. Оно не разрешает использовать assembler как публичный оркестратор.
 
-```python
-@ASSEMBLER_REGISTRY.register("building")
-class BuildingAssembler(BaseBuildingAssembler):
-
-    def assemble(
-        self,
-        world:         World,
-        building:      NamedLocation,
-        body:          BuildingBodyTemplate,   # envelope: foundation/roof/материалы/porch
-        structure:     StructureTemplate,      # резолвнутая body.structure — резолвит caller (area)
-        context:       StructureContext,       # runtime: facing, ground_z, building_band
-        terrain_cells: list[MapCell] | None = None,
-    ) -> StructureLayout:
-        ground_z        = context.ground_z if context.ground_z is not None else building.map_z
-        terrain_surface = _build_terrain_surface(terrain_cells) if terrain_cells else {}
-        fd              = context.foundation_depth if context.foundation_type != "none" else 0
-
-        layout = StructureGeneratorService().generate_from_template(
-            world, building, structure,
-            ground_z=ground_z,
-            foundation_depth=fd,
-            facing=context.facing,
-            building_band=context.building_band,
-        )
-
-        # Работаем с dict для корректной перезаписи (staircase > foundation > roof)
-        cells: dict[tuple, MapCell] = {(c.x, c.y, c.z): c for c in layout.cells}
-
-        if context.foundation_type != "none":
-            for cell in FoundationBuilder(world, building, context, terrain_surface, ground_z).build(layout):
-                if (cell.x, cell.y, cell.z) not in cells:   # staircase-ячейки не перезаписываются
-                    cells[(cell.x, cell.y, cell.z)] = cell
-
-        if context.roof_type != "none":
-            for cell in RoofBuilder(world, building, context, ground_z).build(layout):
-                cells[(cell.x, cell.y, cell.z)] = cell       # крыша всегда поверх
-
-        layout.cells = list(cells.values())
-        return layout
-```
-
-**Приоритет перезаписи:** staircase (из генератора) > foundation > terrain. Крыша не конфликтует — всегда выше.
+1. Входы — `world`, `building`, `body`, разрешённый `structure`, `context` и необязательные `terrain_cells`. Параметры оболочки берутся из `body`. Высота — `context.ground_z`, при отсутствии — `building.map_z`. Глубина равна нулю при отключённом фундаменте, иначе используется `context.foundation_depth`.
+2. `StructureGeneratorService.generate_from_template` получает world, building, structure, рассчитанные `ground_z`, `foundation_depth` и `ctx` из `context.location_ctx` либо `empty_location_chain(world, ScopeLevel.BUILDING)`. Отдельные аргументы `building_band` и `facing` в этом вызове отсутствуют.
+3. [attach_envelope](../backend/app/application/worldData/generators/assemblers/buildingAssembler/buildingAssembler.py#L38) использует `column_surface(terrain_cells)`. Сначала учитываются исходные клетки, затем при соответствующем типе фундамент и последней крыша. Оба builder получают исходные `layout.cells`. Фундамент заполняет свободные координаты, крыша записывает по ключу `(x, y, z)` с заменой. Результат — `StructureLayout` без дублей по координатам.
+4. Решение пользователя от 2026-12-14. Стены, фундамент и крыша — внутренние вычисления одной операции геометрии Locations. Условия наличия и выбор формы задают состав геометрии. Отдельных DAG-вызовов и публичных пайплайнов для этих вычислений нет. Выбор и запуск самостоятельных операций принадлежат DAG.
 
 ---
 
@@ -311,7 +275,7 @@ class BuildingAssembler(BaseBuildingAssembler):
 ```
 structure/
   structureContext.py          # StructureContext dataclass
-  structureAssembler.py        # Оркестратор
+  structureAssembler.py        # историческая схема до переноса управления в DAG
   foundation/
     foundationBuilder.py       # Диспатч по foundation_type; вычисляет gap[x,y]
   roof/
@@ -351,8 +315,8 @@ def generate_from_template(
     *,
     ground_z:         int | None = None,
     foundation_depth: int        = 0,
+    ctx:              LocationContext | None = None,
     facing:           Facing | None = None,     # None/SOUTH → фрейм шаблона; иначе поворот перед эмиссией
-    building_band:    str | None = None,        # → TierResolver.resolve(building_band=…)
 ) -> StructureLayout: ...
 ```
 
@@ -361,8 +325,8 @@ def generate_from_template(
 2. `_compute_level_z`: для `z_offset < 0` вычитать `foundation_depth`
 3. `place_wall_openings(... ground_z=ground_z)` — `level.z < ground_z`
 4. `StaircaseTunnelOrchestrator(... ground_z=ground_z)` — `level.z >= ground_z`
-5. После раскладки (`layoutEngine`) и до эмиссии `NamedLocation`/клеток/passages — `rotate_instances(rooms, shafts, facing)`: rigid-body поворот вокруг origin входной комнаты, стена главного входа → `facing`, `width↔depth` при 90°/270° (building §8.6)
-6. `building_band` подставляется в каждый `TierResolver.resolve(...)` сервиса; сам сервис band не выводит (нет доступа к участку)
+5. После `_post_process` при заданном `facing` сервис применяет `entry_orientation` к клеткам, переходам и комнатам до выдачи результата.
+6. При отсутствии `ctx` сервис использует `debug_building_context(world, building)`. Передача контекста при сборке здания описана в §6.5.
 
 Сервис **не** принимает `dict` и **не** разворачивает участок (`coerce_building_layout`/`interior_of` удалены): bare JSON валидируется `StructureTemplate.model_validate` у caller.
 
@@ -615,7 +579,7 @@ generators/assemblers/
     vastHullAssembler.py
     structureContext.py               # входной контракт (от StructureAreaAssembler)
 
-generators/structure/                 # домен structure — геометрия, три поддомена
+generators/structure/                 # подсистема structure — геометрия, три поддомена
   structureGeneratorService.py        # geometry (не interior — наполнение это StructureInteriorAssembler)
   foundation/foundationBuilder.py     # foundation
   roof/roofBuilder.py, gableRoof.py   # roof

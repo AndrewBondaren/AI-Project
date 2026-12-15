@@ -72,7 +72,7 @@ class InvocationCoordinator:
     def clear_live(self) -> None:
         self._live.clear()
 
-    def payload(self, record: InvocationRecord, slot: str, wire: str, expected: type[BaseModel]) -> BaseModel:
+    def payload[T: BaseModel](self, record: InvocationRecord, slot: str, wire: str, expected: type[T]) -> T:
         if self.graph.identity_required:
             saved = self._live.get((record.invocation_id, slot))
             if (saved is None or saved[0] != wire or not isinstance(saved[1], expected) or

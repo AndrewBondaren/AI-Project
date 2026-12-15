@@ -71,6 +71,7 @@ def prepare_fine_tile(
     fine_bbox = ColumnRect(x_min=tile_bbox.x_min, x_max=tile_bbox.x_max,
                            y_min=tile_bbox.y_min, y_max=tile_bbox.y_max)
     location_pairs = territory_volumes_by_location(world, locations)
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Use pinned L0 parent light when preparing the fine tile.
     reader = WorldPackReader(writer.paths)
     parent = require_parent_light(
         world.world_uid,

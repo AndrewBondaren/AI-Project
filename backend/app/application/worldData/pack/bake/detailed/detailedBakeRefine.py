@@ -66,6 +66,7 @@ async def refine_detailed_tiles(
 ) -> DetailedRefineAggregate:
     """Require L0 parent light per tile, then refine every rect of the plan."""
     tile_macro = map_cell_fine_span(world)
+    # LEGACY REMOVE(SP-P-V1-REMOVE/V1-06) Check pinned L0 parent light for each detailed bake tile.
     reader = WorldPackReader(writer.paths)
     cache = writer.parent_light_cache
     for gx, gy in plan.tiles:

@@ -1,10 +1,10 @@
 # Pack DAG — семейства, ноды и публичные методы
 
-## Статус и граница — 2026-12-12
+## Статус и граница — 2026-12-13
 
 Пользователь согласовал представленную схему локального Pack-ядра и поручил сохранить диаграммы со ссылками из плана и ТЗ. Основание: обсуждение в чате Pack DAG integration `01a26ac8-dab6-7b50-ab55-c6a83da93c7a`, ответ «Хорошо, сохрани эти диаграммы и оставь ссылкой в плане и тз».
 
-Здесь зафиксировано сопоставление двух семейств и 14 operation-нод с существующими публичными методами Pack. Это согласование схемы, не полная приёмка implementation-плана, POJO, регистраций, lifecycle или разрешение писать код. Для каждой операции остаётся обязательной отдельная точная карточка Input/Output/Error, CALL/restore и готовности owning метода.
+Согласование 2026-12-12 относилось к исходному составу 3 read + 11 write. По уточнению пользователя 2026-12-13 прямой переход Pack → Artifacts запрещён. Старая cold-ветка снята с реализации. [Изменённая граница чтения](gen-dag-cache-pack-source-families.md#pack-read-cutover) требует совместной приёмки. Число read-нод пока открыто. Схема 11 write сохраняется.
 
 Источники: [план семейств](gen-dag-cache-pack-source-families.md), [ТЗ World Pack](../../docs/tz_world_pack_storage.md), [порядок Pack writes](pack-write-order-trace.md), [актуальные owning уточнения](pack-staging-owning-contract-delta.md).
 
@@ -15,44 +15,42 @@
 - Результат или ошибка возвращается через operation-ноду и завершённый CALL к ноде семейства.
 - `read_pack` и `write_pack` не вызывают Pack напрямую. Вызов чужого `node.execute`, перенос доменных алгоритмов в DAG и прямой Pack → Source запрещены.
 
+<a id="pack-read-boundary"></a>
+
 ## Семейство чтения
 
-Публичный владелец — существующий [PinnedManifestReader](../../backend/app/application/worldData/pack/read/pinnedManifestReader.py). Owning POJO — [pinnedManifest.py](../../backend/app/dataModel/worldPack/read/pinnedManifest.py).
+Карта показывает роли и возврат данных через Engine. Пунктиром обозначены предложенные вызовы без назначенных NodeId. Вход — одна явная команда. Получение адреса показано отдельно. Выбор Cache hit/miss и автоматический запуск resolve здесь не назначаются.
 
 ```mermaid
 flowchart LR
-    subgraph DAG["DAG — семейство чтения"]
-        R["read_pack"]
-        R1["resolve_pack_manifest"]
-        R2["read_verified_pack_manifest"]
-        R3["admit_cached_pack_manifest"]
-
-        R -->|"Engine CALL"| R1
-        R -->|"Engine CALL"| R2
-        R -->|"Engine CALL"| R3
-    end
-
-    subgraph PACK["Pack — PinnedManifestReader"]
-        M1["resolve(ManifestPinRead)<br/>→ ManifestAddress или ManifestReadRefusal"]
-        M2["read_verified(ManifestStorageRead)<br/>→ VerifiedManifestBytes или ManifestReadRefusal"]
-        M3["admit_cached(ManifestCachedRead)<br/>→ VerifiedManifestBytes или ManifestReadRefusal"]
-    end
-
-    R1 -->|"Public call"| M1
-    R2 -->|"Public call"| M2
-    R3 -->|"Public call"| M3
+    R["read_pack · одна команда"]
+    R -->|"CALL · адрес"| R1["resolve_pack_manifest"]
+    R1 -->|"Public call"| M1["Pack · PinnedManifestReader.resolve"]
+    M1 -->|"через leaf и возврат CALL"| A["Адрес либо отказ Pack"]
+    R -->|"CALL · готовый hit"| R3["admit_cached_pack_manifest"]
+    R3 -->|"Public call"| M3["Pack · PinnedManifestReader.admit_cached"]
+    M3 -->|"через leaf и возврат CALL"| B["Допущенные bytes либо отказ Pack"]
+    R -.->|"cold · только после проверки адреса и pin"| F["Engine CALL · семейство Artifacts"]
+    F -.->|"CALL"| L["Операция чтения Artifacts"]
+    L -.->|"Public call"| V["Artifacts · ArtifactReadOpenPipeline.read_verified · проект"]
+    V -->|"возврат через leaf и семейство"| C["read_pack · продолжение"]
+    C -->|"отказ или ошибка"| X["Остановка с исходной причиной"]
+    C -.->|"CALL · только при успехе"| P["Операция допуска Pack"]
+    P -.->|"Public call"| M["Pack · публичный метод для готовых bytes · OPEN"]
+    M -->|"через leaf и возврат CALL"| B
 ```
 
 | Нода | Ответственность |
 |---|---|
-| `read_pack` | Принять одну типизированную команду, вызвать соответствующую leaf через Engine CALL и вернуть результат. Minimal one-command profile предложен для согласования; `all` остаётся отдельным OPEN и не входит в LOCAL14. |
+| `read_pack` | Вести последовательность CALL выбранной команды, проверять корреляцию возвратов и останавливаться на отказе. Не вычислять ключ, не читать storage, не выполнять admission. `all` вне LOCAL14 |
 | `resolve_pack_manifest` | Передать `ManifestPinRead` в `resolve`; вернуть адрес manifest и cache key либо owning refusal. Содержимое manifest не читает. |
-| `read_verified_pack_manifest` | Передать pin и адрес в `read_verified`; вернуть проверенные bytes либо refusal. Guard, физическое чтение и admission выполняет Pack. |
+| Семейство и операция Artifacts, OPEN | Через Engine вызвать операцию Artifacts. Только её leaf обращается к [предложенному публичному read_verified](artifacts-public-staging-dag.md#L406). Artifacts защищает физическое чтение, сверяет descriptor, лимит, размер и digest. Результат содержит исходный запрос и bytes |
+| Допуск Pack, OPEN | Передать pin, адрес и полученный результат одному публичному методу Pack. Pack сверяет связь с исходным запросом, декодирует manifest и проверяет его семантику. Вернуть `VerifiedManifestBytes` либо `ManifestReadRefusal` без повторного IO |
 | `admit_cached_pack_manifest` | Передать pin, адрес и готовую cache entry в `admit_cached`; вернуть допущенные bytes либо refusal. Самостоятельно к Cache не обращается. |
 
-Внутренний pipeline `resolve`: проверка запроса → manifest guard → адрес и cache key. Для `read_verified`: проверка запроса → guard → сверка адреса → чтение проверенных bytes → Pack admission. Для `admit_cached`: проверка запроса → guard → сверка адреса/cache entry/digest/размера → Pack admission. Эти стадии остаются внутри Pack и не становятся отдельными нодами.
+**Почему исключена старая leaf.** [PinnedManifestReader.read_verified](../../backend/app/application/worldData/pack/read/pinnedManifestReader.py#L41) сам вызывает backend Artifacts. Передача через DI сохраняет нарушение. Существующий `ManifestStorageRead` содержит только pin и address. В [текущих POJO](../../backend/app/dataModel/worldPack/read/pinnedManifest.py) нет входа для admission результата Artifacts. Метод `_admit` приватный. Использовать вместо недостающего контракта искусственную Cache entry запрещено.
 
-Схема не задаёт обязательную последовательность `resolve → read_verified → admit_cached`. Cached и physical reads не являются двумя безусловными проверками. Автоматическая cache-ветка и её внешний caller здесь не назначаются.
+**Условие старта cold.** Прежде чем разрешить IO, владельцы должны показать проверку исходного pin, ref и key и непрерывную защиту. Стрелка на карте обозначает предусловие. DAG не проверяет эти доменные факты сам. Для resolve и hit также требуется сверка вложенного guard. Переход через чужой публичный метод внутри guard запрещён. Механизм и точные типы перечислены среди [открытых решений](gen-dag-cache-pack-source-families.md#pack-read-cutover).
 
 ## Семейство записи
 
@@ -137,7 +135,7 @@ flowchart LR
 
 - Место интеграции публичного метода Pack — соответствующая operation-нода. Каждая leaf передаёт owning request, один раз вызывает публичный метод и сохраняет точный результат/диагностику.
 - При последовательных изменениях согласованный caller передаёт полученный `S₁` следующей операции. Схема не разрешает объединять две независимо изменённые копии `S₀` и не назначает новый порядок writes.
-- Наличие метода не доказывает готовность binding. UUID transport имеет отдельный scoped PASS и не переоткрывается. Batch JSON round-trip (F1) и expectation owning negative test (F3) переданы Pack 2. Exact POJO/registration/error mapping, pin identity/lifetime и restore требуют приёмки пакета. Сохранённый outcome не доказывает живой pin; child invocation не становится его владельцем автоматически.
+- Проверка UUID пройдена. Pack 2 исправил F1/F3, пользователь закрыл F2. Для приёмки самих нод остаются проверки контрактов, CALL, ошибок и восстановления. Сохранённый результат не подтверждает живой pin. Дочерний invocation сохраняет исходного владельца pin.
 - Генераторные callers и producer/consumer edges не назначены. `prepare`, `activate`, `release`, полный Source exchange и production cutover не входят в показанное ядро; будущие привязки требуют отдельных подтверждённых контрактов. Это не удаление соответствующих операций из owning Pack-плана.
 - Подключение генератора не является условием приёмки независимой локальной интеграции. Исторические отозванные bindings из [первого Pack/Source маршрута](pack-source-first-route-review.md) этой записью не восстанавливаются.
 - Код не создавался; runtime PASS, независимая приёмка и разрешение реализации данным документом не заявляются.
@@ -146,7 +144,7 @@ flowchart LR
 
 ## LOCAL14: исправление документальных пробелов независимого ревью
 
-Основание — [отчёт 2026-12-12](pack-dag-local14-independent-review-2026-12-12.md) и поручение пользователя «То что у нас — нужно править. То что в ядре pack, нужно править в pack 2». [CURRENT LOCAL14 в плане](gen-dag-cache-pack-source-families.md#pack-local14-current) содержит exact roster 3/11, поля 35 POJO, 16 node classes, отдельный composition-класс, registration/factory signatures, phase и historical disposition. Здесь конкретизированы O1 и O3. Все новые декларации — предложение до решения пользователя; перечисленные проверки ещё не выполнены. Сам отчёт ревью не переписывается.
+Основание — [отчёт 2026-12-12](pack-dag-local14-independent-review-2026-12-12.md). Числа 3/11, 35 моделей и 16 нод относятся к проверенной тогда схеме. Для чтения O1–O3 пересматриваются по [CURRENT LOCAL14](gen-dag-cache-pack-source-families.md#pack-local14-current). Прежние результаты не подтверждают новую цепочку.
 
 ### O1: существующие механизмы локального lifecycle fixture
 
@@ -154,29 +152,54 @@ flowchart LR
 
 | Шаг fixture | Existing класс/метод и точные данные | Ответственность / критерий отказа |
 |---|---|---|
-| 1. Композиция | NodeRegistry, proposed Pack registrations/bindings, GraphCompiler; plan с invocation_root=`read_pack`, выбранные TaskType и PlanRevision | Реальные parent/leaf в PRE_LLM; три leaf доступны CALL, не обязательные roots. Ошибка регистрации/типов до Pack call |
+| 1. Композиция | NodeRegistry, GraphCompiler, invocation_root=`read_pack`, TaskType и PlanRevision. Для cold требуются принятые bindings Pack и Artifacts | Реальные parent и leaf через CALL. Отсутствующий target или попытка зарегистрировать старую cold leaf отклоняются до IO |
 | 2. Session state | `ExecutionState(execution_id, registry, plan_revision=revision, pass_number=0)`; `set_cursor(ExecutionCursor(task_type, PassStage.PRE_LLM))` | Quiescent state с настоящими catalog/metadata; snapshot без cursor/revision недопустим |
 | 3. Исходный root | `InvocationCoordinator.create(plan, execution_id, revision, NodeId("read_pack"), limit, input=None, identity_required=False)` | Исходный invocation берётся из `coordinator.graph.root`, membership проверяется по actual record/execution/revision. ID root не угадывается из имени child |
-| 4. Pin identity и input | `store.get_store_id()`, existing ExecutionId и actual root; caller фиксирует logical_read_key и pin_id один раз; pin_id через existing runtime_uid. Owning `ManifestPinRead`, затем нужный ManifestStorageRead/ManifestCachedRead и exact operation/family Input | Тот же набор identity входит в existing PinIntent и owning request. Объект запроса полностью сформирован **до первой persistence**, не исправляется после restore. Это предложенная root-owner policy только для local fixture |
+| 4. Pin identity и input | Тест берёт UUID из `store.get_store_id()`, execution и invocation из записи root, world_uid и max_bytes из опубликованного тестового мира и бюджета reader. Для единственного чтения в execution фиксирует logical_read_key по выбранной операции и один раз создаёт pin_id через `runtime_uid()`. [Источники адреса и записи Cache](#local14-read-operands) | Одинаковые шесть полей идентичности в `PinIntent` и `ManifestPinRead`. Полный запрос сформирован до первого сохранения. При restore ключи не генерируются повторно. Владение pin корневым invocation предложено только для локального теста |
 | 5. Полный checkpoint | `InvocationCoordinator.encode(input, ReadPackInput)` в root record.input; graph.initial_task=task_type.value; graph.session=`ExecutionSnapshotService[Never]().encode(state, registry)`; `CheckpointCodec.encode(graph)`; `store.create(execution_id, blob)` | Metadata/current format/contract versions/attempt counters/cursor получаются existing snapshot capture, не ручным SessionFrame. Все поля заданы до create; проверяются read_header и decode. Setup state освобождается через existing release после capture, не используется как recovered live state |
-| 6. Acquire до CALL | Bound real `ExecutionPins.acquire(PinIntent)` после существования checkpoint | Точный исходный owner; Pack сам проверяет hold/seal/manifest. Никаких новых receipt/token/context, DTO не служит доказательством acquire |
+| 6. Acquire до CALL | После сохранения checkpoint выполнить `ExecutionPins.acquire(intent)` и сопоставить возвращённый `ArtifactRef` с ожидаемым ref публикации | Для положительного сценария требуется полное равенство ref. Учитывать собственное чтение manifest при acquire отдельно от IO операции. При расхождении не править сохранённый вход и не выдавать успешный результат |
 | 7. Запуск и восстановление | Existing `DAGEngine.resume(execution_id, ...)`, InvocationOptions с тем же store, identity_required=False, локально workers=1; real ExecutionPins как pack_closer | Resume существующего checkpoint → ExecutionRecovery/read_header → session decode → PassExecution → CALL. `DAGEngine.run` здесь не вызывается: второй root не создаётся. Голый run_invocation не считается полным lifecycle |
 | 8. Durable завершение | Drain → OwnedExecution.stop → committed stop intent → ExecutionRecovery → confirm_closed(close/read_closed) → store.finalize | Leaf не закрывает pin; ошибку/unknown commit outcome нельзя выдавать за confirmed CLOSED/finalized |
 | 9. Cleanup | Existing `ExecutionPins.cleanup` с соответствующими finalized stop/CLOSED | Отдельное действие fixture после завершения владельца, не finally у leaf и не cleanup до drain |
 
 Основания: [InvocationCoordinator](../../backend/app/application/engine/runtime/invocations/invocationCoordinator.py), [ExecutionSnapshotService](../../backend/app/application/engine/runtime/dag/lifecycle/executionSnapshotService.py), [read_header](../../backend/app/application/engine/runtime/invocations/recovery/checkpointHeader.py), [ExecutionAdmission.resume](../../backend/app/application/engine/runtime/dag/lifecycle/executionAdmission.py), [ExecutionPins](../../backend/app/db/repositories/sqlite/worldPack/executionPins.py). `ExecutionPins.acquire` проверяет существование checkpoint, но сам не доказывает принадлежность invocation graph; проверка actual root в шаге 3 обязательна.
 
+<a id="local14-read-operands"></a>
+
+#### Какие данные готовы до первого checkpoint
+
+Источник тестовой публикации — [ExecutionPinFixture.connect_pack и publish](../../backend/tests/spatial_pack/test_execution_pins.py#L41). Для локального набора использовать инициализированную публикацию мира `w1`, результат `publish("a", 1)` обозначен ниже как M. Проверить равенство `head.pack_hash` и `M.content_hash`. Сохранить эту публикацию и её защиту на время подготовки данных. Служебные `b"checkpoint"`, `"inv"` и `self.intent` из старого `asyncSetUp` не использовать как checkpoint, root или pin тестируемого Engine.
+
+Каждый тест сам готовит данные. Подготовительные обращения проходят через соответствующие семейства и Engine CALL. У каждого запуска свой ExecutionId, один root, одна команда, собственный pin и завершение по шагам 8–9. Внутри cold-команды несколько CALL сохраняют одного владельца. Между запусками передаются только материализованные значения. Порядок подготовки не задаёт порядок генератора.
+
+| Проверяемая операция | Что достаётся тесту до шага 5 | Проверка после acquire |
+|---|---|---|
+| `resolve_pack_manifest` | Достаточно собственного `ManifestPinRead` из шага 4. Адрес на входе отсутствует | Убедиться, что `ExecutionPins.acquire(intent)` вернул M, затем выполнить CALL. Из успешного `ReadPackOutput.result.value` взять `ManifestAddress` с `address.ref == M`. Ключ возвращает Pack |
+| Cold после согласования границ | Взять готовый address из подготовительного resolve для M. Использовать pin текущего запуска. Точный контракт команды OPEN | Новый acquire должен вернуть M. Проверить отказ при чужом адресе до IO. Для успеха проследить CALL Artifacts → возврат request и payload → CALL Pack → `VerifiedManifestBytes` для M. Проверить один физический read в штатной ветке без учёта acquire |
+| `admit_cached_pack_manifest` | Для M взять address и готовую `CacheHit.entry` из подготовки Cache ниже. Передать `ManifestCachedRead(pin=pin, address=address, entry=hit.entry)` с pin текущего запуска | После нового acquire для M проверить совпадение результата с проверенными bytes для M. На участке от входа в leaf до возврата запретить повторное чтение blob |
+
+Для подготовки тёплого Cache использовать [пример работы с Cache](../../backend/tests/spatial_pack/test_pinned_manifest_reader.py#L16) только для заполнения данных вне тестируемой ноды. Источник `verified` — завершённая cold-команда для M с допуском Pack после CALL Artifacts. Требовать `verified.ref == address.ref == M`. В изолированном Cache из `Container.pack_manifest_cache_service()` сохранить через `create` запись `CacheEntry[bytes](key=address.key, value=verified.payload)`. Требовать `CacheAdmission.STORED`, затем `get(address.key)` с `CacheHit` и совпадающим ключом. При отказе или промахе остановить зависимый пример. Внутри Pack-ноды нет вызовов Cache.
+
+Отрицательный пример — после получения адреса M опубликовать другую версию через `publish("b", 2)` до acquire нового запуска. Убедиться, что новый pin получил другой ref. Передать сохранённый адрес M без исправлений. Требовать отказ до физического чтения команды и без переключения ветки. Сохранить семантику `IDENTITY_MISMATCH` при отказе Pack. Форму ошибки Artifacts согласовать отдельно. Проверить смену head **после** acquire, когда живой pin продолжает указывать на M.
+
 ```mermaid
 flowchart TD
     P["Fixture: настоящий plan + registry"] --> S["ExecutionState + cursor PRE_LLM"]
     S --> R["Coordinator.create: actual root"]
     R --> I["Original identity + typed Input"]
+    M["Для storage и cached — готовый адрес M от Pack"] -.-> I
+    H["Только для cached — CacheHit.entry для M"] -.-> I
     I --> C["SnapshotService.encode + CheckpointCodec + store.create"]
     C --> A["ExecutionPins.acquire(original PinIntent)"]
     A --> E["DAGEngine.resume: existing checkpoint"]
-    E --> F["read_pack → Engine CALL → manifest leaf"]
-    F --> G["PinnedManifestReader: guard original owner"]
-    G --> D["Возврат materialized outcome + drain"]
+    E --> F["read_pack · исходный владелец pin"]
+    F -->|"адрес или hit"| G["CALL Pack · без чтения blob"]
+    F -.->|"cold после допуска"| V["CALL Artifacts · защищённое чтение"]
+    V -->|"успешный возврат"| K["read_pack · проверка корреляции"]
+    K -.->|"CALL"| P["Pack · допуск готовых bytes"]
+    G --> D["Возврат результата или ошибки + drain"]
+    P --> D
+    V -->|"отказ без допуска Pack"| D
     D --> T["OwnedExecution.stop: committed intent"]
     T --> X["Recovery → confirm_closed → store.finalize"]
     X --> U["Отдельный cleanup matching finalized stop"]
@@ -187,17 +210,22 @@ flowchart TD
 
 **Restore disposition и проверки:**
 
-- Pending leaf проходит новый owning guard с исходным root identity; child invocation ID не записывается в pin request. Проверить отдельный отказ при чужих store/execution/invocation/key/pin и при CLOSED.
+- До нового IO требуется актуальная проверка полномочий исходного владельца. Child invocation ID не записывается в pin request. Проверить отказ при чужих store/execution/invocation/key/pin и при CLOSED.
+- Восстановить checkpoint после завершённого CALL Artifacts до допуска Pack. Проверить соответствие сохранённого ответа исходному запросу, продолжение с нужного этапа и отсутствие второго IO. Подмена ответа и отказ Artifacts останавливают цепочку до вызова Pack. Проверить защиту при гонке с close и GC.
 - Completed invocation/outcome и terminal execution replay используют сохранённые bytes/result без повторного reader/storage call и без reacquire. Это право потребить уже возвращённые materialized bytes внутри локального сценария, не восстановленная live pin authority и не доказательство Source closure/publication completion.
 - Нормальное и ошибочное завершение должны подтвердить drain до close, persisted stop, CLOSED, finalize и отдельный cleanup. При сбое между acquire и первым CALL fixture обязана завершить existing recovery/stop, а не оставить hold; при отсутствующем/повреждённом session checkpoint recovery отклоняется до domain read.
-- Cancellation проверяется отдельной веткой. Для `DAGEngine.cancel_execution` нужен existing authenticated InteractionPort: fixture передаёт корректный port в InvocationOptions и сохраняет его interaction_owner до первого store.create. Отмена invocation, stop intent и finalized execution различны. После cancel дождаться завершения активного task; existing recovery/resume обрабатывает cancellation checkpoint и durable stop/close/finalize. Один пойманный CancelledError или save_cancelled не разрешает cleanup. Подтвердить, что guard завершён до release hold; не менять cleanup semantics ради теста.
-- InteractionPort в cancellation fixture использует existing owner/bind/authorize contract, не новый Pack identity. Конкретный existing test port выбрать по соответствию authenticated owner; отсутствие такого порта — отдельный setup gate, не разрешение подменить его безусловным authorize. В базовом read сценарии interaction=None допустим, cancellation API без port не вызывается.
 
-Сценарий O1 теперь задан через existing entry и полный session snapshot. Его compile/runtime evidence остаётся OPEN до отдельного разрешения реализации и проверки; прежние manifest tests с tempfile setup error не засчитываются как PASS.
+#### Отмена и владелец сессии
+
+1. Только для теста отмены использовать [Session из test_input_wait](../../backend/tests/dag_typing/invocations/test_input_wait.py#L51) через существующий `InteractionPort`. Передать `Session("a")` в `InvocationOptions.interaction` и до шага 5 записать `graph.interaction_owner = port.owner`. Источник owner — сам Session с `world_uid="world"`, `player_uid="player"`, `session_uid="a"`. Это идентичность тестового взаимодействия Engine. Для Pack остаются мир публикации `w1`, исходный root и его PinIntent. Этот тест не доказывает авторизацию игрока на доступ к миру. Обычные чтения без отмены используют `interaction=None`.
+2. Следовать [проверке с двумя соединениями](../../backend/tests/dag_typing/invocations/test_input_wait.py#L363) к одному SQLite execution store. В первом запуске дождаться входа в guarded read после acquire. На время проверки удержать чтение до возврата результата. Со второго соединения вызвать `cancel_execution(execution_id)` с `Session("foreign")`. Ожидать `PermissionError` без изменения состояния отмены, stop intent и защиты pin. Отдельно проверить отказ при отсутствии порта. [ExecutionInteraction](../../backend/app/application/engine/runtime/invocations/interaction/executionInteraction.py#L35) проверяет наличие порта и равенство owner через `InputWaitCoordinator.check_owner`. Для этой операции не требуются WaitInput, bind или authorize пользовательского ответа.
+3. Повторить отмену со второго соединения с `Session("a")`. Проверить сохранение cancellation и отзыв старого claim. Дождаться выхода из guard и завершения активной работы. [ExecutionRecovery](../../backend/app/application/engine/runtime/invocations/recovery/executionRecovery.py#L90) может сама продолжить recovery после конфликта владения. При перезапуске использовать тот же owner и `DAGEngine.resume`. Ожидать `Failed("execution cancelled")` с реальным pack_closer, подтверждённый CLOSED и finalized stop. Только затем вызвать `ExecutionPins.cleanup(stop_intent)`. Повторное восстановление возвращает терминальный отказ без чтения и acquire. Одного CancelledError или сохранённого признака отмены недостаточно для освобождения hold.
+
+**Граница проверки 2026-12-12.** Два существующих теста `tests.spatial_pack.test_pinned_manifest_reader` прошли вне sandbox после ошибки создания временного файла в sandbox. Также прошли `InputWaitTests.test_cancel_active_execution_from_second_connection` и `test_owner_stops_failed_execution_after_cancellation`. Они проверяют отдельно Reader/Cache и отмену Engine. Совместный запуск LOCAL14 с реальными нодами, восстановлением и pack_closer ещё предстоит.
 
 ### O3: transport, удержание state и измеримая локальная приёмка
 
-`InvocationCoordinator.encode` сохраняет **JSON**, проверяет immutable Input и JSON round-trip owning типов. Root и child имеют собственные input/output wire slots; parent pending хранит только operation. CheckpointCodec сохраняет graph, lifecycle session добавляет catalog/result snapshot. В LOCAL14 нет transport по ссылке на PackPreparationState и нет основания обещать удержание только S₀/S₁ в памяти.
+`InvocationCoordinator.encode` сохраняет **JSON**, проверяет immutable Input и JSON round-trip owning типов. Root и child имеют собственные input/output wire slots. Для записи pending хранит только operation. Для cold измерить также промежуточный ответ Artifacts и продолжение после согласования типов. CheckpointCodec сохраняет graph, lifecycle session добавляет catalog/result snapshot. В LOCAL14 нет transport по ссылке на PackPreparationState и нет основания обещать удержание только S₀/S₁ в памяти.
 
 Для одного family CALL явно учитывать два input wire slots (parent и leaf), два terminal output slots, pending и session/checkpoint representation; это перечень сохраняемых мест, **не верхняя граница числа RAM-копий**. Encode/decode и запись checkpoint создают дополнительные представления. Последовательное выполнение ограничивает одновременно исполняемые leaf, но не удаляет уже сохранённые record inputs/results. workers — concurrency limit, invocation_limit — число invocation, не лимит bytes. Новую GC/state-normalization/cache/reference transport эту интеграцию вводить не требуется.
 
@@ -207,7 +235,7 @@ flowchart TD
 
 | Проверка | Требуемое evidence / отказ |
 |---|---|
-| Все 14 операций | Valid owning fixture проходит exact Input → family CALL → leaf → actual method → Output/error → checkpoint → restore; счётчик public вызова равен одному. Batch сохраняется в roster после owning F1 fix |
+| Все согласованные операции | Проверить для каждой операции Input → family CALL → leaf → публичный метод → Output/error → checkpoint → restore. Ровно один вызов метода за штатное выполнение leaf. Для cold проверить все передачи между семействами. Подготовительные запуски учитывать отдельно. Batch входит в проверку |
 | State chain | На existing owning fixtures минимум три последовательных admitted состояния; каждый следующий Input получает предыдущий Output state. Две независимо изменённые копии S₀ не сливаются |
 | Batch | Реальные valid batches из одной и двух различных entries; JSON сохраняет concrete owning типы и tuples. Никакой DAG-конверсии list→tuple или mirror DTO |
 | Размеры | Для каждого выбранного размера записать bytes Input/Output, serialized graph/checkpoint/session, количество records и сохранённых input/output slots |
@@ -220,11 +248,11 @@ flowchart TD
 
 | Пункт ревью | Кто исправляет | Текущий статус |
 |---|---|---|
-| F1 batch JSON, F3 JsonFieldError assertion | Pack 2 | Передано owning исправление; DAG не меняет admission/диагностику под transport |
-| F2 static error type erasure | Координатор и владелец Engine | Existing DAG-TYPING-ERROR-01/LIVE-01, без дублирования. Четыре diagnostics связаны с payload generic; пятая live — analyzer OPEN. Runtime утрата error/утечка не доказаны |
-| O1 | Pack DAG | Предложен полный existing session/resume setup; fixture execution и root-owner policy ещё требуют проверки/согласования |
-| O2 | Pack DAG | Exact registrations/factories/phase/composition описаны в CURRENT плана; freeze и typing будущих declarations OPEN |
-| O3 | Pack DAG совместно с owning budget scope | Retention/limits/evidence roster описаны; замеров и runtime PASS нет |
-| O4 | Pack DAG | CURRENT 3/11 отделён от historical 5/25 и One/All; прошлые API не удалены |
+| F1 batch JSON, F3 JsonFieldError | Pack 2 | Исправлены. Независимый ревьювер повторил 15 тестов batch успешно. [Матрица Pack](pack-local-responsibility-matrix.md#L239) отделяет результат от полной приёмки кода |
+| F2 | Engine | Пользователь подтвердил закрытие. В [payload](../../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L75) сохранён тип результата, [live](../../backend/app/application/engine/runtime/dag/dagExecutor.py#L285) инициализирован до try. Pyright по backend/tests/dag_typing/typing/pyrightconfig.json дал 0 диагностик |
+| O1 | Pack DAG | Указаны источники address и entry до checkpoint, конкретный порт и проверки отмены. Дополнения ожидают сверки. Владение pin исходным root предложено для теста |
+| O2 | Pack DAG | Повторное ревью закрыло документальное замечание по регистрации, фабрикам и фазе. Согласование контрактов и проверка реализации остаются |
+| O3 | Pack DAG | Повторное ревью закрыло документальное замечание по ресурсам. Измерений пока нет |
+| O4 | Pack DAG и Pack 2 | Состав 3/11 отделён от исторического 5/25. Pack 2 обновил статусы F1/F3 и ссылку на полный lifecycle в матрице |
 
-Дальнейший freeze требует решения пользователя по one-command exact пакету и local root-owner policy, затем закрытия применимых technical gates и независимой проверки. Исправление документации — не code-go. UUID, Time/Lifecycle mixed, Snapshot/H3 и Artifacts локальные PASS не переоткрываются и не выдаются за Pack integration PASS.
+Строки O1–O4 выше описывают исходное ревью. Для чтения требуется согласование новой [карты](#pack-read-boundary), включая проверку до IO, pin lifetime, ошибки, продолжение, регистрацию и тесты после restore. Локальные результаты UUID, Time/Lifecycle mixed, Snapshot/H3 и Artifacts сохраняются. Реализация и приёмка Pack integration этим документом не разрешены.

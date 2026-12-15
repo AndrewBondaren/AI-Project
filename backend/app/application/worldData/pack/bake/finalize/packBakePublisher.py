@@ -41,10 +41,12 @@ class PackBakePublisher:
         read_context = (self._read_context_for(captured.world_uid)
                         if self._read_context_for is not None else None)
         async with self._db.transaction_if_needed():
+            # LEGACY REMOVE(GEN-DAG-1) Retire this Planning call once publication enforces the same freshness check.
             current = await self._publication_guard.require_fresh(
                 captured, mode=ResolutionMode.RUNTIME,
                 mountain_templates=mountain_templates, resolve_ctx=resolve_ctx,
             )
+            # LEGACY REMOVE(SP-P-V1-REMOVE/V1-04) Replace file finalization with V2 activation.
             writer.recalc_manifest_counters()
             await finalize_pack_on_world(
                 self._world_repository, current, writer,

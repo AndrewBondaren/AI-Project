@@ -66,6 +66,7 @@ class FineRectDrain:
         result = await self._refine_rect(world, locations, writer, mat_ctx, surface_bundle,
             tile_gx, tile_gy, rect, location_volumes, refine_role=refine_role, stages=stages,
             region_state_snapshot=region_state_snapshot, working=working)
+        # LEGACY REMOVE(SP-P-V1-REMOVE/V1-04) Retire this in-place save when refinement publishes through V2.
         writer.save_manifest()
         return result
 
