@@ -6,7 +6,7 @@
 
 ## Текущий implementation status — 2026-11-25
 
-См. приоритетный раздел «Актуальный статус — 2026-11-25» в [owning-плане](artifacts-public-staging-dag.md). Public prepare_stage/stage, admission/descriptor/writer, wrappers/errors и storage guard/composition методы теперь существуют в коде; историческое «TARGET классов нет» ниже не является текущим фактом. Реализация ядра разрешена отдельно от foreign route; acceptance/runtime PASS ещё не выданы. P2 typed diagnostic paths остаётся OPEN до Fields/C0 решения; найденный код не доказывает typing/post-seal/test closure. Scoped read_operation_held по-прежнему proposal без actual export. Архитектурный scoped PASS storage/error п3 сохраняется; полный ARCH-STAGE/ARCH-0 и конкретная регистрация не закрыты.
+См. приоритетный раздел «Актуальный статус — 2026-11-25» в [owning-плане](artifacts-public-staging-dag.md). Public prepare_stage/stage, admission/descriptor/writer, wrappers/errors и storage guard/composition методы теперь существуют в коде; историческое «TARGET классов нет» ниже не является текущим фактом. Реализация ядра разрешена отдельно от foreign route; acceptance/runtime PASS ещё не выданы. P2 typed diagnostic paths остаётся OPEN до Fields/C0 решения; найденный код не доказывает typing/post-seal/test closure. См. [действующий контракт read_operation_held](artifacts-scoped-held-refs-contract.md) и [границу с G0](dag-multidomain-patch-publication-draft.md#обязательства-artifacts-в-g0). Архитектурный scoped PASS storage/error п3 сохраняется; полный ARCH-STAGE/ARCH-0 и конкретная регистрация не закрыты.
 
 ## Приоритетное ограничение пользователя — 2026-11-24
 
