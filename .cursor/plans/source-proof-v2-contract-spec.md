@@ -572,7 +572,7 @@ Proof не доказывает absence через tombstone: отсутстви
 
 `app.dataModel.sourceVersioning.sourceCaptureWitness.SourceCaptureWitness(capture_uid: EntityUid, world_uid: EntityUid, capture_body: ArtifactRef)` — единственная immutable finalize запись. Capture uid выдаётся Source до finalize для идемпотентности; не выводится из Pack publication и не является holder/lease. Повтор uid с тем же full body ref возвращает существующий committed witness, с другим body/world — конфликт. У witness нет finalized bool, времени expiry, списка holds и копии mappings.
 
-`SourceCaptureRef(world_uid, artifact)` сохраняет форму: **artifact указывает на SourceCaptureWitness, а не на SourceCapture body**. Оба public world_uid должны совпадать с decoded witness и capture. Предлагаемые owning formats: `source.capture` v1, BLOB (canonical bytes SourceCapture); `source.capture-witness` v1, SQL_ROWS (SourceCaptureWitness, row_count=1). Имена/версия являются частью этого проекта, должны регистрироваться через existing ArtifactFormatContract, не через второй codec/store. Hash/size относятся к exact owning encoding. Изменение формата в будущем требует новой supported version и сохранения decoder старой версии.
+`SourceCaptureRef(world_uid, artifact)` сохраняет форму. Поле **artifact указывает на SourceCaptureWitness**. Оба public world_uid должны совпадать с decoded witness и capture. [Форматы Rc и Rw](source-capture-dag-contracts.md#c1-исходный-набор-и-artifacts) и [границы регистрации первого примера G0](source-capture-dag-contracts.md#физические-форматы-первого-примера-g0) определены в плане Capture. Использовать существующий ArtifactFormatContract без второго кодека или хранилища. Hash/size относятся к exact owning encoding. Изменение формата в будущем требует новой supported version и сохранения decoder старой версии.
 
 Источником доверия является committed запись owning Source finalization store, читаемая exact witness backend. Наличие скопированных canonical bytes/валидного SQL_ROWS ref или seal в общем каталоге недостаточно. Arbitrary artifact staging не может создать committed finalize запись. Отдельная mutable фаза staging не входит в witness bytes: owning backend отличает staged content от committed finalization по транзакционному состоянию Source. Public proof читает только committed записи.
 
@@ -726,7 +726,7 @@ Internal `SourceCaptureRetentionBinding.adopt` получает exact proof че
 | Нет required body / неверные bytes / нет seal | MISSING_BODY / CORRUPT_BODY / UNSEALED_BODY, logic | exact ArtifactRef | Owning typed read/verify |
 | Неподдержанный format/version | UNSUPPORTED_FORMAT / logic | ArtifactRef | Format lookup |
 | Неполный состав коллекции / неразрешимый required graph | INCOMPLETE_COLLECTION / INCOMPLETE_CLOSURE, logic | collection ref / обязательный artifact | Collection/closure read |
-| Предъявленный closure не равен computed | CLOSURE_MISMATCH / logic | missing/extra ref в canonical порядке | VERIFY_GROUPS |
+| Предъявленный closure не равен computed | CLOSURE_MISMATCH / logic | VERIFY_GROUPS — missing/extra ref в canonical порядке. Для G0 см. [избыточный материал](source-core-error-contract.md#избыточный-материал-в-g0) | VERIFY_GROUPS, FINALIZE_CAPTURE в указанной границе G0 |
 | Нет исходного live hold | MISSING_HOLD / logic | exact artifact | ADOPT_CLOSURE, finalize retention check |
 | Exact live read обращён к tombstone | TOMBSTONE / logic | source ref | READ_EXACT; не превращается в absence proof |
 

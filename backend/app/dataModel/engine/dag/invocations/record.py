@@ -1,4 +1,5 @@
-from enum import StrEnum
+from enum import Enum, StrEnum
+from functools import cache
 from typing import Literal
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
@@ -11,6 +12,9 @@ from app.dataModel.engine.dag.identity import (
 from app.dataModel.engine.dag.invocations.inputWait import InteractionOwner, SavedWait
 from app.dataModel.engine.dag.identity import WaitId
 from app.dataModel.engine.dag.records import DependencyRead, DomainReadEvidence
+from app.dataModel.fields.checkedPath import CheckedPath
+from app.dataModel.fields.fieldRef import FieldRef
+from app.dataModel.fields.validatedFieldPath import ValidatedFieldPath
 
 
 class InvocationStatus(StrEnum):
@@ -100,13 +104,32 @@ class InvocationRecord(BaseModel):
         ) for read in reads)
 
     def terminal_payload(self) -> str:
-        if self.terminal is None:
-            raise ValueError("missing terminal payload")
-        return self.terminal
+        return InvocationSlot.TERMINAL.require(self)
 
     def identity(self) -> ExecutionIdentity:
         return ExecutionIdentity(execution_id=self.execution_id, invocation_id=self.invocation_id,
                                  node_id=self.node_id, attempt=self.attempt_counter, plan_revision=self.plan_revision)
+
+
+class InvocationSlot(Enum):
+    INPUT = FieldRef[InvocationRecord, str | None](lambda: InvocationRecord, lambda r: r.input)
+    CONTINUATION = FieldRef[InvocationRecord, str | None](lambda: InvocationRecord, lambda r: r.continuation)
+    TERMINAL = FieldRef[InvocationRecord, str | None](lambda: InvocationRecord, lambda r: r.terminal)
+
+    @property
+    def field(self) -> FieldRef[InvocationRecord, str | None]:
+        return self.value
+
+    @property
+    @cache
+    def path(self) -> ValidatedFieldPath:
+        return CheckedPath.root(InvocationRecord).field(self.field).freeze()
+
+    def require(self, record: InvocationRecord) -> str:
+        wire = self.field.select(record)
+        if wire is None:
+            raise ValueError(f"missing {self.name.lower()} payload")
+        return wire
 
 
 class RegisteredContract(BaseModel):

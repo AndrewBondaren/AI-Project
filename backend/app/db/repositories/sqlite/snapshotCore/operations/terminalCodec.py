@@ -26,20 +26,25 @@ class StoredTerminalCodec[R: SnapshotApplyResult[BaseModel]]:
     def result_binding(self) -> PublicationResultBinding[R]:
         return self._binding
 
-    def decode(self, row: PublicationOutcomeRow) -> R | PackActivationResult | GameplayStarted | OperationCancelled:
+    def checked_data(self, row: PublicationOutcomeRow) -> bytes:
         _values(uids=(row.operation_id,), positives=(row.format_version,), hashes=(row.outcome_checksum,))
         TypeAdapter(FormatVersion).validate_python(row.format_version, strict=True)
         if row.format_version != 1:
             raise PublicationInfrastructureError("unsupported outcome format")
+        if type(row.outcome_data) is not bytes or not row.outcome_data:
+            raise PublicationInfrastructureError("invalid terminal bytes")
+        if len(row.outcome_data) > self._binding.limits.max_bytes:
+            raise PublicationInfrastructureError("terminal exceeds decode budget")
+        return _checked_blob(row.outcome_data, row.outcome_checksum)
+
+    def decode(self, row: PublicationOutcomeRow) -> R | PackActivationResult | GameplayStarted | OperationCancelled:
+        data = self.checked_data(row)
         expected = {"snapshot_apply": self._binding.result_model, "pack_activation": PackActivationResult,
                     "gameplay_start": GameplayStarted, "cancelled": OperationCancelled}.get(row.outcome_kind)
         if expected is None:
             raise PublicationInfrastructureError("unknown terminal storage discriminator")
-        if len(row.outcome_data) > self._binding.limits.max_bytes:
-            raise PublicationInfrastructureError("terminal exceeds decode budget")
         try:
-            result = decode_bounded(_checked_blob(row.outcome_data, row.outcome_checksum), expected,
-                                    self._manifest, limits=self._binding.limits)
+            result = decode_bounded(data, expected, self._manifest, limits=self._binding.limits)
         except CanonicalEncodingError as exc:
             raise PublicationInfrastructureError("invalid current terminal representation") from exc
         category = _wire(SnapshotApplyOutcomeKind, row.category) if row.category is not None else None

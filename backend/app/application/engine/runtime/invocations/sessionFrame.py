@@ -44,7 +44,7 @@ class SessionFrame(BaseModel):
         catalog = snapshot.catalog
         values: list[SavedValue] = []
         errors = {identity.node_id: identity for identity in catalog.error_identities}
-        for registration in registry.graph_registrations():
+        for registration in registry.standard_registrations():
             node, contract = registration.node_id, registration.contract
             record = catalog.record(node, contract)
             if record is not None:
@@ -61,7 +61,7 @@ class SessionFrame(BaseModel):
                    extension=snapshot.extension.model_dump_json(round_trip=True) if snapshot.extension is not None else None)
 
     def restore[S: BaseModel](self, registry: NodeRegistry, extension: S | None) -> SessionSnapshot[S]:
-        contracts = {reg.node_id: reg.contract for reg in registry.graph_registrations()}
+        contracts = {reg.node_id: reg.contract for reg in registry.standard_registrations()}
         records: list[OutputRecord[BaseModel]] = []
         errors: list[tuple[ExecutionIdentity, NodeError]] = []
         if {n: (c.contract_id, c.version) for n, c in contracts.items()} != {n: (k, v) for n, k, v in self.contracts}:

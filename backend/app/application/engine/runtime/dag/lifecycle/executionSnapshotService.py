@@ -35,7 +35,7 @@ class ExecutionSnapshotService(Generic[S]):
             validate_immutable(value)
         state = ExecutionState.from_snapshot(snapshot, registry)
         try:
-            for registration in registry.graph_registrations():
+            for registration in registry.standard_registrations():
                 contract = registration.contract
                 record = snapshot.catalog.record(registration.node_id, contract)
                 if record is not None and contract.lifecycle is not None:

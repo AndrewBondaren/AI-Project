@@ -13,8 +13,9 @@ from app.application.engine.nodeTypes.compiledNode import CompiledNode
 from app.application.engine.nodeTypes.llmNode import LLMNode
 from app.application.engine.nodeTypes.resumablePythonNode import ResumablePythonNode
 from app.application.engine.nodeTypes.pythonNode import PythonNode
-from app.application.engine.registration.nodeRegistration import NodeRegistration
+from app.application.engine.registration.nodeRegistration import NodeRegistration, transaction_only
 from app.application.engine.registration.nodeRegistry import NodeRegistry
+from app.application.engine.runtime.graphs.transactionGraph import validate_transaction_graph
 from app.application.engine.rules.rule import Rule
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan, LLMGroup
 from app.dataModel.engine.dag.executionPhase import ExecutionPhase
@@ -37,6 +38,7 @@ class GraphCompiler:
         self._evaluate_rules = evaluate_rules
         self._nodes: dict[NodeId, CompiledNode[BaseModel, BaseModel, NodeError]] | None = None
         self._registrations: dict[NodeId, NodeRegistration[BaseModel, BaseModel, NodeError]] = {}
+        self._requires_transaction: frozenset[NodeId] = frozenset()
 
     def precompile(self) -> None:
         """Validate the full declared graph before applying conditional rules."""
@@ -44,9 +46,10 @@ class GraphCompiler:
         registrations = {reg.node_id: reg for reg in self._registry.graph_registrations()}
         nodes: dict[NodeId, CompiledNode[BaseModel, BaseModel, NodeError]] = {}
         for node_id, registration in registrations.items():
-            node = registration.validate_node(self._bindings.make_node(registration))
-            nodes[node_id] = CompiledNode(node, tuple(self._compile_rules(list(node.rules))))
+            node, method = registration.validate_factory(self._bindings.make_node(registration), self._bindings)
+            nodes[node_id] = CompiledNode(node, tuple(self._compile_rules(list(node.rules))), method)
         self._validate_graph(nodes, registrations)
+        self._requires_transaction = validate_transaction_graph(nodes, registrations)
         self._registrations = registrations
         self._nodes = nodes
 
@@ -59,7 +62,8 @@ class GraphCompiler:
             node_id: compiled for node_id, compiled in self._nodes.items()
             if self._evaluate_rules(compiled, state)
         }
-        roots = selected
+        roots = {key: value for key, value in selected.items()
+                 if not transaction_only(self._registrations[key].node_cls)}
         if invocation_root is not None:
             closure: set[NodeId] = set()
             pending = [invocation_root]
@@ -71,6 +75,8 @@ class GraphCompiler:
                     closure.add(current)
                     pending.extend(selected[current].node.deps)
             roots = {key: selected[key] for key in closure}
+        if self._requires_transaction.intersection(roots):
+            raise ValueError("transactional execution requires an owner adapter and mode B")
         pre: dict[NodeId, CompiledNode[BaseModel, BaseModel, NodeError]] = {}
         post: dict[NodeId, CompiledNode[BaseModel, BaseModel, NodeError]] = {}
         buckets: dict[float, dict[NodeId, CompiledNode[BaseModel, BaseModel, NodeError]]] = {}
@@ -82,7 +88,9 @@ class GraphCompiler:
                 post[node_id] = compiled
             elif isinstance(compiled.node, LLMNode):
                 buckets.setdefault(compiled.node.temperature, {})[node_id] = compiled
-        definitions = self._nodes if invocation_root is not None else selected
+        definitions = self._nodes if invocation_root is not None else roots
+        if self._requires_transaction:
+            definitions = {key: value for key, value in definitions.items() if key not in self._requires_transaction}
         return ExecutionPlan(
             pre_llm_levels=self._build_levels(pre),
             llm_groups=tuple(

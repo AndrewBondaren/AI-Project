@@ -10,7 +10,9 @@ from pydantic import BaseModel, TypeAdapter
 
 from app.dataModel.engine.dag.errors.nodeError import NodeError
 
-from app.application.engine.contracts.invocation.nodeStep import Complete
+from app.application.engine.contracts.invocation.nodeStep import Call, Commit, Complete, NodeStep, Rollback, SuspendedCall
+from app.application.engine.nodeTypes.publicNode import PublicNode
+from app.application.engine.nodeTypes.transactionalPythonNode import TransactionalPythonNode
 from app.application.engine.contracts.invocation.resumeEvent import ResumeEvent
 from app.application.engine.nodeTypes.resumablePythonNode import ResumablePythonNode
 from app.application.engine.runtime.invocations.stepEffect import StepEffect
@@ -24,6 +26,9 @@ from app.application.engine.runtime.execution.nodeOutcome import GateSignal, Nod
 from app.application.engine.runtime.validation.contractValidator import ContractValidator
 from app.application.engine.runtime.validation.nodeValidationContext import NodeValidationContext
 from app.application.engine.runtime.validation.nodeValidator import NodeValidator
+from app.application.engine.runtime.validation.transactionStepIssue import (
+    StepCheck, TransactionStepIssue, check_step_value, collect_report,
+)
 from app.application.engine.validation.validationStatus import ValidationResult
 from app.dataModel.engine.dag.diagnostics import (
     CancellationReason, CancellationSource, ExecutionDiagnostic, ExecutionEventCode,
@@ -32,6 +37,7 @@ from app.dataModel.engine.dag.diagnostics import (
 from app.dataModel.engine.dag.executionPhase import ExecutionPhase
 from app.dataModel.engine.dag.identity import ExecutionIdentity
 from app.dataModel.engine.dag.nodeStatus import NodeStatus
+from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 
 
 class NodeRunner:
@@ -42,25 +48,62 @@ class NodeRunner:
         self._semantic = semantic
         self._clock = clock
 
+    def validate_transaction_step[I: BaseModel, O: BaseModel, E: NodeError, S: BaseModel](
+        self, registration: NodeRegistration[I, O, E], step: NodeStep[O, S],
+        identity: ExecutionIdentity, pass_number: int,
+    ) -> None:
+        """Check a provisional step in place. This grants no permission to dispatch or publish it."""
+        contract = registration.contract
+        continuation = contract.continuation
+        if (not issubclass(registration.node_cls, TransactionalPythonNode) or continuation is None
+                or identity.node_id != registration.node_id):
+            raise TypeError("expected a transaction binding")
+        kind = type(step)
+        errors = ValidatorAggregationHelper((TransactionStepIssue,))
+        if isinstance(step, SuspendedCall) and kind is Call:
+            target = next((t for t in contract.calls if t is step.target), None)
+            if target is None:
+                raise TypeError("undeclared transactional call")
+            check_step_value(errors, self._structural, StepCheck.STATE, step.state, continuation.state_type)
+            check_step_value(errors, self._structural, StepCheck.INPUT, step.input, target.input_type)
+            errors.raise_if_any(TypeError)
+            return
+        if not isinstance(step, Complete) or kind not in (Commit, Rollback):
+            raise TypeError("expected Call, Commit or Rollback")
+        output = check_step_value(errors, self._structural, StepCheck.OUTPUT, step.output, contract.output_type)
+        errors.raise_if_any(TypeError)
+        if output is None:
+            raise TypeError("structural validator returned no transaction output")
+        report = self._semantic.validate(NodeValidationContext(output, identity, pass_number), contract)
+        collect_report(errors, StepCheck.SEMANTIC, report)
+        errors.raise_if_any(ValueError)
+
     async def run_resumable(
         self, node: ResumablePythonNode[BaseModel, BaseModel, NodeError, BaseModel], view: PublishedDAGReadView,
         identity: ExecutionIdentity, registration: NodeRegistration[BaseModel, BaseModel, NodeError],
         prepared: BaseModel | None, state: BaseModel | None, event: ResumeEvent | None,
         pass_number: int, apply_error_policy: bool,
+        *, on_prepared: Callable[[BaseModel], None] | None = None,
     ) -> StepEffect:
         contract = registration.contract
         try:
+            registration.require_standard()
+            registration.validate_node(node)
             if state is None:
                 raw_input = prepared if prepared is not None else await node.prepare_input(view)
                 admitted, validation = self._structural.validate(raw_input, contract.input_type)
                 if admitted is None or not validation.ok:
                     raise TypeError("invalid resumable input")
                 prepared = admitted
+                if on_prepared is not None:
+                    on_prepared(admitted)
                 step = await node.start(admitted)
             elif event is not None:
                 step = await node.resume(state, event)
             else:
                 raise ValueError("continuation has no resume event")
+            if isinstance(step, (Commit, Rollback)):
+                raise TypeError("ordinary resumable cannot return a transaction command")
             if isinstance(step, Complete):
                 output, validation = self._structural.validate(step.output, contract.output_type)
                 if output is None or not validation.ok:
@@ -142,10 +185,12 @@ class NodeRunner:
             return finish(NodeStatus.CANCELLED, message, cancel_observed_at=observed_at)
 
         try:
-            registration.validate_node(node)
+            registration.require_standard()
+            _, method = registration.validate_binding(node)
             if registration.kind != NodeKind.PYTHON or registration.executor_cls is None:
                 raise TypeError("runner requires a Python binding")
-            if not isinstance(executor, registration.executor_cls):
+            if (not isinstance(executor, registration.executor_cls)
+                    or (isinstance(node, PublicNode) and type(executor) is not registration.executor_cls)):
                 raise TypeError("executor does not match binding")
             if identity.node_id != node.id or view.consumer != node.id or view.execution_id != identity.execution_id:
                 raise ValueError("node, attempt and view do not belong together")
@@ -162,6 +207,10 @@ class NodeRunner:
             if on_prepared is not None:
                 on_prepared(input)
             stage = NodeStage.EXECUTE
+            if method is not None:
+                _, current = registration.validate_binding(node)
+                if current is not method:
+                    raise TypeError("public method changed during preparation")
             produced = await executor.execute(node, input)
             if task is not None and task.cancelling():
                 raise asyncio.CancelledError

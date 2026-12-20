@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pydantic import BaseModel, TypeAdapter
 
 from app.application.cancellation.typed.snapshotStore import SnapshotStore
-from app.application.engine.contracts.executionBindings import ExecutionCursor, ExecutionResult, LifecycleBinding, PassStage, ResolveResult
+from app.application.engine.contracts.executionBindings import ExecutionCursor, ExecutionResult, LifecycleBinding, PassStage
 from app.application.engine.contracts.invocation.inputWait import Failed
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
 from app.application.engine.registration.nodeRegistry import NodeRegistry
@@ -19,6 +19,7 @@ from app.application.engine.runtime.execution.nodeOutcome import LevelDecision
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
 from app.application.engine.runtime.invocations.ownedExecution import OwnedExecution
+from app.application.engine.runtime.invocations.protectedResponse import response_codec
 from app.application.engine.runtime.repair.repairOrchestrator import cancellation_checkpoint
 from app.application.engine.runtime.responseResolver import ResponseResolver
 from app.application.engine.taskType import TaskType
@@ -136,9 +137,7 @@ class PassExecution[O: BaseModel, S: BaseModel]:
                                 await durable.stop(FailedOutcome(diagnostic=durable.graph.failure))
                             await durable.save()
                             return Failed(durable.graph.failure)
-                        durable.graph.response = TypeAdapter[ResolveResult[O]](
-                            ResolveResult[self._binding.response_type],
-                        ).dump_json(result).decode()
+                        durable.graph.response = response_codec(self._binding.response_type).dump_json(result).decode()
                         if self._enable_stop_intent:
                             await durable.stop(CompletedOutcome(result_json=durable.graph.response))
                         await durable.save()

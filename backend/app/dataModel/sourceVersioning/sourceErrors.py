@@ -50,6 +50,7 @@ class SourceLogicCode(StrEnum):
     BODY_MAPPING_CONFLICT = "body_mapping_conflict"
     UNSUPPORTED_FORMAT = "unsupported_format"
     MISSING_BODY = "missing_body"
+    MATERIALIZED_INPUT_INCOMPLETE = "materialized_input_incomplete"
     CORRUPT_BODY = "corrupt_body"
     UNSEALED_BODY = "unsealed_body"
     INCOMPLETE_CLOSURE = "incomplete_closure"

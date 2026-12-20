@@ -182,11 +182,13 @@ flowchart TD
 
 #### Маршрут G0
 
-**ACCEPTED · 2026-12-14.** Эта схема задаёт порядок доменных вызовов и границы попытки Source Capture. Стрелка между методами означает возврат результата в связывающую ноду и её следующий CALL через Engine. Внешняя нода управляет подготовкой и восстановлением. Внутри одной физической транзакции Snapshot через Publication ветвь выбирает транзакционная нода. При отказе зависимые вызовы прекращаются.
+**ACCEPTED · 2026-12-14.** Эта схема задаёт порядок доменных вызовов и границы попытки Source Capture. В Engine DAG подготовкой и восстановлением управляет `SourceCaptureNode`. Внутри одной физической транзакции Snapshot через Publication последовательностью и выбором ветви управляет `TransactionalPythonNode`. Внутри рамки A стрелка между исполнительными нодами сокращённо обозначает RETURN в транзакционную ноду и её следующий CALL через Engine. Каждая исполнительная нода вызывает один публичный метод своего домена. [Прямые междоменные вызовы](../rules/dag-generator-interface.mdc#обязательная-приёмка-плана-любого-домена) запрещены, в том числе через DI и callbacks. При отказе зависимые вызовы прекращаются.
 
 **Граница проверки.** Входы G0 уже предоставлены. Реализация внешних производителей кандидата, идентификаторов, прав, полного набора и бюджетов относится к [последующей интеграции](source-capture-dag-contracts.md#e-порядок-уточнения-и-критерии-закрытия). Проверка входов обязательна. [L](dag-transactional-python-node.md#31-что-именно-подтверждает-каждая-идентичность) — допуск подготовки, C — стабильный идентификатор операции Capture, A — физическая попытка. По [составу данных Source](source-capture-dag-contracts.md#c1-исходный-набор-и-artifacts) B включает Rc и все обязательные Rb, H добавляет к B ссылку на свидетельство Rw.
 
-**PROPOSED · 12 нод.** Синим показана внешняя связывающая нода, фиолетовой рамкой — транзакционная. Зелёным обозначены десять исполнительных нод, три снаружи и семь внутри. Фиолетовые блоки инфраструктуры и соседние операции в число нод G0 не входят.
+**Влияние общего журнала · 17.12.2026.** [Карта по владельцам](publication-operation-exclusivity.md#5-карта-влияния-по-владельцам) охватывает также обычные операции вне G0. На ребре от подготовки к композиции [допуск A с K](publication-operation-exclusivity.md#2-порядок-допуска) предшествует предметному BEGIN. При занятом K управление возвращается вызывающей стороне до входа в транзакцию.
+
+**PROPOSED · 12 нод.** Синие блоки показывают начало и возобновления одной и той же `SourceCaptureNode`. Фиолетовая рамка обозначает транзакционную ноду. Зелёным обозначены десять исполнительных нод, три снаружи и семь внутри. Фиолетовые блоки инфраструктуры и соседние операции в число нод G0 не входят.
 
 ```mermaid
 flowchart TD
@@ -200,10 +202,12 @@ flowchart TD
     REF -->|"следующее тело по сценарию"| CONTENT
     CONTENT -->|"все нужные тела готовы"| NEED{"Требуется Source Capture?"}
     NEED -->|"нет"| FIN["Caller · finish_preparation<br/>полный набор операции → READY / CLOSED"]
-    NEED -.->|"да · G0"| SC["SourceCaptureNode · ResumablePythonNode<br/>witness, C, L, полный B, права и бюджеты"]
-    SC -->|"Fresh"| READ["CALL Artifacts.read_verified<br/>полный набор B"]
-    READ --> PRE["CALL Source.prepare_capture"]
-    PRE -->|"CALL композиции · допуск попытки A"| BEGIN
+    NEED -.->|"да · G0"| SC["SourceCaptureNode · ResumablePythonNode<br/>SourceCaptureNodeInput · C, witness, read"]
+    SC -->|"Fresh · Engine CALL · read целиком"| READ["Исполнительная нода Artifacts<br/>Artifacts.read_verified"]
+    READ -->|"Engine RETURN · ArtifactGroupReadOutput"| SC_READ["SourceCaptureNode · resume<br/>witness из входа · data из полного RETURN"]
+    SC_READ -->|"Engine CALL · SourceCapturePreparationInput"| PRE["Исполнительная нода Source<br/>Source.prepare_capture"]
+    PRE -->|"Engine RETURN · SourceCapturePreparation"| SC_PRE["SourceCaptureNode · resume<br/>формирует CaptureTransactionInput"]
+    SC_PRE -->|"Engine CALL композиции · допуск попытки A"| BEGIN
     subgraph TX["TransactionalPythonNode · Source Capture · попытка A"]
         BEGIN["Engine → Snapshot / Publication · BEGIN"] --> AD["CALL Publication.admit"]
         AD -->|"новый C"| CHECK["CALL Source.check_capture"]
@@ -223,45 +227,69 @@ flowchart TD
     ABORT --> BARRIER
     TX -.->|"исход неизвестен"| BARRIER
     BARRIER -->|"повреждена обязательная привязка запроса · §4.4"| FAULT["Остановить продолжение без повтора<br/>Сохранить данные для разбора"]
-    BARRIER -->|"привязка проверена, нет достоверного результата · §4.4"| REC["CALL Publication.read"]
+    BARRIER -->|"привязка проверена, нет достоверного результата · §4.4"| SC_R["Тот же SourceCaptureNode · resume<br/>RecoveryRequired на исходном продолжении"]
+    SC_R -->|"Engine CALL · k+1 · запуск R после ACK dispatch<br/>исходный CaptureTransactionInput"| REC["Исполнительная нода Snapshot<br/>Publication.read"]
+    REC -->|"Engine RETURN"| SAVE_R["Engine · проверить и сохранить RETURN чтения R"]
     BARRIER -->|"результат подтверждён и сохранён, осталась очистка"| CLEAN
     BARRIER -->|"успех подтверждён, очистка завершена"| OK
     BARRIER -->|"неуспех подтверждён, очистка завершена"| STOP["Сохранить исходный канал · Engine §4.2<br/>Доменный отказ, инфраструктурная ошибка или отмена"]
-    CLEAN -->|"успех и очистка подтверждены"| OK
-    CLEAN -->|"неуспех и очистка подтверждены"| STOP
-    REC -->|"CaptureCommitted · очистка завершена"| OK
-    REC -->|"CaptureCommitted сохранён, осталась очистка"| CLEAN
-    REC -->|"конфликт привязки, очистка завершена"| STOP
-    REC -->|"конфликт привязки сохранён, осталась очистка"| CLEAN
-    REC -->|"нарушение целостности"| FAULT
-    REC -->|"неизвестный исход"| HOLD["Остановить повтор эффектов"]
-    REC -->|"CaptureRetryAllowed"| AGAIN["Caller может запросить новый допуск<br/>тот же C и исходная подготовка"]
+    CLEAN -->|"без R · успех и очистка подтверждены"| OK
+    CLEAN -->|"без R · неуспех и очистка подтверждены"| STOP
+    SAVE_R -->|"окончательный результат сохранён, осталась очистка"| CLEAN
+    CLEAN -->|"при наличии сохранённого R · выход допустим"| SC_RESULT["Тот же SourceCaptureNode · resume k+2<br/>CallResults с проверенным RETURN чтения R"]
+    SAVE_R -->|"очистка завершена, выход допустим · §4.8"| SC_RESULT
+    SC_RESULT -->|"CaptureCommitted"| OK
+    SC_RESULT -->|"CaptureTransactionRefused · конфликт привязки"| STOP
+    REC -->|"Engine · нарушение целостности"| FAULT
+    SAVE_R -->|"CaptureOutcomeUnresolved"| HOLD["Сохранить A, K и исходное ожидание<br/>Повтор записи запрещён"]
+    SC_RESULT -->|"CaptureRetryAllowed · разрешение действует, отмены нет"| AGAIN["Caller может запросить новый допуск A2<br/>тот же C и исходная подготовка"]
     OK -.->|"только при действующей L и готовности всей операции"| FIN
     FIN --> W["write_changes · продолжение по §1"]
     classDef parent fill:#e0ecff,stroke:#396cb0,color:#132f59
     classDef leaf fill:#dff5e9,stroke:#23805b,color:#123f30
     classDef infra fill:#ede4ff,stroke:#7541a3,color:#362052
-    class SC parent
+    class SC,SC_READ,SC_PRE,SC_R,SC_RESULT parent
     class READ,PRE,REC,AD,CHECK,RW,APP,SEAL,PROT,PC leaf
-    class BEGIN,COM,OLD,ABORT,BARRIER,CLEAN infra
+    class BEGIN,COM,OLD,ABORT,BARRIER,CLEAN,SAVE_R infra
     style TX stroke:#7541a3,stroke-width:3px
 ```
 
-На схеме [Engine §4.3](dag-transactional-python-node.md#43-атомарный-допуск-и-исход-попытки) определяет переходы попытки A, [§4.4](dag-transactional-python-node.md#44-восстановление-без-гонки) — условия чтения после барьера, [§4.2](dag-transactional-python-node.md#42-срок-жизни-checkpoint-и-отмена) — канал возврата после очистки.
+На схеме [Engine §4.3](dag-transactional-python-node.md#43-атомарный-допуск-и-исход-попытки) определяет переходы попытки A, [§4.4](dag-transactional-python-node.md#44-восстановление-без-гонки) — условия чтения после барьера, [§4.2](dag-transactional-python-node.md#42-срок-жизни-checkpoint-и-отмена) — канал возврата после очистки. Возобновления одной и той же связывающей ноды и сохранение RETURN показаны по [§4.8](dag-transactional-python-node.md#48-восстановление-ожидающего-caller). При уже сохранённом достоверном результате R повторный CALL чтения для завершения очистки не нужен.
+
+#### Внешний вход SourceCaptureNode
+
+**ACCEPTED · 19.12.2026 · G0 на готовых входах.** Внешний caller передаёт один строгий неизменяемый `SourceCaptureNodeInput`. Это [композиционный POJO ноды](../../docs/tz_engine_node_context.md#L51) семейства Source. Он объединяет публичные значения без загрузки данных или выбора следующего вызова.
+
+| Обязательное поле | Источник и потребитель |
+|---|---|
+| `operation_id: EntityUid` | Стабильный C от владельца запроса Capture → `CaptureTransactionInput.operation_id`. Сохранить различие с [идентификатором операции L и capture_uid](dag-transactional-python-node.md#31-что-именно-подтверждает-каждая-идентичность). |
+| `witness: SourceCaptureWitness` | [Кандидат Source](../../backend/app/dataModel/sourceVersioning/sourceCaptureWitness.py#L15) от производителя входа → [подготовка Source](source-capture-dag-contracts.md#c2-source). |
+| `read: ArtifactGroupReadInput` | [Единый запрос Artifacts](artifacts-public-staging-dag.md#групповой-контракт-чтения-g0) с L, полным B и лимитами → первый CALL целиком. Для композиции взять L из `read.lease`. |
+
+Поле `read` исключает вторую копию L, B и бюджетов на верхнем уровне. Доверенное основание чтения связано с конкретным вызовом по [№10.1](artifacts-public-staging-dag.md#допуск-исходного-набора-g0). Сохранённый Input сам права не даёт. [Engine §4.6](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок) определяет сверку передачи и восстановления. После подтверждённого выхода и очистки caller получает существующий `SourceCaptureRef`. Сохранить конкретные ошибки внешнего чтения, Source и композиции без дополнительной оболочки. Регистрация ноды и полный состав E остаются OPEN.
+
+#### Управление подготовкой до попытки A
+
+1. `SourceCaptureNode` через Engine DAG выполняет CALL исполнительной ноды Artifacts с полем `read` целиком. Эта нода вызывает `Artifacts.read_verified`. Engine возвращает результат в `SourceCaptureNode` через RETURN.
+2. После подтверждения успешного RETURN `SourceCaptureNode` формирует [вход подготовки Source](source-capture-dag-contracts.md#c2-source) из исходного `witness` и полного `ArtifactGroupReadOutput` в поле `data`. Через Engine DAG она выполняет отдельный CALL исполнительной ноды Source. Эта нода вызывает `Source.prepare_capture`. Engine возвращает результат в `SourceCaptureNode` через RETURN.
+3. После подтверждения успешного RETURN `SourceCaptureNode` формирует [CaptureTransactionInput](publication-source-capture-transaction.md#привязка-и-результат) из C, исходной L и всей `SourceCapturePreparation`. Только `SourceCaptureNode` инициирует CALL композиции через Engine DAG. Для продолжения после восстановления действуют [правила проверки RETURN](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок).
 
 #### Обязательства Artifacts в G0
 
 | Операция | Что проверяет и гарантирует | Когда остановиться |
 |---|---|---|
-| `read_verified` | До `Publication.admit`, перед первым физическим чтением в пределах защищённого доступа проверить PREPARING, OPEN, актуальный fence L, право чтения и защиту **всего B**. Передать Source [проверенные данные](source-capture-dag-contracts.md#c1-исходный-набор-и-artifacts). | [Повторный open_operation может вернуть закрытую L](../../backend/tests/snapshotCore/storage/artifacts/test_leases.py#L161). Само наличие L или hold не даёт права чтения. Недопустим частичный результат. |
-| `prepare_write` | Только при NEW проверить защиту B внутри A, зарезервировать Rw и приобрести один writer под L. Вернуть [StagingReservation](../../backend/app/dataModel/artifacts/lifecycle/lease.py#L22). | При утрате допуска, конфликте дескриптора или занятом writer исключить append. |
-| `seal` | По [правилу G0 NEW](../../docs/tz_world_snapshot.md#проверка-witness-при-seal-в-g0) зачесть [результат append](source-capture-dag-contracts.md#проверка-и-запись-source-в-общей-транзакции). После seal Rw подтвердить защиту H, освободить только приобретённый этой попыткой writer и вернуть точный ArtifactRef. | Без подтверждения записи исключить seal. До подтверждения освобождения writer запрещён успешный RETURN. |
-| `check_protection` | **ACCEPTED · 2026-12-16.** Отдельный CALL при Source REPLAY для нового C. По подтверждённой L проверить доступность и существующее удержание каждого ref из [H](#маршрут-g0). Другие удержания L допустимы. Успешный RETURN нужен [Publication.prepare_commit](publication-source-capture-transaction.md#публичные-операции-publication). | Недостаточная защита хотя бы одного ref исключает успех. Запрещены изменения Artifacts, включая новые holds, reservation, writer, append и seal. |
+| `read_verified` | До `Publication.admit` выполнить [допуск и защищённое чтение всего B](artifacts-public-staging-dag.md#допуск-исходного-набора-g0). Вернуть `ArtifactGroupReadOutput` своей исполнительной ноде. [Следующий CALL выбирает SourceCaptureNode](#управление-подготовкой-до-попытки-a). | [Повторный open_operation может вернуть закрытую L](../../backend/tests/snapshotCore/storage/artifacts/test_leases.py#L164). Само наличие L или hold не даёт права чтения. Недопустим частичный результат. |
+| `prepare_write(ArtifactWitnessInput)` | Только при NEW проверить защиту B внутри A, зарезервировать Rw и приобрести один writer под L. Вернуть [StagingReservation](../../backend/app/dataModel/artifacts/lifecycle/lease.py#L22). | При утрате допуска, конфликте дескриптора или занятом writer исключить append. |
+| `seal(ArtifactSealInput)` | По [правилу G0 NEW](../../docs/tz_world_snapshot.md#проверка-witness-при-seal-в-g0) зачесть [результат append](source-capture-dag-contracts.md#проверка-и-запись-source-в-общей-транзакции). После seal Rw подтвердить защиту H, освободить только приобретённый этой попыткой writer и вернуть точный ArtifactRef. | Без подтверждения записи исключить seal. До подтверждения освобождения writer запрещён успешный RETURN. |
+| `check_protection(ArtifactWitnessInput)` | **ACCEPTED · 16.12.2026, результат уточнён 17.12.2026.** Отдельный CALL при Source REPLAY для нового C. По подтверждённой L проверить доступность и существующее удержание каждого ref из [H](#маршрут-g0). Другие удержания L допустимы. После проверки всего H вернуть точный `ArtifactRef` свидетельства Rw. | Недостаточная защита хотя бы одного ref исключает успех. Запрещены изменения Artifacts, включая новые holds, reservation, writer, append и seal. |
 
 **ACCEPTED · 2026-12-16 · общая проверка Artifacts.** Обе ветви используют общие проверки допуска, fence и удержаний. При входе в A заново сверяются изменяемые условия. [Запрет RELEASE при OPEN](../../backend/app/db/migrations/0001_initial.sql#L2100) и [запрет повторного открытия](../../backend/app/db/migrations/0001_initial.sql#L2114) обеспечивают непрерывность для той же подтверждённой L и fence. Передача event_id через DAG не требуется. Сохранить различия отказов допуска, занятости, недоступности, инфраструктурной ошибки, отмены и неизвестного исхода.
 
-- Для нового C внутри A сохранить C как идентификатор операции транзакции. В `prepare_write` (NEW) и `check_protection` (REPLAY) DAG передаёт поле `lease` из [подтверждённого CaptureAdmitted](publication-source-capture-transaction.md#привязка-и-результат). В `seal` L уже входит в [StagingReservation.lease](../../backend/app/dataModel/artifacts/lifecycle/lease.py#L26) из результата `prepare_write`. Второй вход L для seal не нужен. Artifacts не получает модель Publication. [Engine §4.6](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок) определяет проверку этих связей.
-- В [проверке lease](../../backend/app/db/repositories/sqlite/artifacts/catalogStore.py#L113) отделить получение сведений об операции от общей проверки привязки, цепочки admission и fence. Только внутри A на подтверждённом маршруте использовать гарантию PREPARING без повторной загрузки журнала L. Artifacts по своим актуальным данным проверяет целостность цепочки, OPEN и соответствие fence перед использованием. Сохранить [различимые отказы допуска](../../backend/app/dataModel/artifacts/lifecycle/leaseFailure.py#L13). Обычный staging и Snapshot Apply сохраняют действующие гарантии.
+**ACCEPTED · 17.12.2026 · №10.5 и №10.6.** Для нового C идентификатором операции транзакции остаётся C. Обе ветви используют один строгий неизменяемый `ArtifactWitnessInput`. Поле `lease: OperationLeaseRef` берётся из [CaptureAdmitted.lease](publication-source-capture-transaction.md#привязка-и-результат), поля `body_refs: tuple[ArtifactRef, ...]` и `witness_ref: ArtifactRef` — из [подготовки Source](source-core-capture-prune-configuration.md#sourcecapturepreparation). Две операции вызываются раздельно, флаг выбора ветви не передаётся.
+
+- В `ArtifactSealInput` передавать `reservation: StagingReservation` из успешного RETURN [append_capture](source-capture-dag-contracts.md#проверка-и-запись-source-в-общей-транзакции) и `body_refs` того же типа из той же подготовки. Сверить reservation целиком с RETURN `prepare_write` этой A. L и Rw уже содержатся в reservation. Для проверки H достаточно body_refs и reservation.ref.
+- Artifacts не получает модели Publication и Source. По [Engine §4.6](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок) связать полный вход и фактический RETURN каждой операции с A. Одинаковый Rw при пропущенном Rb не подтверждает защиту H. Результат выбранной ветви проверяет [Publication перед подготовкой commit](publication-source-capture-transaction.md#публичные-операции-publication).
+- В [проверке lease](../../backend/app/db/repositories/sqlite/artifacts/catalogStore.py#L113) отделить получение сведений об операции от общей проверки привязки, цепочки admission и fence. Внутри A использовать гарантию PREPARING из `Publication.admit` без повторной загрузки журнала L. Artifacts по своим актуальным данным проверяет целостность цепочки, OPEN и соответствие fence перед использованием. Обычный staging и Snapshot Apply сохраняют действующие гарантии.
 - Для каждого ref из B при подготовке и из H после seal либо при REPLAY переиспользовать [поиск и сверку полного дескриптора](../../backend/app/db/repositories/sqlite/artifacts/catalogStore.py#L82), [проверку состояния SEALED](../../backend/app/db/repositories/sqlite/artifacts/catalogStore.py#L97) и [проверку цепочки удержаний](../../backend/app/db/repositories/sqlite/artifacts/holderEvents.py#L22). Состояние каталога не заменяет [проверку содержимого](source-capture-dag-contracts.md#c1-исходный-набор-и-artifacts) и проверку witness владельцем Source.
 - Вынести общую проверку из [seal_in_scope](../../backend/app/db/repositories/sqlite/artifacts/catalogStore.py#L205) и [writer](../../backend/app/db/repositories/sqlite/artifacts/leaseWriter.py#L95) в одну внутреннюю функцию Artifacts. Для точных operation_id и fence из L последнее событие проверенной цепочки удержания данного артефакта должно быть `ACQUIRE`. Более ранний `ACQUIRE` с последующим `RELEASE` не подтверждает защиту. Различать повреждение цепочки и отсутствие удержания. Одного is_held недостаточно.
 - [read_operation_held](artifacts-scoped-held-refs-contract.md) оставить для [Snapshot Apply перед handoff](../../backend/app/application/worldSnapshot/service/snapshotAttemptSteps.py#L94). Его контракт требует write scope самой операции L, CLOSED и APPLYING. Не расширять этот контракт для REPLAY и не вводить второй механизм учёта удержаний. См. [проверенные примеры](dag-transactional-python-node-engine-inventory.md#защита-при-replay).
@@ -270,7 +298,9 @@ flowchart TD
 
 **ACTUAL.** Обычный [seal](../../backend/app/application/artifacts/staging/artifactStaging.py#L57) получает writer самостоятельно. В G0 повторное получение исключено. [seal_in_scope](../../backend/app/db/repositories/sqlite/artifacts/catalogStore.py#L193) проверяет наличие активного writer под L. Если W1 освобождён и под той же reservation получен W2, эта проверка проходит. В G0 попытка, приобретавшая W1, должна остановиться до seal и не освобождать W2.
 
-**OPEN.** Точные публичные контракты и исполнение в общей A. Проверить переиспользование `seal_in_scope` и [операций writer](../../backend/app/db/repositories/sqlite/artifacts/leaseWriter.py#L85) с привязкой к приобретению по [критериям доступа Engine](dag-transactional-python-node.md#5-что-закрыть-до-решения-о-реализации).
+**ACCEPTED · 18.12.2026 · отказы Artifacts.** Для нарушения требования `WRITABLE` передавать [ArtifactLeaseFailure](../../backend/app/dataModel/artifacts/lifecycle/leaseFailure.py#L23) через объявленный E. При занятости writer в `prepare_write` вернуть отдельную причину Artifacts с исходной `StagingReservation` через E. Не вводить второй тип reservation и `StageAttemptPermit` обычного staging. Откатить A без append и освобождения чужого writer. Замена уже приобретённого W1 на W2 нарушает инвариант и требует технической ошибки. [Занятость K](dag-transactional-python-node.md#47-защита-исходной-операции) и [отказы чтения](artifacts-public-staging-dag.md#допуск-исходного-набора-g0) имеют другие основания.
+
+**OPEN · реализация.** Предъявить окончательные сигнатуры, конкретные классы отказов и исполнение в общей A. Проверить переиспользование `seal_in_scope` и [операций writer](../../backend/app/db/repositories/sqlite/artifacts/leaseWriter.py#L85) с привязкой к приобретению по [критериям доступа Engine](dag-transactional-python-node.md#5-что-закрыть-до-решения-о-реализации).
 
 #### Границы результата
 

@@ -1,25 +1,24 @@
-# WORLD-PLAN-GRAPH-1 — Граф зависимостей GEO-1 / SPATIAL-1 / GEN-DAG-1 / PHYSICS-1 / TIME / LOD-SIM-1
+# WORLD-PLAN-GRAPH-1 — зависимости реализации генератора, записи и Source Capture
 
-**Статус:** архитектурная карта межплановых gates, v6.18 (2026-11-08), с cross-cutting навигацией ERROR-CONTRACTS-1 и пооперационными handoff публичных доменных методов генератора; **не** разрешение на код, изменение POJO/enum, cutover или закрытие owning-планов. Путь документа: `.cursor/plans/world-generation-plan-dependency-graph.md`.
+**Сверка на 2026-12-19.** Первый срез TX-ENGINE реализован и прошёл независимое ревью. Принята [передача данных подготовки G0](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок). **SC-G0 остаётся OPEN.** Для физического исполнения на готовых входах остаются обязательства шести направлений (§§0.3, 5.3, 12). Генератор (§0.1) и локальная запись (§0.2) сохраняют свои условия приёмки. Датированные статусы прежних срезов действуют в пределах своих дат.
 
-**Актуальная сводка записи и две связанные диаграммы — §0 (2026-12-12).**
-Очередь §12 и статусы v6.18 сохраняют датированное evidence; они не отменяют
-последующую scoped приёмку записи. Полная повторная приёмка всех owning-планов
-генерации этим обновлением не заявляется.
+Карта не даёт разрешения на реализацию, изменение ТЗ, схемы или переключение production. Междоменные решения проходят через [назначенного координатора](../rules/interdomain-contract-coordination.mdc) и пользователя по [критериям DAG](../rules/dag-generator-interface.mdc#обязательная-приёмка-плана-любого-домена). Полная приёмка планов здесь не проводится.
 
 **Назначение:** показать зависимости **конкретных этапов**, а не объявлять один большой план prerequisite другого. Нормативный источник контрактов, статусов и доказательств приёмки — **соответствующий owning-план**; эта карта не вводит новые API, владельцев, типы, численные budgets, путь хранения, обязательный глобальный порядок и не меняет его решение. При конфликте сначала исправить и согласовать owning-план, затем синхронизировать эту карту.
 
-## 0. Генерация и запись: две диаграммы одного графа планов — 2026-12-12
+## 0. Зависимости работ на 2026-12-19
 
-Первый граф генерации сохранён: подробные диаграммы §§3–4 и реестр рёбер §5
-не удалены и не заменены новой архитектурой. Ниже две сводные проекции той же
-карты. Стрелка обозначает зависимость указанного этапа; пунктир — handoff,
-который требует конкретного binding, а не новый принятый CALL или parent/child.
-Зелёный — scoped PASS; жёлтый — частичная/контрактная готовность; серый —
-полная production-приёмка не подтверждена этой сверкой. Это не оценка процента
-готовности всего домена и не утверждение, что при сером статусе кода нет.
+Сплошная стрелка показывает необходимый результат для указанного этапа, пунктир — зависимость конкретного потребителя. Порядок CALL указан в [общей схеме](dag-multidomain-patch-publication-draft.md#маршрут-g0). В §§0.1–0.2 зелёным отмечен принятый объём, жёлтым — частичная готовность, серым — открытая интеграция.
 
-### 0.1. Генератор — переход на DAG-контракты (2026-12-12)
+| Обозначение | Что подтверждено |
+|---|---|
+| ACTUAL | Существующий механизм или наблюдение на указанном примере |
+| ACCEPTED | Решение пользователя в названных границах |
+| PROPOSED | Предложение, требующее согласования |
+| OPEN | Не хватает решения, контракта или проверки, указанной у этапа |
+| Локальный PASS | Проверен конкретный срез. Более широкая приёмка требует собственных доказательств |
+
+### 0.1. Генератор — переход на DAG-контракты
 
 Текущая работа — разобрать существующие маршруты генератора на публичные операции
 и согласовать их вызовы через Engine. По [решению GEN-DAG-1 от 16.11](gen-dag-1-post-geo-ws.md)
@@ -31,44 +30,47 @@
 flowchart TD
     JOINT["GEO ↔ Spatial<br/>EF-1 и SP-1 приняты документально"]
     JOINT --> GEO["GEO-1 · Hydrology<br/>R1 + G1 выбраны · CRUD и pipelines на согласовании"]
-    JOINT --> SP["SPATIAL-1 · SP-P1 / P2R приняты<br/>SP-P2W частично · F6 технически проверен"]
-    GEO --> GATE["GEO-ACCEPTED · G10-A открыт"]
-    GATE --> H["SP-H · доказательство источника"]
+    JOINT --> SP["SPATIAL-1 · P0 / P1 / P2R приняты<br/>F6 · локальный ACCEPT"]
+    SP --> P2["SP-P2W → SP-P2 · OPEN"]
+    STAGE["SN-STAGE · порт публикации"] --> P2
+    JOINT --> G10["G10-A · production source OPEN"]
+    G10 --> H["SP-H · доказательство источника"]
     H --> INDEX["SP-P3I · сборка корня воды"]
     SP -->|"P0 и P1"| INDEX
     INDEX --> ROOT["SP-P3W / P3 · публикация корня"]
-    SP -->|"после SP-P2"| ROOT
-    ENTRY["Pack V2 · условия активации"] --> ROOT
+    P2 --> ROOT
+    ENTRY["PACK-ENTRY-CONTRACT · активация Pack"] --> ROOT
+    SC["SP-1C · общий контракт"] --> READ
     ROOT --> READ["SP-3 · базовое чтение воды"]
     READ -. "только для чтения воды" .-> WATER["SP-3S / SP-R1 / SP-R2<br/>Интеграция чтения в игре · §4"]
     GEO -. "контракты операций GEO" .-> CARDS
     BAKE["GEN-BAKE-READ · чтение bake"] -. "контракты" .-> CARDS
     SURF["GEN-SURFACE-PLAN · подготовка поверхности"] -. "контракты" .-> CARDS
-    CARDS["GEN-DAG-1 · GEN-P0<br/>Согласование графа и контрактов"] --> GEN["GEN-DAG-1 · интеграция генератора"]
+    P0["GEN-P0 · карта сценариев и callers"] --> CARDS["GEN-CONTRACTS · пооперационный контракт"]
+    CARDS --> PORTS
     BAKE -. "проверенные операции" .-> PORTS
     SURF -. "проверенные операции" .-> PORTS
     GEO -. "публичные операции GEO" .-> PORTS
     FAM["Cache / Pack / Source<br/>Локальные семейства DAG"] -. "по потребителю" .-> PORTS
-    PORTS["GEN-PORTS · готовность нужных операций"] --> GEN
-    ENG["DAG-TYPING-1 · A1–A3"] --> GEN
-    GEN --> CUT["GEN-CUTOVER · переключение генератора"]
-    GATE --> CUT
+    PORTS["GEN-PORTS · изолированные bindings"] --> CUT["GEN-CUTOVER · единое переключение"]
+    ENG["DAG-TYPING-1 · A1–A3"] --> CUT
+    GATE["GEO-ACCEPTED · полная приёмка GEO"] --> CUT
+    SCOPE["GEN-ALIGN и решение SP-R2 · §4.1"] --> CUT
     CUT --> E2E["GEN-BAKE → SN-B-2 · сквозная проверка"]
+    CUT --> CLEAN["DAG-TYPING B1 → B2 → B3"]
     classDef done fill:#dff3e4,stroke:#278344,color:#163b20;
     classDef partial fill:#fff1cc,stroke:#b88716,color:#513b09;
     classDef open fill:#edf0f5,stroke:#8793a5,color:#344054;
-    class JOINT,ENG done;
-    class GEO,SP,PORTS,FAM,CARDS,BAKE,SURF partial;
-    class GATE,H,INDEX,ROOT,ENTRY,READ,WATER,GEN,CUT,E2E open;
+    class JOINT,ENG,SC done;
+    class GEO,SP,P0,FAM,CARDS,BAKE,SURF partial;
+    class G10,GATE,H,INDEX,ROOT,ENTRY,READ,WATER,P2,STAGE,PORTS,SCOPE,CUT,E2E,CLEAN open;
 ```
 
 Параллельно с GEN-P0 можно уточнять [чтение bake](generator-public-bake-reads.md),
 [подготовку поверхности](generator-public-surface-planning.md), GEO и Spatial.
-Для конкретного участка GEN-P0 нужен согласованный контракт, для его интеграции
-через GEN-PORTS — проверенная операция. Целиком завершать смежные планы до
-начала GEN-P0 не требуется. Отдельная ветка Spatial продолжается в §4.
-Там же показана связь с записью из §0.2 через SN-RUNTIME при наличии потребителя.
-Локальная приёмка записи не закрывает GEN-CUTOVER и SN-B-2.
+[GEN-TRANSITION от 12.12](generator-dag-transition-responsibilities.md) детализирует ответственность классов. Для GEN-P0 достаточно предложений владельцев и инвентаризации, включая прямой bake API и вложенные вызовы PlanningService. Принятый срез P0 и точные публичные входы, результаты и ошибки нужны для GEN-CONTRACTS. Для GEN-PORTS требуется проверенный метод владельца. Порядок разработки внутри GEN-PORTS — исполнительные ноды, непосредственные родители, корень и общая интеграция. Условия переключения собраны в §12.
+
+По [Spatial §15.105 от 12.12](spatial-distribution-domain.md) проверка F6 охватывает COMPLETED и окончательный FAILED с повторным открытием БД. Для SP-P2W ещё нужны [подготовка Pack](pack-staging-owning-contract-delta.md), авторизованный staging Artifacts и [завершение публикации](pack-staging-completion-cutover.md). Отдельно [решение от 13.12](gen-dag-cache-pack-source-families.md#pack-read-cutover) исключило прямой вызов Pack → Artifacts. Для изменённого чтения повторно проверяются входы, регистрация и ресурсы. Старая разбивка LOCAL14 3/11 не подтверждает новый состав чтения.
 
 Основания — [GEO-1](geo-1-designed-water.md), [публичные операции GEO](geo-1-dag-public-contracts.md),
 [SPATIAL-1](spatial-distribution-domain.md), [границы F6 и SP-P3](spatial-next-slice-evidence-2026-11-24.md),
@@ -81,9 +83,9 @@ flowchart TD
 условием реализации локальных механизмов записи. Отсутствие полного production
 caller генератора не блокировало и не переоткрывает принятый mixed-срез.
 
-### 0.2. Второй граф — запись изменений и её локальная приёмка
+### 0.2. Запись изменений — локальная приёмка
 
-Актуализирован 2026-12-12 по CURRENT общего плана записи и final scoped review.
+Основания — CURRENT от 12.12 и [общая схема записи от 14.12](dag-multidomain-patch-publication-draft.md). Publication входит в Snapshot.
 Это зависимости поставки/повторного использования, не последовательный запуск
 Time-only и Lifecycle-only публикаций. Mixed выполняет один общий apply/commit.
 Статус относится к используемым локальным срезам, не к полным доменным планам.
@@ -92,32 +94,30 @@ Time-only и Lifecycle-only публикаций. Mixed выполняет од�
 flowchart TD
     PATCH["PatchSet core<br/>✅ PS-I1–PS-I2"] --> TIME
     TD["Time: подготовка и writer<br/>✅ Локальный срез"] --> TIME
-    ART["Artifacts + Publication<br/>✅ CLOSED / protection / terminal<br/>В используемой локальной границе"] --> SNAP
-    SNAP["Snapshot public apply<br/>✅ Локальная атомарная запись"] --> TIME
+    ART["Artifacts / Snapshot · C1–C6<br/>Проверка защиты"] --> SNAP
+    SNAP["Snapshot public apply · H3<br/>Publication · локальная атомарная запись"] --> TIME
     TIME["Time write-chain<br/>✅ G5 Scoped PASS"] -->|"reuse компонентов"| MIX
     LC["Subject A + Lifecycle<br/>✅ Локальный Scoped PASS"] -->|"reuse компонентов"| MIX
     PATCH --> MIX
     SNAP --> MIX
     MIX["Общий план нод записи<br/>✅ Mixed Time + subject A + Lifecycle<br/>Один publication commit · Scoped PASS"]
     MIX --> EVID["✅ Commit / rollback / C2 / CAS<br/>Unknown / cancel / reopen replay<br/>5 restore фаз · exact typing"]
-    SNAP -. "для конкретного потребителя записи из §0.1" .-> PROD["⬜ Production binding и E2E / N5"]
-    ART -. "статус документа" .-> DOC["⚠ Синхронизация owning Artifacts/Snapshot plans<br/>Не повторная реализация"]
-    SNAP -. "статус документа" .-> DOC
+    MIX -. "повторное использование" .-> PROD["Production binding и E2E / N5 · OPEN"]
+    OWN["Производители и секции сценария<br/>Регистрация и DI"] --> PROD
+    CAP["Source Capture · §0.3"] -. "если сценарию нужен witness" .-> PROD
     classDef done fill:#dff3e4,stroke:#278344,color:#163b20;
-    classDef sync fill:#fff1cc,stroke:#b88716,color:#513b09;
     classDef open fill:#edf0f5,stroke:#8793a5,color:#344054;
     class PATCH,TD,ART,SNAP,TIME,LC,MIX,EVID done;
-    class DOC sync;
-    class PROD open;
+    class PROD,OWN,CAP open;
 ```
 
 | Owning план / участок | Подтверждённый статус и предел |
 |---|---|
-| [PatchSet core](patch-set-core-implementation.md) | PS-I1–PS-I2 реализованы и приняты; не общий production union |
-| [Time write-chain](time-write-chain-domain-boundaries.md) | G5 Scoped PASS отдельной Time цепочки; не полный генератор |
-| [Lifecycle](entity-lifecycle.md) | Локальный generic/mock A с subject/evidence принят; production migration отдельно |
-| [Общий план нод записи, CURRENT](dag-write-nodes-implementation.md#current-цепочка-подготовки--patchset--snapshot-по-нодам--2026-12-12) | Mixed реализован и принят: reviewer 01a26a71-8c47-7d92-8390-568d935df45d, 16 файлов; отдельно пользовательский «Pass». 13 mixed+typing OK, отдельно 101 regression OK, Pyright 0. Это evidence reviewer, не новый прогон этой карты |
-| [Artifacts delivery](artifacts-public-staging-dag.md) / [Snapshot trace](snapshot-public-apply-atomic-trace.md) | Верхние записи ещё описывают runtime/cutover как предстоящие; не использовать их как доказательство отсутствия принятых механизмов. Owning документальная синхронизация остаётся отдельно, без повторной реализации |
+| [PatchSet core](patch-set-core-implementation.md) · 19.11 | PS-I1–PS-I2 приняты, assembler переиспользуется. Production union и регистрация отдельно |
+| [Time write-chain](time-write-chain-domain-boundaries.md) · 12.12 | G5 локальный PASS для G1–G4 Time. Источник входа и production wiring отдельно |
+| [Lifecycle](entity-lifecycle.md) · [вариант A, 11.12](dag-write-nodes-implementation.md#L380) | Локальный PASS generic/mock с subject A и evidence. Реальные специализации и миграция хранилища отдельно |
+| [Общий план нод записи, CURRENT](dag-write-nodes-implementation.md#L5) | Mixed принят 12.12 в тестовой композиции. Reviewer 01a26a71-8c47-7d92-8390-568d935df45d, 16 файлов. Отдельно пользовательский «Pass». 13 mixed+typing OK, отдельно 101 regression OK, Pyright 0. Это evidence reviewer, не новый прогон этой карты |
+| [Snapshot/H3](snapshot-public-apply-atomic-trace.md) и [Artifacts](artifacts-public-staging-dag.md) | Принятый H3 сохраняется. Описанный 09.12 переход на атомарную проверку защиты получил [функциональный локальный PASS C1–C6](dag-write-nodes-implementation.md#L510). Полная архитектурная приёмка этим не подтверждена. Проверка защиты не возвращает тела для Capture |
 | [GEN-DAG](gen-dag-1-post-geo-ws.md) / [node dependency](gen-dag-node-dependency.md) | Existing граф и контрактные gates сохранены; полный production cutover этой сверкой не принят. Нельзя переносить mixed PASS на все его ветви |
 
 Mixed evidence подтверждает один publication commit Time/subject/Lifecycle,
@@ -128,13 +128,59 @@ Time writer/public apply/mixed binding в этой карте superseded тол�
 локальном scope; остальные gates не закрываются автоматически. Новых нод,
 контрактов, runtime-правок и задач владельцам диаграммы не назначают.
 
+### 0.3. TransactionalPythonNode и Source Capture — G0 OPEN
+
+**19.12 · локальный PASS первого среза TX-ENGINE.** В рабочем коде есть [PublicNode](../../backend/app/application/engine/nodeTypes/publicNode.py#L55), [TransactionalPythonNode](../../backend/app/application/engine/nodeTypes/transactionalPythonNode.py#L17), [регистрация](../../backend/app/application/engine/registration/nodeRegistry.py#L40), [проверка состава и достижимости](../../backend/app/application/engine/runtime/graphs/transactionGraph.py#L15) и [проверка шага без публикации результата](../../backend/app/application/engine/runtime/execution/nodeRunner.py#L51). [Повторное независимое ревью](codex://threads/01a275c4-959a-7c03-b937-4630f48e0900) закрыло все четыре замечания. Ревьюер сообщил о 381 успешном тесте, чистой положительной проверке Pyright и совпадении 80 ожидаемых диагностик. При обновлении карты повторно прошли все 23 [адресных теста](../../backend/tests/dag_typing/registry/test_transactional_nodes.py#L180) из этого набора.
+
+**Граница исполнения.** Если из корня достижима транзакционная композиция, [GraphCompiler](../../backend/app/application/engine/runtime/graphs/graphCompiler.py#L78) отклоняет запуск через обычный путь с требованием адаптера владельца и режима B. [Тест достижимости](../../backend/tests/dag_typing/registry/test_transactional_nodes.py#L181) подтверждает этот отказ. Физическое исполнение A, интеграция участников и восстановление исхода ещё требуют сквозной проверки.
+
+**Что нужно предъявить.** [Engine §5, 18.12](dag-transactional-python-node.md#5-что-закрыть-до-решения-о-реализации) требует совместного доказательства на реальных Engine и SQLite. На входе уже есть кандидат witness, идентификаторы, допуск подготовки L, весь набор B (Rc и обязательные Rb), права и бюджеты. Их проверка обязательна. Полный вызов генератора, реализация производителей G1 и production wiring в эту проверку не входят. Произвольный DTO вместо фактического результата чтения внутри G0 недопустим.
+
+[Режим B](dag-transactional-python-node.md) принят как направление 13.12 для конкретного исполнения. 15–17.12 уточнены попытка, физический выход, декларация, типизация, отмена и восстановление. Необходимость атомарности обоснована сменой ревизии до записи и риском частичного результата при отказе последнего удержания.
+
+По [маршруту G0](dag-multidomain-patch-publication-draft.md#маршрут-g0) **ACCEPTED** с 14.12 — порядок доменных CALL и границы попытки Source Capture. С 19.12 приняты [внешний вход](dag-multidomain-patch-publication-draft.md#внешний-вход-sourcecapturenode) и [правила корреляции](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок). **PROPOSED** — состав из 12 нод. **OPEN** — оставшиеся типы, регистрации и доказательство исполнимости. При их сверке [сохранять принятый маршрут](dag-transactional-python-node.md#5-что-закрыть-до-решения-о-реализации).
+
+```mermaid
+flowchart TD
+    TX-ENGINE["Engine · первый срез PASS<br/>Физическое исполнение B · OPEN"] --> SC-G0
+    TX-VALUES["Engine · сохранность значений"] --> SC-G0
+    TX-K["Общий журнал · исключительность K"] --> SC-G0
+    TX-PUBLICATION["Snapshot / Publication · исход C"] --> SC-G0
+    TX-ARTIFACTS["Artifacts · доступ и защита"] --> SC-G0
+    TX-SOURCE["Source · ревизии и witness"] --> SC-G0
+    SC-G0["G0 · проверка на готовых входах"] --> SC-G4
+    SC-G1["G1 · производители и полнота"] --> SC-G4
+    SC-G2["G2 · выдача права и удержания"] --> SC-G4
+    SC-G3["G3 · историческое чтение"] --> SC-G4
+    SC-G4["G4 · один полный пример и интеграция"] --> SC-G5["G5 · независимая сверка и решение пользователя"]
+    SC-G5 -. "для выбранного сценария" .-> USE["Подключение Capture · OPEN"]
+```
+
+Верхние шесть входов — части одной проверки G0. Их можно прорабатывать параллельно на общих примерах. Доказательства по каждому входу перечислены в §5.3. G1–G3 обозначают отдельные вопросы [Source §E](source-capture-dag-contracts.md#e-порядок-уточнения-и-критерии-закрытия). Совпадение номеров с Time G1–G5, GEO G1 и Artifacts C1–C6 не создаёт зависимости.
+
+#### Что принято 18 декабря и чем это проверить
+
+| ACCEPTED | Доказательство исполнения OPEN |
+|---|---|
+| [Право чтения №10.1](artifacts-public-staging-dag.md#допуск-исходного-набора-g0) действует в пределах доверенного вызова `Artifacts.read_verified` при непрерывном OPEN той же L и том же fence. | TX-ARTIFACTS проверяет на готовых входах G0 происхождение допуска, привязку вызова и групповой контракт по №10.1. При закрытии L до IO, отказе последнего ref или превышении [суммарного лимита](artifacts-public-staging-dag.md#лимиты-набора-g0) — ноль чтений тел. Каждый уникальный ref читается один раз. |
+| [Source C1–C2](source-capture-dag-contracts.md#c1-исходный-набор-и-artifacts) получает полное неизменяемое содержимое по значению. По [Engine §4.6](dag-transactional-python-node.md#46-происхождение-подготовки-и-порядок) после restore новое IO требует нового допуска. Подтверждённый полный RETURN используется без повторного чтения B и требования прежней OPEN L. | Проверить происхождение и точность всех полей. Для новой операции C изменяемые условия проверяются внутри физической попытки A. При PREPARING + CLOSED без исхода L возможна предварительная вставка C, затем отказ Artifacts и подтверждённый откат без эффектов. При READY + CLOSED отказ Publication до вставки. Прежний подтверждённый C проверять на точном повторе отдельно. |
+| [Стоимость checkpoint проверяется в сквозном G0](dag-transactional-python-node.md#сквозная-проверка). [Модель от 17.12](dag-transactional-python-node-engine-inventory.md#передача-содержимого-из-artifacts-в-source) для тела 1 МиБ показала 1 400 155 байт графа после RETURN и 2 799 311 после следующего CALL. | На максимальном разрешённом реальном BLOB и применимых SQL_ROWS с соседними вызовами измерить также завершение и упаковку остановки, число и объём записей, время сохранения и restore, пик памяти и влияние на продление владения. Проверить точность и отказ при повреждении без логирования тел. Изменение формата ради второй копии не принято. |
+
+**Конфликт в общем журнале · ACCEPTED 18.12.** По [Engine §4.7](dag-transactional-python-node.md#47-защита-исходной-операции) доказанная занятость K до BEGIN даёт техническую ошибку композиции `TransactionAdmissionBusy`. Доменный метод не запускается. Для прежних клиентов [сохраняется OperationBusyError](publication-operation-exclusivity.md#ошибки-и-потребители). [Отказ самой Publication](publication-source-capture-transaction.md#исход-операции-после-барьера) передаётся через объявленный E с сохранением причины. Для [конфликта видов операций](publication-operation-exclusivity.md#виды-операций-и-чтение) принят расширенный набор видов журнала, конкретный тип `JournalOperationKind` остаётся PROPOSED. В TX-K проверить различимость отказов до и после restore и отсутствие автоматического повтора при занятом K.
+
+**Сквозная проверка.** В [сценарии §5](dag-transactional-python-node.md#сквозная-проверка) сопоставить RETURN с состоянием из независимой сессии для NEW и REPLAY. Проверить смену ревизии, отказ последнего участника, отмену между CALL, потерю ACK commit/rollback и восстановление до и после сохранения результата. Исключить частичную видимость, повтор эффекта и ложное подтверждение отката. При неизвестном исходе чтение допустимо после барьера. Отдельно подтвердить совместимость обычных CALL и принятых маршрутов §0.2.
+
+**Приоритет плана G0 · уточнение пользователя 18.12.2026.** Для проверки композиции применять [Engine §1.1](dag-transactional-python-node.md#11-общий-контракт-и-композиция) и [§4.2](dag-transactional-python-node.md#42-срок-жизни-checkpoint-и-отмена). Базовый класс `TransactionalPythonNode` по плану — `ResumablePythonNode`. При обычном внешнем CALL координатор сохраняет continuation и освобождает worker. Внутри физической попытки A все CALL и resume выполняются последовательно в одной task без промежуточного checkpoint.
+
+**Синхронизация проверена 19.12.** [Правило DAG](../rules/dag-generator-interface.mdc#применимость-транзакционной-ноды) уже указывает `ResumablePythonNode`, а [ТЗ Engine §6.1](../../docs/tz_engine_node_context.md#L105) закрепляет исключение для открытой A, включая удержание worker. [Engine §3.1](dag-transactional-python-node.md#L172) также ссылается на принятую версию проекции [Publication №10.3](publication-source-capture-transaction.md#L65). В [§4.2](dag-transactional-python-node.md#L251) осталась пометка о непринятом изменении ТЗ, в [§5, п. 1](dag-transactional-python-node.md#L569) — требование синхронизации и упоминание прежней базы. Эти пометки отстают от рабочих документов и не блокируют дальнейшую проверку. [Поручение координатора](codex://threads/01a274cc-2d98-7ea0-8f8e-22009c75334b) охватывало реализацию первого среза Engine. Для остальных пяти направлений оно ограничивалось сверкой контрактов.
+
 ## 1. Участники, владельцы, статус
 
 | План и точный файл | Нормативная ответственность / текущий gate |
 |---|---|
-| [GEO-1](./geo-1-designed-water.md) — `.cursor/plans/geo-1-designed-water.md` | Hydrology canonical final source: water identity, levels, resolved membership/connectivity, final bed/geometry, proven coverage, refs/revisions. Task1–10 verified isolated; **EF-1 и joint приняты документально; GEO-I1 принят пользователем; G10-A cutover OPEN**. Контракт данных и representation выбираются **до следующего зависимого producer code step**. |
-| [SPATIAL-1](./spatial-distribution-domain.md) — `.cursor/plans/spatial-distribution-domain.md` | Общая typed read форма и требования к bounded query/materialization; конкретный Hydrology reader/index принадлежит Hydrology. **SP-0 — DONE; SP-1 принят документально; SP-P0 принят документально (§15.19); SP-M принят документально (§16.16); SP-P1-A…D, SP-P2R-A/B и SP-1C приняты (§§15.61–68, 15.82); SP-P2W на этапе проектирования и интеграционных проб (§§15.83–92)**. Water Pack/root steps отдельно от runtime Snapshot и gameplay. |
-| [Domain Patches & Snapshots](./world-domain-patches-snapshots.md) | 4C3-D и SN-CORE приняты 2026-11-04 в объёме storage core 4C2–4C4. 4D2 в работе, приняты assigned Q, player CAS и metadata builder со scoped append. Текущие срезы и evidence приведены в §12. SN-STAGE, SN-RUNTIME и B-2 имеют собственные gates. |
+| [GEO-1](./geo-1-designed-water.md) | Hydrology владеет canonical source. EF-1 и joint приняты документально. [GEO-I11.3 принят 24.11](geo-1-dag-public-contracts.md) в объёме fine procedural draft, поля W и рецепта дна. Полный fine P2, G10-A и GEO-ACCEPTED остаются OPEN. |
+| [SPATIAL-1](./spatial-distribution-domain.md) | Общие типы и ограниченное чтение. Hydrology владеет конкретным индексом и reader. SP-0/1, P0, M, P1, P2R и SP-1C приняты в своих границах. [F6](spatial-f6-finality-report.md) проверен отдельно. Остаток SP-P2W см. §0.1 и Spatial §15.105. |
+| [Domain Patches & Snapshots](./world-domain-patches-snapshots.md) | Storage core 4C2–4C4 принят 04.11. Порядок поставки и границы SN-STAGE, SN-RUNTIME и B-2 см. §1.1. Локальные приёмки записи см. §0.2. Новая проверка Snapshot через Publication для Capture см. §0.3. |
 | [DAG-TYPING-1](./dag-typing-1.md) — `.cursor/plans/dag-typing-1.md` | Общая typed инфраструктура `NodeContract`, OutputRef, runtime, NodeRegistry, parallelism: **A1–A3 implemented/verified**, **B1–B3 не завершены**, B зависит от конкретной интеграции GEN-DAG-1. |
 | [GEN-DAG-1](./gen-dag-1-post-geo-ws.md) — `.cursor/plans/gen-dag-1-post-geo-ws.md` | **Совместный дизайн нового production DAG**, точные Input/Output/Error POJO, factories, публичные domain operations и единый cutover. Старые 15 ID — AS-IS inventory, **все legacy concrete-ноды под удаление, кроме перерабатываемой `check_scene`**; нет 1:1 миграции. **GEN-NODE-JOINT-REVIEW** обязателен с мастером: Mermaid-карта зависимостей, решения keep/split публичных pipelines и per-node contracts до кода. **DRAFT/DEFERRED**: GEO-1, необходимые Patch/Snapshot gates и concrete contracts/приёмка OPEN. |
 | [GEN-BAKE-READ](./generator-public-bake-reads.md) — `.cursor/plans/generator-public-bake-reads.md` | Owning generator/Pack read-план: `read_light_bake`, full L0 и отдельный C23 read в видимой DAG-композиции, named/coordinate terrain L2. Архитектура domain reader принята (§15), но исправленные D1–D7 предъявлены на review, exact R1/R2 и реализации R3–R5 **OPEN**. Gate применяется **к соответствующим read consumers GEN**, не ко всем доменным операциям и не как целый план `DONE` до начала GEN-P0. |
@@ -151,7 +197,7 @@ Time writer/public apply/mixed binding в этой карте superseded тол�
 
 ### 1.1. Актуальный Snapshot: конкретные шаги, два publication пути и зависимость B-2
 
-**Единственный действующий план реализации Snapshot:** [Domain Patches & Snapshots, §8.3 и §8.14](./world-domain-patches-snapshots.md); нормативные семантика и staged-граница — [World Snapshot ТЗ](../../docs/tz_world_snapshot.md). `WorldPublicationRef` — pinned состояние; это не `PlanRef`, не `ArtifactRef` и не результат DAG-ноды. Эта карта **не** воскрешает архивный WS или параллельный Snapshot implementation.
+**Базовый план поставки Snapshot** — [Domain Patches & Snapshots, §8.3 и §8.14](./world-domain-patches-snapshots.md); нормативные семантика и staged-граница — [World Snapshot ТЗ](../../docs/tz_world_snapshot.md). `WorldPublicationRef` — pinned состояние; это не `PlanRef`, не `ArtifactRef` и не результат DAG-ноды. Эта карта **не** воскрешает архивный WS или параллельный Snapshot implementation.
 
 | Gate owning Snapshot | Текущий статус / что именно разблокирует |
 |---|---|
@@ -181,7 +227,7 @@ Time writer/public apply/mixed binding в этой карте superseded тол�
 
 ```mermaid
 flowchart TD
-    G["GEO-1: принят G10-A"] --> H["SP-H: producer proof"]
+    G["GEO-1 · G10-A OPEN"] --> H["SP-H: producer proof"]
     S0["SP-0"] --> S1["SP-1"]
     S1 --> P0["SP-P0"]
     S1 --> J["GEO-SPATIAL-CONTRACT: accepted joint boundary"]
@@ -202,7 +248,7 @@ flowchart TD
     PC["PACK-ENTRY-CONTRACT: активация Pack V2 · OPEN"] --> W
     W --> P3["SP-P3: publication proof"]
     P3 --> R["SP-3: base reader"]
-    S1 --> SC["SP-1C: открытые read-контракты"]
+    S1 --> SC["SP-1C · общие типы и Protocol приняты"]
     SC --> R
     H --> R
     R --> L2["SP-4: base L2"]
@@ -233,7 +279,7 @@ SP-1, GEO EF-1 и GEO-SPATIAL-CONTRACT явно приняты пользова�
 
 ```mermaid
 flowchart TD
-    A["DAG-TYPING A1–A3"] --> GEN["GEN-DAG: конкретные ноды и cutover"]
+    A["DAG-TYPING A1–A3"] --> GEN["GEN-CUTOVER · единое переключение"]
     G["GEO-ACCEPTED"] --> GEN
     GSC["GEO-SOURCE-CONTRACT: R1+G1 + GEO public CRUD/pipelines"] --> GP
     GP["GEN-PORTS: accepted public operations + required ports"] --> GEN
@@ -244,7 +290,9 @@ flowchart TD
     GEN --> B["DAG-TYPING B1–B3"]
     GEN --> GB["GEN-BAKE: production bake evidence"]
     GB --> SB["SN-B-2: bake E2E acceptance"]
-    GC["GEN-CONTRACTS: accepted GEN-P0"] --> R2["GEN-DAG water binding / SP-R2"]
+    P0["GEN-P0 · согласованный срез"] --> GC["GEN-CONTRACTS · точные контракты"]
+    GC --> GP
+    GC --> R2["GEN-DAG water binding / SP-R2"]
     GC --> GEN
     GBR["GEN-BAKE-READ: per-operation handoff"] -. "read I/O/E" .-> GC
     GBR -. "verified read method" .-> GP
@@ -335,7 +383,7 @@ flowchart TD
 
 Owners: PH-* — PHYSICS-1 §6 (PH-0/PH-ARCH/PH-ORCH/PH-AGG/PH-LOCAL/PH-LOD/PH-HANDOFF/PH-PUBLISH, а PH-*-RUNTIME/PH-GAMEPLAY-E2E — future acceptance aliases); SP-* — SPATIAL §8 (SP-H — proof GEO G10-A); SN-* и 4C*/4D*/4E* — Snapshot §8.3/8.14; GEN-* — GEN-DAG с пооперационными handoff от owning GEN-BAKE-READ/GEN-SURFACE-PLAN; DT-* — DAG-TYPING. `SN-CORE` везде означает принятие цепочки до **4C4 включительно**. `SN-APPLY-HANDLER` означает принятый применимый domain apply/commit handler (без read overlay SP-3S), не произвольный первый handler.
 
-`GEN-CONTRACTS` — совместно принятая мастером **новая Mermaid-карта** target NodeId/сценариев, доказанное AS-IS coverage/removal, решения о публичных domain pipelines и exact per-node Input/Output/Error, включая решение §4.1. В contract-acceptance конкретной ноды входят утверждённые публичные контракты вызываемых ею операций; статус proposal в GEN-BAKE-READ/GEN-SURFACE-PLAN этого не заменяет. `GEN-PORTS` — принятые **необходимые конкретным исполняемым нодам** domain-owned read/prepare/CRUD ports и применимые Patch/Snapshot ports/handlers с проверенными bindings, а не весь набор методов всех доменов. `GEN-BAKE` — evidence реальной L0 → C23 orchestration. `PACK-ENTRY-CONTRACT` — принятый DAG/Pack publication entrypoint contract SP-P3W, не GEN-BAKE. Это уточнение scope существующих aliases, а не создание нового общего facade или зависимость GEN от полного завершения двух owning-планов.
+`GEN-P0` — согласованный с пользователем срез карты сценариев, покрытие callers, решения о публичных операциях и §4.1. `GEN-CONTRACTS` — принятые точные контракты этого среза, включая Input/Output/Error и передачу полей. В contract-acceptance конкретной ноды входят утверждённые публичные контракты вызываемых ею операций; статус proposal в GEN-BAKE-READ/GEN-SURFACE-PLAN этого не заменяет. `GEN-PORTS` — принятые **необходимые конкретным исполняемым нодам** domain-owned read/prepare/CRUD ports и применимые Patch/Snapshot ports/handlers с проверенными bindings, а не весь набор методов всех доменов. `GEN-BAKE` — evidence реальной L0 → C23 orchestration. `PACK-ENTRY-CONTRACT` — принятый DAG/Pack publication entrypoint contract SP-P3W, не GEN-BAKE. Это уточнение scope существующих aliases, а не создание нового общего facade или зависимость GEN от полного завершения двух owning-планов.
 
 SP-1 + SP-M разрешают проектирование SP-R0; совместное согласование scene/read и consumer contracts является evidence его приёмки, а не отдельным prerequisite. SPATIAL ведёт пакет evidence в §8 своего плана с подтверждением domain owners и GEN-P0 owner; принятый SP-R0 передаёт пакет в SP-R1 и соответствующие concrete bindings GEN-P0. Вершина SP-R0 означает принятый результат; его входные рёбра не означают автоматическую приёмку. Exact SP-R0 contracts и PACK-ENTRY-CONTRACT остаются OPEN; owners и evidence уточнены в SPATIAL. Эти обозначения — навигационные aliases, не новые implementation steps.
 
@@ -398,6 +446,8 @@ SP-1 + SP-M разрешают проектирование SP-R0; совмес�
 | GEO-ACCEPTED | GEN-CUTOVER |
 | GEN-CONTRACTS | GEN-CUTOVER |
 | GEN-PORTS | GEN-CUTOVER |
+| GEN-P0 | GEN-CONTRACTS |
+| GEN-CONTRACTS | GEN-PORTS |
 | GEO-SOURCE-CONTRACT | GEN-PORTS |
 | GEN-CUTOVER | DT-B1 |
 | DT-B1 | DT-B2 |
@@ -439,13 +489,13 @@ SP-1 + SP-M разрешают проектирование SP-R0; совмес�
 
 ### 5.1. Ограничения scope и открытые внешние bindings
 
-- **GRAPH-Q01 / source-aware consumers:** Snapshot §6/шаг 5 зависит от World Source Versioning 2–3. Точная матрица consumers OPEN; до приёмки каждого source-aware GEN/read consumer требуется решение о применимости и evidence capture/pinning/retention/source binding. При установленной применимости добавить ребро accepted binding → конкретный consumer; сейчас не выдумывать глобальные рёбра к SP-3S/SP-R. SN-CORE и неизменённый base-Pack read не блокируются автоматически. До решения source-aware готовность не доказана.
+- **GRAPH-Q01 / source-aware consumers:** Snapshot §6/шаг 5 зависит от World Source Versioning 2–3. Точная матрица consumers OPEN; до приёмки каждого source-aware GEN/read consumer требуется решение о применимости и evidence capture/pinning/retention/source binding. При установленной применимости добавить ребро accepted binding → конкретный consumer; сейчас не выдумывать глобальные рёбра к SP-3S/SP-R. SN-CORE и неизменённый base-Pack read не блокируются автоматически. До решения source-aware готовность не доказана. Срез G0 (§0.3) проверяет механизм на готовом входе. Покрытие конкретного потребителя подтверждается при подключении, общего условия G0 для всего GEN нет.
 - **GRAPH-Q04 / river volume:** SP-3/SP-R этой карты принимают ocean/lake scope; river-volume activation отложена до GEO/Hydrology SP-H2 и отдельного reader/E2E evidence в SPATIAL. RIVER_BED/UID не доказывают z_water(x,y). Это не дополнительный prerequisite ocean/lake path.
 - **GRAPH-Q07 / cutover:** evidence §4.1 включает inventory node IDs/callers, cold-Pack ocean, accepted Snapshot и typed missing/unsupported outcomes. Unsupported не заменяет обязательные water facts. Если они нужны действующим callers, SP-R1 предшествует первому switch. Выбор и evidence OPEN в GEN-P0.
 - **GRAPH-Q10 / Physics node contract:** §4.2/§7.1: для будущего `PH-AGG-RUNTIME` нужен accepted concrete GEN-DAG Physics node binding (input/read/settings/output/effects), Hydrology runtime change contract и решение initial vs later activation. В рамках PH-0/PH-ORCH/PH-LOD также OPEN exact bounded NEAR Grade-read contract и evidence отсутствия прямых/косвенных Grade-access в FAR/MEDIUM; это **read-policy acceptance**, не новый внешний hard edge. До появления у owners точных gate names не создавать вымышленные hard edges; activation BLOCKED, PH design независим.
 - **GRAPH-Q13 / public domain operations для GEN:** применимость GEN-BAKE-READ (отдельные light/full/terrain operations) и GEN-SURFACE-PLAN (surface preparation) определяется **по каждой принятой ноде и сценарию** в GEN-P0. Contract review R1/R2 соответствующего reader и §7 GEN-SURFACE-PLAN могут идти параллельно GEN-P0, но неподтверждённый public Input/Output/Error блокирует приёмку применимого GEN-CONTRACTS, а нереализованный/непроверенный method — его binding и GEN-PORTS. Сначала owning-планы утверждают exact per-operation handoff и consumer map; после этого при необходимости добавлять именованные рёбра к конкретным consumer gates, не `whole GEN-BAKE-READ/SURFACE-PLAN DONE → all GEN-DAG`. **OPEN**, hard-edge реестр до точного решения не расширен.
 
-### 5.2. Единый реестр выполнения и готовности — актуализация 2026-11-06
+### 5.2. Реестр выполнения и готовности — срез 2026-11-06 с уточнениями §§0, 12
 
 Это снимок по owning-планам, а не новый источник приёмки. **Статус выполнения и готовность независимы:** «НЕ ВЗЯТ» может сочетаться с «ГОТОВ» или «BLOCKED». OPEN не означает автоматически «не взят»; без подтверждения начала/назначения используется «НЕ УТОЧНЁН». Строка без входных рёбер не становится готовой автоматически.
 
@@ -470,8 +520,8 @@ SP-1 + SP-M разрешают проектирование SP-R0; совмес�
 | 4C2-R | Внешние условия / критерии owning-плана | DONE | ПРИНЯТ | Принят мастером 2026-11-01 по архитектурному ревью. [Snapshot §8.13–8.14](./world-domain-patches-snapshots.md) |
 | 4C3 | 4C2-O | A–D приняты | Storage core принят | Crash takeover вне scope. |
 | 4C4 | 4C3 | Принят | SN-CORE принят | Snapshot §8.14. |
-| 4D1 | SN-CORE | Port-scope принят | SQL+BLOB проверены в 4C3-D | 4D2 в работе. |
-| 4D2 | 4D1 | В работе | Assigned Q, player CAS, metadata builder и scoped append приняты | Открытые срезы и evidence — §12 и owning-план Snapshot. |
+| 4D1 | SN-CORE | Port-scope принят | SQL+BLOB проверены в 4C3-D | Локальная проверка C1–C6 см. §0.2. |
+| 4D2 | 4D1 | Частично | Assigned Q, player CAS, metadata builder и scoped append приняты | Snapshot/H3 и проверенные потребители §0.2 сохраняют локальные приёмки. Полная приёмка 4D2 из них не следует. |
 | 4D3 | 4D2 | НЕ УТОЧНЁН | BLOCKED | Prerequisites не приняты; до кода freeze/legacy. [Snapshot §8.3, §8.13–8.14](./world-domain-patches-snapshots.md) |
 | 4E2 | 4D3 | НЕ УТОЧНЁН | BLOCKED | Prerequisites не приняты; до кода freeze/legacy. [Snapshot §8.3, §8.13–8.14](./world-domain-patches-snapshots.md) |
 | DT-A | Внешние условия / критерии owning-плана | РЕАЛИЗОВАН | ГОТОВ К АНАЛИЗУ: handoff/legacy review | A1–A3 implemented/verified; B не выполнен. Новый LEGACY-AC OPEN, DONE не выставлен. [DAG-TYPING execution evidence A3.6 / этап B](./dag-typing-1.md) |
@@ -480,9 +530,10 @@ SP-1 + SP-M разрешают проектирование SP-R0; совмес�
 | DT-B3 | DT-B2 | НЕ УТОЧНЁН | BLOCKED | Prerequisites не приняты; до кода freeze/legacy. [DAG-TYPING execution evidence A3.6 / этап B](./dag-typing-1.md) |
 | G10-A | GEO-SPATIAL-CONTRACT | ЧАСТИЧНО; CUTOVER OPEN | GEO-I1 принят | EF-1 и joint приняты документально. I1 source records/validators реализованы: I1.9: 50 tests OK, Pyright 0/0 по отчёту; producer/full fine P2 join не приняты. [GEO](./geo-1-designed-water.md) |
 | GEN-BAKE | GEN-CUTOVER | НЕ УТОЧНЁН | BLOCKED | Prerequisites не приняты; до кода freeze/legacy. [GEN-P0 / production gates](./gen-dag-1-post-geo-ws.md) |
-| GEN-CONTRACTS | Внешние условия / критерии owning-плана | СОВМЕСТНАЯ РАБОТА | Только совместное проектирование с пользователем | Новый граф и per-node I/O/E не приняты. Для применимых read/preparation нод нужны принятые public contract slices [GEN-BAKE-READ](./generator-public-bake-reads.md) / [GEN-SURFACE-PLAN](./generator-public-surface-planning.md), а не весь upstream план DONE. Draft не accepted downstream dependency; Q13 OPEN. [GEN-DAG](./gen-dag-1-post-geo-ws.md) / [реестр нод](./gen-dag-node-dependency.md) |
-| GEN-CUTOVER | DT-A, GEO-ACCEPTED, GEN-CONTRACTS, GEN-PORTS | НЕ УТОЧНЁН | BLOCKED | GEO, concrete node contracts, реальные domain public bindings/ports, Q07/Q13 и legacy closure OPEN; дополнительно условие §4.1. [GEN-P0 / production gates](./gen-dag-1-post-geo-ws.md) |
-| GEN-PORTS | Внешние условия / критерии owning-плана | НЕ УТОЧНЁН | BLOCKED | Не предъявлены все **применимые выбранным нодам** public domain read/prepare/CRUD implementations и verification, Patch/Snapshot ports/handlers и решение Q01. GEN-BAKE-READ R1–R5 и GEN-SURFACE-PLAN §7 OPEN по своим локальным срезам; один generic Snapshot.apply или AS-IS метод не закрывает gate. [GEN-P0 / production gates](./gen-dag-1-post-geo-ws.md) |
+| GEN-P0 | Инвентаризация callers, предложения владельцев | OPEN | Совместное проектирование | [GEN-DAG, 12.12](gen-dag-1-post-geo-ws.md), включая API, Planning и решение §4.1. |
+| GEN-CONTRACTS | GEN-P0 | OPEN | По принятому срезу | Публичные методы, типы, ошибки, передача полей и ответственность классов. [Чтение bake](generator-public-bake-reads.md) и [подготовка поверхности](generator-public-surface-planning.md) применяются по потребителю. |
+| GEN-CUTOVER | DT-A, GEO-ACCEPTED, GEN-CONTRACTS, GEN-PORTS | BLOCKED | §4.1 | Применимые bindings, GEN-ALIGN, полнота миграции callers и решение пользователя обязательны. Удаление прежних регистраций и B2 идут после переключения по [GEN-DAG](gen-dag-1-post-geo-ws.md). |
+| GEN-PORTS | GEN-CONTRACTS, GEO-SOURCE-CONTRACT для GEO | OPEN | Изолированные bindings | Для каждого нужны принятый контракт, проверенный метод владельца, применимый runtime и отдельное разрешение. Весь комплект для переключения ещё не подтверждён. |
 | GEO-SPATIAL-CONTRACT | SP-1 | ПРИНЯТ документально | Независимый producer/storage design | Явная отдельная приёмка GEO EF-1.14 / Spatial §14.14; не реализация/cutover. [GEO](./geo-1-designed-water.md) / [Spatial](./spatial-distribution-domain.md) |
 | GEO-SOURCE-CONTRACT | Решение R1+G1 (2026-11-16), публичные CRUD/pipeline контракты GEO | НЕ УТОЧНЁН | OPEN | Черновик [GEO-1 DAG public contracts](./geo-1-dag-public-contracts.md): сервисы STUB, сигнатуры/POJO OPEN. DAG-first ревизия 2026-11-16 |
 | GEO-ACCEPTED | Внешние условия / критерии owning-плана | НЕ УТОЧНЁН | BLOCKED | Полная приёмка GEO OPEN; G10-A не равен автоматически завершению GEO. [GEO Task11 / G10-A](./geo-1-designed-water.md) |
@@ -516,7 +567,7 @@ SP-1 + SP-M разрешают проектирование SP-R0; совмес�
 | SP-P1 | SP-P0 | A…D приняты | §§15.61–62 | Удаление V1 отдельно по §15.73. |
 | SP-P2 | SP-P2R, SP-P2W | НЕ УТОЧНЁН | BLOCKED | SP-P2R принят; для milestone требуется приёмка SP-P2W. [SPATIAL §8, §11](./spatial-distribution-domain.md) |
 | SP-P2R | SP-P1 | A/B приняты | §§15.65–68 | Чтение immutable BLOB под guard. |
-| SP-P2W | SP-P1, SN-STAGE | Проектирование | §§15.70–92 | SN-STAGE открыт для production. Проверены pin/GC, replay acquire и cleanup при отмене в тестовой схеме. Открыты production binding и окончательность завершения логического чтения при next_pass. |
+| SP-P2W | SP-P1, SN-STAGE | Частично | [§15.105 от 12.12](spatial-distribution-domain.md) | F6 принят в проверенной границе. Ждёт авторизованного staging и completion с сохранением кандидата и replay. |
 | SP-P3 | SP-P3W | НЕ УТОЧНЁН | BLOCKED | Prerequisites не приняты; до кода freeze/legacy. [SPATIAL §8, §11](./spatial-distribution-domain.md) |
 | SP-P3I | SP-H, SP-P0, SP-P1 | НЕ УТОЧНЁН | BLOCKED | SP-P0 и SP-P1 приняты; требуется SP-H (G10-A). [SPATIAL §8, §11](./spatial-distribution-domain.md) |
 | SP-P3W | SP-P3I, SP-P2, SP-H, PACK-ENTRY-CONTRACT | НЕ УТОЧНЁН | BLOCKED | Prerequisites не приняты; до кода freeze/legacy. [SPATIAL §8, §11](./spatial-distribution-domain.md) |
@@ -530,16 +581,49 @@ SP-1 + SP-M разрешают проектирование SP-R0; совмес�
 
 **Порядок работы:** актуальная очередь — §12; сортировка ID не задаёт очередь. Принятые P0/M разрешают независимый design по своим gates. Production остаётся за конкретными gates §5.
 
-**Вне основного реестра рёбер:** GEO Task11 — дизайн OPEN, доступен анализ; PHYSICS PH-AGG/PH-LOCAL и SP-H2 river-volume — архитектурные контракты OPEN, code readiness не подтверждена; Q01/Q07 — решение OPEN, анализ допустим. Это не новые prerequisites ocean/lake ветки.
+**Вне основного реестра рёбер:** GEO Task11 — частичная приёмка I11.3 от 24.11 (§1); PHYSICS PH-AGG/PH-LOCAL и SP-H2 river-volume — архитектурные контракты OPEN, code readiness не подтверждена; Q01/Q07 — решение OPEN, анализ допустим. Это не новые prerequisites ocean/lake ветки.
 
 **Обновление:** сначала owner фиксирует статус, дату и evidence у себя; затем обновляются эта строка, readiness и blockers downstream. Перед запуском повторно проверить исходный план/изменения кода. «В РАБОТЕ» ставится только по подтверждённому старту; «ГОТОВ» не выводится из отсутствия входов; DONE требует явной приёмки. При расхождении источник — owning-план, статус карты временно НЕ УТОЧНЁН. Проверка покрытия: каждый ID §5 представлен ровно одной строкой; условные prerequisites §4.1 проверяются отдельно.
+
+### 5.3. Обязательные входы Source Capture на 2026-12-19
+
+Обозначения TX в §0.3 группируют доказательства для G0, SC соответствует нумерации [Source §E](source-capture-dag-contracts.md#e-порядок-уточнения-и-критерии-закрытия). Это зависимости приёмки этапов. Они не назначают классы, NodeId или отдельные поставки. Входы одного этапа нужны совместно.
+
+| Producer gate | Consumer gate |
+|---|---|
+| TX-ENGINE | SC-G0 |
+| TX-VALUES | SC-G0 |
+| TX-K | SC-G0 |
+| TX-PUBLICATION | SC-G0 |
+| TX-ARTIFACTS | SC-G0 |
+| TX-SOURCE | SC-G0 |
+| SC-G0 | SC-G4 |
+| SC-G1 | SC-G4 |
+| SC-G2 | SC-G4 |
+| SC-G3 | SC-G4 |
+| SC-G4 | SC-G5 |
+
+| Участок | Основание и статус | Что ещё требуется для приёмки |
+|---|---|---|
+| TX-ENGINE | [Первый срез](codex://threads/01a28a26-ae79-78e3-a1da-8284de6fcbfa) · локальный PASS 19.12 (§0.3). [Инвентаризация §§4–11](dag-transactional-python-node-engine-inventory.md) описывает исходные пробы. | OPEN по [Engine §5](dag-transactional-python-node.md#5-что-закрыть-до-решения-о-реализации). Связать адаптер владельца с исполнением B. Доказать одного владельца A, изоляцию участников, сохранение lease, отмену, восстановление caller с резервом вызовов и совместимость обычного пути. |
+| TX-VALUES | [Сохранность значений §4, 17.12](dag-engine-value-preservation.md#4-порядок-поставки-и-приёмки). [Пробы 18.12](codex://threads/01a28a26-e4c5-7583-8217-d19d49b63218) выявили подмену класса ошибки и потерю содержимого на модельных данных. | OPEN. Согласовать версию и привязку ответа, формат и атомарное хранение свидетельства. Сверить исходный экземпляр, RETURN, restore и повторную выдачу в режиме B. До commit расхождение останавливает запись, после commit исключить повреждённый ответ и повтор эффекта. |
+| TX-K | [Направление №8](publication-operation-exclusivity.md#5-карта-влияния-по-владельцам) ACCEPTED для всех режимов. [Пробы SQLite 18.12](codex://threads/01a28a27-087b-7451-abcb-070204f11004) проверили конкуренцию и передачу A → A2 на модели. | Совместимость ACTUAL — FAIL для Capture. [Схема журнала](../../backend/app/db/migrations/0001_initial.sql#L1529) исключает `source_capture`. [OperationBindingMismatch](../../backend/app/dataModel/publication/operationBindingMismatch.py#L17) требует отпечаток запроса, которого нет у части клиентов. OPEN типы конфликта, DDL, обновление БД и проверка резерва K на всех путях вставки, включая Snapshot и Artifacts. |
+| TX-PUBLICATION | [Snapshot через Publication, 14–18.12](publication-source-capture-transaction.md#отпечатки-операции-capture). Проекция запроса ACCEPTED. [Модель исходов от 18.12](codex://threads/01a28a27-27b8-7680-90be-8d1aee7646e2) проверена локально. | OPEN. Согласовать результат и ошибки с Engine, кодек terminal и совместимость прежних клиентов с TX-K. В [проверках Publication](publication-source-capture-transaction.md#проверки-publication) подтвердить последний CAS, `permit_commit`, сохранение ACK, физический выход и чтение после барьера. |
+| TX-ARTIFACTS | [Допуск B от 18.12](artifacts-public-staging-dag.md#допуск-исходного-набора-g0) и [защита внутри A](dag-multidomain-patch-publication-draft.md#обязательства-artifacts-в-g0). [Групповой контракт чтения](artifacts-public-staging-dag.md#групповой-контракт-чтения-g0) ACCEPTED 19.12 в части POJO, порядка и границ отказов. | OPEN. Подтвердить [регистрации первого примера](source-capture-dag-contracts.md#физические-форматы-первого-примера-g0), происхождение допуска, перенос причин отказа и связь reservation с W1. [Действующий seal](../../backend/app/db/repositories/sqlite/artifacts/catalogStore.py#L201) сверяет операцию и fence. При замене W1 на W2 потребуется остановиться до seal без освобождения W2. Проверить защиту B и Rw и откат. |
+| TX-SOURCE | [C2](source-capture-dag-contracts.md#c2-source) и [ошибки Source](source-core-error-contract.md). Состав подготовки, проверка и append в A, единый E приняты. [Передача полного результата чтения через SourceCaptureNode в Engine DAG](dag-multidomain-patch-publication-draft.md#управление-подготовкой-до-попытки-a) и [форматы первого примера G0](source-capture-dag-contracts.md#физические-форматы-первого-примера-g0) ACCEPTED 19.12. | OPEN. Проверить полноту и согласованное наблюдение, NEW при неизменных ревизиях, точный REPLAY без latest, неизменность witness от проверки append до commit и диагностики после restore. |
+| SC-G0 | Все шесть входов TX | OPEN. Совместная проверка §0.3 на готовых входах, точные границы C1–C3, совместимость и независимая сверка перед решением пользователя. |
+| SC-G1 | Source и владелец данных | OPEN. Определить издателя uid и полного кандидата, происхождение описи и исторических значений. Проверить невыбранный mapping и конфликтующие дубликаты. |
+| SC-G2 | Artifacts, издатель права и Snapshot через Publication | OPEN. Конкретные публичные методы, выдача и завершение защиты, передача и снятие удержаний при GC, отмене, unknown и replay с учётом принятого №10.1. |
+| SC-G3 | Source и инфраструктура чтения | OPEN. Собственное согласованное историческое чтение, однократная проверка Rw, ошибки закрытия и форматы. Исключить чтение предварительных данных и заимствование write scope. |
+| SC-G4 | SC-G0, SC-G1, SC-G2, SC-G3 | OPEN. Свести на полном примере каждый метод, типы и ошибки, передачу полей, вложенные вызовы, регистрацию, бюджеты, восстановление и тесты. Повторить сквозную проверку на реальном входе. |
+| SC-G5 | SC-G4 | OPEN. Независимое ревью сводного плана и ТЗ, решение пользователя по порядку, CALL, restore и One/All. Для реализации требуется отдельное поручение. |
 
 ## 6. Практический приоритет (не подмена hard gates)
 
 Для назначения текущих работ использовать §12. Этот раздел задаёт общий порядок веток.
 
 1. **P0 — совместная архитектура / GEO-SPATIAL-CONTRACT:** GEO canonical source semantics, Task11 coarse/fine coordinate+revision, выбор compact representation/cost-quality; SPATIAL contract/reuse/layout review. **До кода:** все нужные POJO/enum/target paths согласованы в owning plans.
-2. **P0-S — Snapshot:** 4C3-D и SN-CORE приняты 2026-11-04. В 4D2 приняты assigned Q, player CAS, metadata builder и scoped append. Продолжать открытые срезы 4D2 по §12, затем 4D3 → 4E2 → применимые domain handlers по owning-порядку. SN-STAGE и SN-RUNTIME закрываются по своим consumer evidence. B-2 требует GEN-DAG bake-интеграции.
+2. **P0-S — Snapshot.** Сохранять порядок §1.1 и границы локальной приёмки §0.2. Влияние общего журнала на обычные пути проверяется по TX-K (§5.3). Отдельно подтверждаются SN-STAGE и SN-RUNTIME у соответствующих потребителей.
 3. **P1 — GEO-1 G10-A:** закончить единственный native final producer и его production acceptance, без самостоятельного compact Pack writer и без изменения engine DAG ради обхода.
 4. **P2 — водный SPATIAL:** принять storage-root/transport и Hydrology-owned bounded reader + base L2 `SP-P*`, `SP-3`, `SP-4`. `SP-P2R` и `SP-P3I` допускают независимую работу по локальным gates; публикация ждёт `SN-STAGE`, `SP-P2` и `SP-P3I`.
 5. **P3 — GEN-DAG-1:** concrete ноды/единый production cutover, когда GEO и необходимые `SN-RUNTIME`/Patch gates реально приняты; GEN architecture/inventory допустим заранее. **Полное Snapshot DONE не prerequisite.**
@@ -611,7 +695,7 @@ SP-1 + SP-M разрешают проектирование SP-R0; совмес�
 
 GRAPH-AC оценивает согласованность документа, **не** готовность изображённых implementation gates. Q01/Q07 и exact contracts могут оставаться OPEN, если область неопределённости и блокируемые consumers явно указаны; их наличие само по себе не запрещает приёмку карты. Ни положительная проверка графа, ни приёмка карты не закрывают эти вопросы и не разрешают production switch.
 
-**Автоматическая часть.** Из корня репозитория выполнить Python-блок ниже (stdin `python -`) и `git diff --check`. Ожидается PASS, отсутствие дублированных рёбер, битых локальных ссылок, пропущенных обратных ссылок и циклов. Числа вершин/рёбер — evidence текущей версии, не фиксированный норматив.
+**Автоматическая часть.** Из корня репозитория выполнить Python-блок ниже (stdin `python -`) и проверить пробелы в изменённых строках с учётом [разрешённых режимов просмотра](../rules/isolated-apply-patch.mdc). Ожидается отсутствие повторных рёбер, битых локальных ссылок, пропущенных обратных ссылок и циклов. Раздел §5 включает §5.3. Сверить его рёбра со сплошными стрелками §0.3, условное подключение Capture в реестр не входит.
 
 ```python
 from pathlib import Path
@@ -664,6 +748,8 @@ print('PASS:', len(edges), 'edges;', len(vertices),
 **Legacy-проверка (обязательна до приёмки).** Для каждого owning-плана §1 найти и указать точный раздел его legacy inventory; проверить ссылки на определения классов/методов и callers/registration, различение AS-IS/TARGET/production, gate отключения и evidence. Отсутствие legacy подтверждается поиском в области плана. Проверка ссылок на уровне файла и ацикличность графа не доказывают существование символа или отсутствие legacy runtime. **LEGACY-AC сейчас OPEN:** полная проверка этих реестров не выполнена; предыдущие результаты GRAPH-AC её не покрывают.
 
 **Done проверки:** записаны автоматический результат, сверка диаграмм/семантики и отдельно статус рендеринга; отсутствуют необъяснённые противоречия. Непроверенные пункты GRAPH-AC остаются незакрытыми; при OPEN LEGACY-AC приёмка карты запрещена. Evidence — кратко, без повторного описания архитектуры.
+
+**Сверка 18.12.2026.** В §§5 и 10.3 проверены 112 уникальных обязательных рёбер и 81 вершина. Циклов нет в базовом графе и обоих вариантах §4.1, включая объединение SP-R2 и GEN-CUTOVER для совместной активации. Проверены локальные пути и 11 обратных ссылок из списка выше. Парсер Mermaid разобрал девять диаграмм. В §0.3 все 11 сплошных стрелок совпадают с §5.3. Условное подключение Capture в §§0.2 и 12 остаётся за потребителем. Визуальная проверка не выполнена. GRAPH-AC и LEGACY-AC остаются OPEN.
 
 **Сверка правила (2026-11-01):** `dag-generator-interface.mdc` синхронизирован с Snapshot ТЗ § «Staged artifacts и точки публикации» / § «Путь записи и сбор патчей»: legacy C19/RepairPatchApplier отделены от target lifecycle, до игры Pack, после игры PatchSet/commit Snapshot; атомарная доменная операция сохранена. Правило и карта не объявляют production migration выполненной.
 
@@ -846,6 +932,8 @@ Snapshot REV-1: повторное review PASS, 25 tests OK / Pyright 0/50 по 
 
 ### 10.2. Статусная таблица Time (часть общего реестра)
 
+Статусы ниже относятся к 02.11. По [плану Time](time-domain.md) и [приёмке от 12.12](time-write-chain-domain-boundaries.md) локальная цепочка записи уже проверена. Её границы приведены в §0.2, дальнейшая интеграция — в §12.
+
 TIME-Tn — aliases существующих Tn owning §8, не новые implementation steps. Стрелка означает prerequisite результата; обсуждение внешней границы может идти раньше. T3 разделён на arithmetic/calendar gates только для точности зависимостей.
 
 | Gate | Входы | Фактический статус / следующий допустимый шаг |
@@ -986,9 +1074,22 @@ flowchart TD
 
 **Проверка v6.10:** добавлен draft LOD трек и обратные ссылки без изменения hard-edge реестра. Markdown/Mermaid/ссылки и static graph должны быть проверены; implementation/runtime evidence отсутствует, GRAPH-AC остаётся OPEN.
 
-## 12. Очередь: проверка актуальности 2026-11-24
+## 12. Очередь работ на 2026-12-19
 
-**Сверка не завершена; ниже сохранена очередь на 2026-11-08, а не подтверждённое разрешение следующих implementation-шагов на 24 ноября.** Новые owning-записи требуют пооперационной сверки всех разделов карты. Эта запись не закрывает GRAPH-AC и не изменяет hard-edge реестры.
+**Первый приоритет — SC-G0.** После локального PASS первого среза TX-ENGINE требуется свести результаты шести направлений через координатора. Предложения владельцев от 18.12 и границы их проверок приведены в §5.3. Дальнейшая реализация требует отдельного решения пользователя.
+
+| Ветка | Ближайшая работа | Где требуется интеграция |
+|---|---|---|
+| G0 · согласование контрактов | Проверить [два CALL подготовки из SourceCaptureNode](dag-multidomain-patch-publication-draft.md#управление-подготовкой-до-попытки-a) и их RETURN по [Engine §5](dag-transactional-python-node.md#сквозная-проверка). Параллельно сверить Engine / Values по сохранности ответа, Snapshot через Publication / TX-K по журналу, конфликтам и чтению исхода. | Уточнить оставшиеся типы отказов, проверить общий состав ошибок композиции и привязку к CallTarget. Несовместимость журнала блокирует запись Capture. |
+| G0 · исполнение на готовых входах | По согласованным контрактам связать режим B и адаптер владельца с допуском A, резервом K, подтверждениями участников, физическим выходом и восстановлением. | Свести шесть входов TX в [Engine §5](dag-transactional-python-node.md#сквозная-проверка). Доказать NEW и REPLAY на реальных Engine и SQLite, проверить отмену, потерю ACK, повторную выдачу, стоимость checkpoint и совместимость. До этого SC-G0 OPEN. |
+| Source G1, G2, G3 | Параллельно уточнять внешние входы, жизненный цикл защиты и согласованное чтение. [Собственные замечания Source от 13.12](source-core-remaining-2026-11-24.md) требуют повторной проверки в своём объёме. | Перед G4 свести G0–G3 на одном полном примере. Локальная проверка на пустой коллекции [предложена](source-capture-dag-contracts.md#локальная-проверка-после-согласования) и не доказывает наличие внешнего производителя. После G4 следует G5. Место Capture определяет конкретный сценарий. |
+| Общая запись | Сохранить §0.2. При изменении общего журнала проверить затронутые пути по TX-K. При изменении режима исполнения проверить совместимость по TX-ENGINE и TX-VALUES. Повторная приёмка локального среза требует доказанного влияния. | [N5](dag-write-nodes-implementation.md) остаётся OPEN. Нужны реальные производители, согласованные секции, регистрация и DI, передача результатов до Snapshot и проверка сценария. Отдельно открыты Physics и production wiring. |
+| GEO и Spatial | Параллельно вести публичные контракты GEO, работу над G10-A и оставшуюся интеграцию SP-P2W. Принятые P0/P1 и доказательство SP-H после G10-A нужны SP-P3I. | Публикация SP-P3W ждёт SP-P3I, SP-H, SP-P2 и PACK-ENTRY-CONTRACT. После SP-P3 базовое чтение SP-3 требует также SP-1C и SP-H. Для runtime overlay нужен применимый SN-RUNTIME (§4). |
+| Генератор и DAG-TYPING | Параллельно вести GEN-P0, [ответственность операций](generator-dag-transition-responsibilities.md), чтение bake, подготовку поверхности и семейства Cache / Pack / Source. По принятому срезу пройти GEN-CONTRACTS, затем GEN-PORTS (§0.1). | [Единое переключение](gen-dag-1-post-geo-ws.md) ждёт GEO-ACCEPTED, обязательные сценарии и порты, применимые Pack/Patch/Snapshot и source-version bindings, runtime/session/API continuation, GEN-ALIGN, решение §4.1 и команду пользователя. После него отдельно следуют [B1–B3](dag-typing-1.md) и GEN-BAKE → SN-B-2. |
+
+### Срез на 2026-11-24 — история проверки
+
+Ниже сохранены найденные на ту дату ограничения. Более поздние решения и приёмки §§0, 5.3 и текущая очередь выше имеют приоритет в своей области.
 
 | План | Номер трека | О чём трек | Следующий трек (свой или конкретная внешняя зависимость) |
 |---|---|---|---|

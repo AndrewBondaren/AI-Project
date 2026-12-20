@@ -44,7 +44,7 @@ from app.application.engine.runtime.dag.executionState import ExecutionState
 from app.application.engine.runtime.execution.nodeOutcome import LevelDecision
 from app.dataModel.engine.dag.executionPhase import ExecutionPhase
 from app.application.engine.runtime.invocations.ownedExecution import ExecutionStopping
-from app.dataModel.engine.dag.invocations.record import CompletedOutcome, FailedOutcome, InvocationGraph
+from app.dataModel.engine.dag.invocations.record import CompletedOutcome, FailedOutcome, InvocationGraph, InvocationSlot
 from app.db.repositories.sqlite.dagExecutions.executionStore import SQLiteExecutionStore
 from app.application.engine.runtime.execution.pythonNodeError import PythonNodeError
 from tests.dag_typing.fixtures import TestNodeError, FakeExecutor, GraphBindings, GraphRuleState
@@ -395,7 +395,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
                 elif corrupt == "wire":
                     child.terminal = TestNodeError(item_id=8).model_dump_json()
                 elif corrupt == "type":
-                    coordinator._remember(child, "terminal", child.terminal_payload(), Payload())
+                    coordinator._remember(child, InvocationSlot.TERMINAL, Payload())
                 elif corrupt == "attempt":
                     child.attempt_counter += 1
                 elif corrupt == "revision":

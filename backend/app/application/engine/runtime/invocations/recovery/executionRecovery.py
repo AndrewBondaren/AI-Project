@@ -2,15 +2,16 @@ import asyncio
 from collections.abc import Mapping
 from app.ids import runtime_uid
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel
 
-from app.application.engine.contracts.executionBindings import ExecutionResult, LifecycleBinding, ResolveResult
+from app.application.engine.contracts.executionBindings import ExecutionResult, LifecycleBinding
 from app.application.engine.contracts.invocation.executionOptions import InvocationOptions
 from app.application.engine.contracts.invocation.executionStore import Claim, OwnershipConflict, PackCloser, RestoreFailure
 from app.application.engine.contracts.invocation.inputWait import Failed
 from app.application.engine.runtime.execution.llm.llmRequest import LLMExecutionOptions
 from app.application.engine.runtime.invocations.interaction.executionInteraction import ExecutionInteraction
 from app.application.engine.runtime.invocations.ownedExecution import ExecutionStopping
+from app.application.engine.runtime.invocations.protectedResponse import response_codec
 from app.application.engine.runtime.invocations.recovery.activeCheckpoint import ActiveCheckpoint
 from app.application.engine.runtime.invocations.recovery.checkpointHeader import read_header
 from app.application.engine.runtime.invocations.recovery.closeConfirmation import confirm_closed
@@ -47,7 +48,7 @@ class ExecutionRecovery[O: BaseModel, S: BaseModel]:
         if header.identity_required:
             if header.response is not None:
                 read_header(before, execution_id, settings, max_passes, requested_task)
-                return TypeAdapter[ResolveResult[O]](ResolveResult[self._binding.response_type]).validate_json(header.response)
+                return response_codec(self._binding.response_type).validate_json(header.response)
             raise RestoreFailure("identity-required invocation cannot resume from checkpoint")
         try:
             claim = await settings.store.claim(execution_id, runtime_uid(), settings.lease_seconds)

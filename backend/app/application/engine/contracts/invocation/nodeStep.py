@@ -14,6 +14,16 @@ class Complete[O: BaseModel]:
 
 
 @dataclass(frozen=True)
+class Commit[O: BaseModel](Complete[O]):
+    """Provisional output pending confirmation of physical commit."""
+
+
+@dataclass(frozen=True)
+class Rollback[O: BaseModel](Complete[O]):
+    """Provisional output pending confirmation of physical rollback."""
+
+
+@dataclass(frozen=True)
 class Dispatch:
     key: CallKey
     target: TargetSignature

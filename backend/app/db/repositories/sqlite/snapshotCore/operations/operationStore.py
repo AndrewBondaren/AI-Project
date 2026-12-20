@@ -1,11 +1,12 @@
 """Common immutable operation bindings, claims and terminal outcomes; no domain compute."""
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from app.application.publication.contracts.resultBinding import PublicationResultBinding
 
 from app.application.publication.errors import PublicationInfrastructureError, OperationBindingMismatchError, OperationBusyError
 from app.application.artifacts.storage.stageAttemptStore import IStageExecutionDrain
 from app.db.repositories.sqlite.artifacts.stageExecutionDrain import SqliteStageExecutionDrain
+from app.dataModel.publication.journalOperationKind import CaptureOperationKind, JournalOperationKind
 from app.dataModel.publication.operationBindingMismatch import OperationBindingMismatch
 from app.application.worldSnapshot.contracts.commitScope import CommitScope, CommitReadScope
 from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef
@@ -30,6 +31,12 @@ from app.db.repositories.sqlite.snapshotCore.operations.terminalCodec import Sto
 from app.db.repositories.sqlite.snapshotCore.operations.publicationEvidence import SqlitePublicationEvidence
 from app.db.repositories.sqlite.artifacts.operationArtifacts import SqliteOperationArtifacts
 from app.db.repositories.sqlite.artifacts.writerClaims import SqliteArtifactWriterClaims
+
+
+def _journal_kind(value: str) -> JournalOperationKind:
+    if value in CaptureOperationKind:
+        return _wire(CaptureOperationKind, value)
+    return _wire(OperationKind, value)
 
 
 class SqliteOperationStore[R: SnapshotApplyResult[BaseModel]]:
@@ -64,7 +71,13 @@ class SqliteOperationStore[R: SnapshotApplyResult[BaseModel]]:
     def record_model(self) -> type[OperationRecord[R]]:
         return self._record_model
 
-    async def _event(self, operation_id: EntityUid, scope: CommitReadScope | CommitScope) -> PublicationOperationEventRow:
+    async def _event(self, operation_id: EntityUid, scope: CommitReadScope | CommitScope,
+                     *, capture: bool = False) -> PublicationOperationEventRow:
+        event, _ = await self._transition(operation_id, scope, capture=capture)
+        return event
+
+    async def _transition(self, operation_id: EntityUid, scope: CommitReadScope | CommitScope,
+                          *, capture: bool) -> tuple[PublicationOperationEventRow, OperationPhase | None]:
         row = await self._access.one_row(scope, PublicationOperationEventRow,
             "SELECT * FROM publication_operation_events WHERE operation_id=? ORDER BY event_seq DESC LIMIT 1", (operation_id,))
         if row is None:
@@ -73,6 +86,9 @@ class SqliteOperationStore[R: SnapshotApplyResult[BaseModel]]:
         phase = _wire(OperationPhase, row.phase)
         if row.operation_id != operation_id:
             raise PublicationInfrastructureError("event owner mismatch")
+        if capture and (phase not in (OperationPhase.APPLYING, OperationPhase.TERMINAL) or row.fence != 1):
+            raise PublicationInfrastructureError("invalid capture lifecycle")
+        parent_phase: OperationPhase | None = None
         if row.predecessor_id is None:
             if row.event_seq != 1 or row.fence != 1 or phase not in (OperationPhase.PREPARING, OperationPhase.APPLYING):
                 raise PublicationInfrastructureError("invalid operation event root")
@@ -82,6 +98,9 @@ class SqliteOperationStore[R: SnapshotApplyResult[BaseModel]]:
                 raise PublicationInfrastructureError("missing operation predecessor")
             _values(uids=(parent.event_id, parent.operation_id), optional_uids=(parent.predecessor_id,), positives=(parent.event_seq, parent.fence))
             parent_phase = _wire(OperationPhase, parent.phase)
+            if capture and (parent_phase is not OperationPhase.APPLYING or parent.predecessor_id is not None
+                            or parent.event_seq != 1 or phase is not OperationPhase.TERMINAL):
+                raise PublicationInfrastructureError("invalid capture transition")
             if parent.operation_id != operation_id or row.event_seq != parent.event_seq + 1:
                 raise PublicationInfrastructureError("operation chain mismatch")
             same_fence = row.fence == parent.fence
@@ -96,28 +115,61 @@ class SqliteOperationStore[R: SnapshotApplyResult[BaseModel]]:
                       and parent_phase in (OperationPhase.APPLYING, OperationPhase.RECOVERY_REQUIRED))
             if not ((same_fence and phase in allowed[parent_phase]) or resume):
                 raise PublicationInfrastructureError("stored operation phase/fence transition mismatch")
-        return row
+        return row, parent_phase
 
     async def _load(self, operation_id: EntityUid, scope: CommitReadScope | CommitScope) -> OperationRecord[R] | None:
         row = await self._access.one_row(scope, PublicationOperationRow, "SELECT * FROM publication_operations WHERE operation_id=?", (operation_id,))
         if row is None:
             return None
         _values(uids=(row.operation_id, row.world_uid), hashes=(row.preparation_fingerprint,))
-        event = await self._event(operation_id, scope)
+        if row.operation_id != operation_id:
+            raise PublicationInfrastructureError("operation owner mismatch")
+        kind = _journal_kind(row.kind)
+        capture = kind == CaptureOperationKind.SOURCE_CAPTURE
+        event, parent_phase = await self._transition(operation_id, scope, capture=capture)
+        phase = OperationPhase(event.phase)
         request = await self._access.one_row(scope, PublicationRequestRow, "SELECT * FROM publication_requests WHERE operation_id=?", (operation_id,))
         if request is not None:
             _values(uids=(request.operation_id,), hashes=(request.publication_fingerprint,))
+            if request.operation_id != operation_id:
+                raise PublicationInfrastructureError("request owner mismatch")
+        else:
+            # A raised fence proves an earlier claim, even after READY and cancellation.
+            claimed = (OperationPhase.APPLYING, OperationPhase.RECOVERY_REQUIRED)
+            if capture or event.fence > 1 or phase in claimed or parent_phase in claimed:
+                raise PublicationInfrastructureError("missing publication binding")
         terminal = await self._access.one_row(scope, PublicationOutcomeRow, "SELECT * FROM publication_outcomes WHERE operation_id=?", (operation_id,))
+        if (phase is OperationPhase.TERMINAL) != (terminal is not None):
+            raise PublicationInfrastructureError("operation phase and outcome disagree")
+        if terminal is not None:
+            if terminal.operation_id != operation_id:
+                raise PublicationInfrastructureError("outcome owner mismatch")
+            if (terminal.outcome_kind == CaptureOperationKind.SOURCE_CAPTURE.value) != capture:
+                raise PublicationInfrastructureError("capture operation and outcome disagree")
+            if (terminal.outcome_kind in (OperationKind.PACK_ACTIVATION, OperationKind.GAMEPLAY_START)
+                    or terminal.category == SnapshotApplyOutcomeKind.COMMITTED) and terminal.outcome_kind != kind:
+                raise PublicationInfrastructureError("publication operation and outcome disagree")
+            if terminal.outcome_kind != "cancelled" and request is None:
+                raise PublicationInfrastructureError("missing terminal request binding")
+        if capture:
+            if terminal is None:
+                raise PublicationInfrastructureError("unfinished capture outside its transaction")
+            self._codec.checked_data(terminal)
+            # A valid envelope alone cannot prove a binding conflict.
+            raise PublicationInfrastructureError("capture terminal verification unavailable")
         refs = await self._artifacts.read(scope.read_scope if isinstance(scope, CommitScope) else scope, operation_id)
         result = None if terminal is None else self._codec.decode(terminal)
         if isinstance(result, OperationCancelled) and refs:
             raise PublicationInfrastructureError("cancelled operation still has active artifact holds")
         if result is not None:
             await self._evidence.check(scope, result)
-        return self.record_model(operation_id=row.operation_id, world_uid=row.world_uid, kind=_wire(OperationKind, row.kind),
-            preparation_fingerprint=row.preparation_fingerprint, publication_fingerprint=None if request is None else request.publication_fingerprint,
-            phase=_wire(OperationPhase, event.phase), fence=event.fence, leased_artifacts=refs,
-            terminal=result)
+        try:
+            return self.record_model(operation_id=row.operation_id, world_uid=row.world_uid, kind=kind,
+                preparation_fingerprint=row.preparation_fingerprint,
+                publication_fingerprint=None if request is None else request.publication_fingerprint,
+                phase=phase, fence=event.fence, leased_artifacts=refs, terminal=result)
+        except ValidationError as error:
+            raise PublicationInfrastructureError("invalid stored operation binding") from error
 
     async def read(self, operation_id: EntityUid) -> OperationRecord[R] | None:
         operation_id = _UID.validate_python(operation_id, strict=True)
@@ -141,7 +193,7 @@ class SqliteOperationStore[R: SnapshotApplyResult[BaseModel]]:
                     event_id, operation_id, None, 1, OperationPhase.APPLYING.value, 1))
                 fence = 1
             else:
-                if (record.world_uid != world_uid or record.kind is not kind or record.preparation_fingerprint != preparation_fingerprint
+                if (record.world_uid != world_uid or record.kind != kind or record.preparation_fingerprint != preparation_fingerprint
                         or (record.publication_fingerprint is not None and record.publication_fingerprint != request_fingerprint)):
                     raise OperationBindingMismatchError(OperationBindingMismatch(
                         operation_id=operation_id, requested_kind=kind, requested_world_uid=world_uid,

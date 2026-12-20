@@ -1,0 +1,249 @@
+"""Execution-local evidence for protected invocation slots. No storage format is implied."""
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from copy import copy
+from dataclasses import dataclass
+from functools import cache
+from typing import NamedTuple
+
+from pydantic import BaseModel
+
+from app.application.engine.contracts.invocation.executionStore import RestoreFailure
+from app.application.engine.contracts.invocation.nodeStep import Dispatch
+from app.application.engine.runtime.invocations.valueProjection import ProjectedValue, Variants, fingerprint, project
+from app.application.engine.runtime.validation.contractValidator import ContractValidator
+from app.application.engine.runtime.validation.transactionStepIssue import StepCheck, TransactionStepIssue, check_step_value
+from app.dataModel.engine.dag.errors.nodeError import NodeError
+from app.dataModel.engine.dag.identity import (
+    CallKey, ContractId, ContractVersion, ExecutionId, InvocationId, NodeId, PlanInstanceId, PlanRevision,
+)
+from app.dataModel.engine.dag.invocations.projection import Projection, ProjectionFormat
+from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationRecord, InvocationSlot as Slot, InvocationStatus
+from app.dataModel.fields.validatedFieldPath import ValidatedFieldPath
+from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
+
+
+@cache
+def _slot_projection(slot: Slot) -> Projection:
+    return project(slot.path, ValidatedFieldPath).data
+
+
+def round_trip[T: BaseModel](value: BaseModel, expected: type[T]) -> tuple[str, T]:
+    """One invocation codec for the standard and protected paths."""
+    wire = value.model_dump_json(round_trip=True)
+    return wire, expected.model_validate_json(wire)
+
+
+def error_variant[E: NodeError](types: tuple[type[E], ...], index: int) -> type[E]:
+    if type(index) is not int or not 0 <= index < len(types):
+        raise RestoreFailure("invalid invocation error index")
+    return types[index]
+
+
+class _Binding(NamedTuple):
+    execution: ExecutionId
+    invocation: InvocationId
+    instance: PlanInstanceId
+    node: NodeId
+    contract: ContractId
+    version: ContractVersion
+    caller: InvocationId | None
+    caller_step: int | None
+    key: CallKey | None
+    state_contract: tuple[ContractId, ContractVersion] | None
+    error_index: int | None
+
+
+def _binding(record: InvocationRecord, slot: Slot) -> _Binding:
+    return _Binding(
+        record.execution_id, record.invocation_id, record.plan_instance_id, record.node_id,
+        record.contract_id, record.version, record.caller_invocation_id, record.caller_step, record.call_key,
+        record.state_contract if slot is Slot.CONTINUATION else None,
+        record.error_index if slot is Slot.TERMINAL else None,
+    )
+
+
+class _Origin(NamedTuple):
+    binding: _Binding
+    slot: Slot
+    pass_number: int
+    producer: InvocationId
+    revision: PlanRevision
+    step: int
+    attempt: int
+
+    def digest(self, format: ProjectionFormat, value: ProjectedValue) -> str:
+        address = (self.binding, _slot_projection(self.slot), self.pass_number,
+                   self.producer, self.revision, self.step, self.attempt)
+        return fingerprint(format, address, value.data)
+
+
+@dataclass(frozen=True)
+class _Evidence:
+    origin: _Origin
+    model: type[BaseModel]
+    digest: str
+    wire: str
+    format: ProjectionFormat
+    variants: Variants
+
+    def matches(self, value: ProjectedValue) -> bool:
+        return self.variants == value.variants and self.origin.digest(self.format, value) == self.digest
+
+
+class ProtectedValues:
+    def __init__(self, execution_id: ExecutionId, format: ProjectionFormat):
+        self.execution_id = execution_id
+        self.format = ProjectionFormat.model_validate(format)
+        self._pass_number: int | None = None
+        self._identity_required: bool | None = None
+        self._slots: dict[tuple[InvocationId, Slot], _Evidence] = {}
+        self._producers: dict[InvocationId, int] = {}
+        self._root: InvocationId | None = None
+
+    def start(self, graph: InvocationGraph) -> None:
+        if graph.execution_id != self.execution_id or graph.records or self._root is not None:
+            raise RestoreFailure("protected values require a fresh execution")
+        self._root = graph.root
+        self._pass_number = graph.pass_number
+        self._identity_required = graph.identity_required
+
+    def register(self, record: InvocationRecord, graph: InvocationGraph) -> None:
+        self._producers[record.invocation_id] = graph.pass_number
+
+    @contextmanager
+    def stage_call(self) -> Generator["ProtectedValues"]:
+        # Evidence is immutable. Only the two indexes change during dispatch.
+        draft = copy(self)
+        draft._slots = self._slots.copy()
+        draft._producers = self._producers.copy()
+        yield draft
+        self._slots = draft._slots
+        self._producers = draft._producers
+
+    @staticmethod
+    def admit_call(state: BaseModel, state_type: type[BaseModel], requests: tuple[Dispatch, ...]) -> None:
+        errors = ValidatorAggregationHelper((TransactionStepIssue,))
+        validator = ContractValidator()
+        check_step_value(errors, validator, StepCheck.STATE, state, state_type)
+        for request in requests:
+            check_step_value(errors, validator, StepCheck.INPUT, request.input, request.target.input_type)
+        errors.raise_if_any(TypeError)
+
+    def check_identity(self, graph: InvocationGraph) -> None:
+        if graph.identity_required is not self._identity_required:
+            raise RestoreFailure("protected identity policy changed")
+
+    def check_graph(self, graph: InvocationGraph, *, restoring: bool = False) -> None:
+        self.check_identity(graph)
+        if graph.execution_id != self.execution_id or graph.pass_number != self._pass_number:
+            raise RestoreFailure("protected execution or pass changed")
+        if restoring and graph.identity_required and any(
+            record.status not in (InvocationStatus.SUCCEEDED, InvocationStatus.FAILED, InvocationStatus.CANCELLED)
+            for record in graph.records.values()
+        ):
+            raise RestoreFailure("identity-required invocation cannot resume from checkpoint")
+        if graph.waits or graph.session is not None or graph.response is not None:
+            raise RestoreFailure("unbound protected checkpoint section")
+        if self._producers.keys() != graph.records.keys() or self._root != graph.root:
+            raise RestoreFailure("changed protected producer set")
+        for record in graph.records.values():
+            if record.caller_invocation_id is not None and record.input is None:
+                raise RestoreFailure("missing protected CALL input")
+            for slot in Slot:
+                wire = slot.field.select(record)
+                if wire is None:
+                    if (record.invocation_id, slot) in self._slots:
+                        raise RestoreFailure("missing protected slot")
+                else:
+                    origin = self._require(record, slot, wire).origin
+                    if origin.producer != record.invocation_id:
+                        caller = graph.records.get(origin.producer)
+                        if (caller is None or origin.producer != record.caller_invocation_id
+                                or origin.step != record.caller_step or origin.step > caller.step_index
+                                or origin.attempt > caller.attempt_counter):
+                            raise RestoreFailure("protected CALL changed producer")
+
+    def next_pass(self, graph: InvocationGraph, pending: set[InvocationId]) -> None:
+        self._pass_number = graph.pass_number
+        self._root = graph.root
+        for key in pending:
+            self._producers[key] = graph.pass_number
+            for slot in Slot:
+                self._slots.pop((key, slot), None)
+
+    def _require(self, record: InvocationRecord, slot: Slot, wire: str) -> _Evidence:
+        proof = self._slots.get((record.invocation_id, slot))
+        if proof is None or proof.format != self.format or proof.wire != wire:
+            raise RestoreFailure("missing or incompatible protected evidence")
+        origin = proof.origin
+        if (origin.binding != _binding(record, slot) or origin.slot is not slot
+                or origin.pass_number != self._producers.get(record.invocation_id)
+                or record.execution_id != self.execution_id):
+            raise RestoreFailure("protected value changed address")
+        if slot is Slot.TERMINAL:
+            status = InvocationStatus.SUCCEEDED if record.error_index is None else InvocationStatus.FAILED
+            if (record.status != status or record.plan_revision != origin.revision
+                    or record.attempt_counter != origin.attempt or record.step_index != origin.step):
+                raise RestoreFailure("protected RETURN changed producer")
+        elif origin.producer == record.invocation_id:
+            if origin.attempt > record.attempt_counter or origin.step > record.step_index:
+                raise RestoreFailure("protected value predates its producer")
+            if slot is Slot.CONTINUATION:
+                waiting = record.status is InvocationStatus.WAITING_CALLS
+                expected_step = origin.step if waiting else origin.step + 1
+                if record.step_index != expected_step or (waiting and record.attempt_counter != origin.attempt):
+                    raise RestoreFailure("protected continuation changed step")
+        return proof
+
+    def return_step(self, graph: InvocationGraph, parent: InvocationRecord) -> int:
+        self.check_graph(graph)
+        if (graph.records.get(parent.invocation_id) is not parent or parent.continuation is None
+                or parent.status not in (InvocationStatus.READY, InvocationStatus.RUNNING)):
+            raise RestoreFailure("missing protected resume address")
+        return self._require(parent, Slot.CONTINUATION, parent.continuation).origin.step
+
+    def encode(self, record: InvocationRecord, slot: Slot, value: BaseModel, expected: type[BaseModel],
+               *, caller: InvocationRecord | None = None) -> str:
+        producer = caller or record
+        if record.execution_id != self.execution_id or producer.execution_id != self.execution_id:
+            raise RestoreFailure("foreign protected execution")
+        if record.invocation_id not in self._producers:
+            raise RestoreFailure("unregistered protected producer")
+        if caller is not None and (slot is not Slot.INPUT or record.caller_invocation_id != caller.invocation_id
+                                   or record.caller_step != caller.step_index or record.call_key is None):
+            raise RestoreFailure("foreign protected CALL")
+        origin = _Origin(_binding(record, slot), slot, self._producers[record.invocation_id],
+                         producer.invocation_id, producer.plan_revision, producer.step_index, producer.attempt_counter)
+        source = project(value, expected)
+        key = (record.invocation_id, slot)
+        previous = self._slots.get(key)
+        if previous is None and slot is Slot.INPUT and record.caller_invocation_id is not None and caller is None:
+            raise RestoreFailure("missing protected CALL producer")
+        if previous is not None and not (slot is Slot.CONTINUATION and previous.origin.step < origin.step):
+            wire = slot.field.select(record)
+            if wire is None or self._require(record, slot, wire).model is not expected:
+                raise RestoreFailure("conflicting protected replay")
+            if not previous.matches(source):
+                raise RestoreFailure("changed protected replay value")
+            return wire
+        digest = origin.digest(self.format, source)
+        wire, restored = round_trip(value, expected)
+        if project(restored, expected) != source or project(value, expected) != source:
+            raise ValueError("invocation codec changed protected value")
+        self._slots[key] = _Evidence(origin, expected, digest, wire, self.format, source.variants)
+        return wire
+
+    def decode[T: BaseModel](self, record: InvocationRecord, slot: Slot, wire: str, expected: type[T],
+                             *, live: T | None = None) -> T:
+        proof = self._require(record, slot, wire)
+        if proof.model is not expected or wire != slot.field.select(record):
+            raise RestoreFailure("protected value changed slot or variant")
+        try:
+            value = live if live is not None else expected.model_validate_json(wire)
+            if not proof.matches(project(value, expected)):
+                raise ValueError("changed structural projection")
+            return value
+        except Exception as exc:
+            raise RestoreFailure("invalid restored protected value") from exc

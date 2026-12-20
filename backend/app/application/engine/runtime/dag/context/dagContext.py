@@ -33,9 +33,10 @@ def _validate_record(value: object) -> None:
 class DAGContext:
     def __init__(self, execution_id: ExecutionId, registry: NodeRegistry, *,
                  plan_instance_id: PlanInstanceId = PlanInstanceId("root")) -> None:
-        self.instance = PlanInstance.bind(plan_instance_id, registry.ids())
+        registrations = registry.standard_registrations()
+        self.instance = PlanInstance.bind(plan_instance_id, tuple(reg.node_id for reg in registrations))
         self._execution_id = TypeAdapter[ExecutionId](ExecutionIdValue).validate_python(execution_id)
-        self._registrations = {reg.node_id: reg for reg in registry.graph_registrations()}
+        self._registrations = {reg.node_id: reg for reg in registrations}
         self._counters: dict[InvocationId, int] = {}
         self._open: dict[InvocationId, ExecutionIdentity] = {}
         self._closed: dict[tuple[ExecutionId, InvocationId, int], ExecutionIdentity] = {}

@@ -1,8 +1,8 @@
 from collections.abc import Mapping
 
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel
 
-from app.application.engine.contracts.executionBindings import ExecutionResult, LifecycleBinding, ResolveResult
+from app.application.engine.contracts.executionBindings import ExecutionResult, LifecycleBinding
 from app.application.engine.contracts.invocation.executionOptions import InvocationOptions
 from app.application.engine.contracts.invocation.executionStore import Checkpoint, Claim, RestoreFailure
 from app.application.engine.contracts.invocation.inputWait import Failed
@@ -13,6 +13,7 @@ from app.application.engine.runtime.execution.llm.llmRequest import LLMExecution
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
 from app.application.engine.runtime.invocations.ownedExecution import OwnedExecution
+from app.application.engine.runtime.invocations.protectedResponse import response_codec
 from app.application.engine.runtime.invocations.sessionFrame import SessionFrame
 from app.dataModel.engine.dag.diagnostics import CancellationRequest
 from app.dataModel.engine.dag.identity import DomainRevision
@@ -52,7 +53,7 @@ class ActiveCheckpoint[O: BaseModel, S: BaseModel]:
             if graph.waiting_for_input:
                 return InputWaitCoordinator.waiting(graph, plan)
             if graph.response is not None:
-                result = TypeAdapter[ResolveResult[O]](ResolveResult[self._binding.response_type]).validate_json(graph.response)
+                result = response_codec(self._binding.response_type).validate_json(graph.response)
                 if self._enable_stop_intent:
                     await owned.stop(CompletedOutcome(result_json=graph.response))
                 return result

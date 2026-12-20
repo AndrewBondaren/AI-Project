@@ -1,5 +1,7 @@
 """Positive static API probes, including request-local factories and ports."""
 
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from app.application.engine.contracts.invocation.nodeStep import Call, CallGroup, NodeStep
 from app.application.engine.contracts.invocation.callTarget import CallTarget
 from app.application.engine.contracts.invocation.resumeEvent import CallFailure, CallResults, CallSuccess
@@ -8,7 +10,7 @@ from app.dataModel.engine.dag.identity import CallKey, WaitId
 from typing import Never
 from typing import assert_type
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
-from app.dataModel.engine.dag.invocations.record import InvocationRecord
+from app.dataModel.engine.dag.invocations.record import InvocationRecord, InvocationSlot
 from app.application.engine.contracts.invocation.resumeEvent import ReturnedCall
 from app.application.engine.contracts.executionBindings import ExecutionResult
 
@@ -45,7 +47,12 @@ from app.application.engine.contracts.pythonExecutor import PythonExecutor
 from app.application.engine.nodeTypes.baseNode import BaseNode
 from app.application.engine.nodeTypes.compiledNode import CompiledNode
 from app.application.engine.nodeTypes.pythonNode import PythonNode
-from app.application.engine.registration.nodeRegistration import NodeRegistration
+from app.application.engine.nodeTypes.publicNode import PublicNode
+from app.application.engine.registration.nodeRegistration import NodeRegistration, PublicNodeRegistration
+from app.application.engine.nodeTypes.transactionalPythonNode import TransactionalPythonNode, TransactionStep
+from app.application.engine.contracts.invocation.nodeStep import Commit, Rollback
+from app.application.engine.contracts.invocation.transactionGroup import TransactionGroup
+from app.dataModel.engine.dag.identity import DomainId
 from app.application.engine.registration.nodeRegistry import NodeRegistry, register_llm, register_python
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
 from app.application.engine.runtime.dag.dagExecutor import DAGExecutor
@@ -334,9 +341,9 @@ def typed_return(results: CallResults, target: CallTarget[NodeInput, LeafOutput,
 def typed_invocation_payload(coordinator: InvocationCoordinator, record: InvocationRecord,
                              catalog: DAGContext, target: CallTarget[NodeInput, LeafOutput, TestNodeError],
                              contract: NodeContract[NodeInput, LeafOutput, TestNodeError]) -> None:
-    assert_type(coordinator.payload(record, "input", "{}", NodeInput), NodeInput)
-    assert_type(coordinator.payload(record, "terminal", "{}", LeafOutput), LeafOutput)
-    error = coordinator.payload(record, "terminal", "{}", target.error_types[0])
+    assert_type(coordinator.payload(record, InvocationSlot.INPUT, NodeInput), NodeInput)
+    assert_type(coordinator.payload(record, InvocationSlot.TERMINAL, LeafOutput), LeafOutput)
+    error = coordinator.payload(record, InvocationSlot.TERMINAL, target.error_types[0])
     assert_type(error, TestNodeError)
     failure = CallFailure(error)
     assert_type(failure, CallFailure[TestNodeError])
@@ -346,3 +353,44 @@ def typed_invocation_payload(coordinator: InvocationCoordinator, record: Invocat
         assert_type(result.error, TestNodeError)
         assert_type(catalog.close_error(record.identity(), result.error, contract), None)
     assert_type(catalog.node_error(record.node_id, contract), TestNodeError | None)
+
+
+class Service:
+    async def read(self, value: NodeInput) -> int:
+        return value.value
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReadAdapter(PublicNode[NodeInput, LeafOutput, TestNodeError]):
+    public_method: Callable[[NodeInput], Awaitable[int]] = field(repr=False)
+
+    async def prepare_input(self, view: DAGReadView) -> NodeInput:
+        return NodeInput(value=1)
+
+    async def execute(self, input: NodeInput) -> LeafOutput:
+        value = await self.public_method(input)
+        assert_type(value, int)
+        return LeafOutput(value=value)
+
+
+async def transaction_types(
+    registry: NodeRegistry, service: Service,
+    declaration: PublicNodeRegistration[NodeInput, LeafOutput, TestNodeError, Service, int],
+    public: type[PublicNode[NodeInput, LeafOutput, TestNodeError]],
+    node: type[TransactionalPythonNode[NodeInput, LeafOutput, TestNodeError, NodeInput]],
+    contract: NodeContract[NodeInput, LeafOutput, TestNodeError],
+    first: CallTarget[NodeInput, LeafOutput, TestNodeError],
+    second: CallTarget[LeafOutput, CompositeOutput, Never],
+) -> TransactionStep[LeafOutput, NodeInput]:
+    group = TransactionGroup(DomainId("owner"), (first, second))
+    assert_type(group.domain, DomainId)
+    registry.register_python(public, PythonNodeExecutor, declaration.contract, declaration=declaration)
+    binding = registry.get(declaration.node_id, declaration.contract)
+    bound = declaration.bind(binding, service, service.read)
+    assert_type(await bound(NodeInput(value=1)), int)
+    adapter = ReadAdapter(id=declaration.node_id, public_method=bound)
+    assert_type(await adapter.execute(NodeInput(value=1)), LeafOutput)
+    final = registry.register_resumable(node, PythonNodeExecutor, contract)
+    assert_type(final, NodeContract[NodeInput, LeafOutput, TestNodeError])
+    output = LeafOutput(value=1)
+    return Commit(output) if group.targets else Rollback(output)

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 NodeId = NewType("NodeId", str)
+DomainId = NewType("DomainId", str)
 ExecutionId = NewType("ExecutionId", str)
 InvocationId = NewType("InvocationId", str)
 PlanInstanceId = NewType("PlanInstanceId", str)
@@ -23,6 +24,7 @@ type CallKeyValue = Annotated[CallKey, _IDENTIFIER]
 type WaitIdValue = Annotated[WaitId, _IDENTIFIER]
 type Ordinal = Annotated[int, Field(strict=True, ge=0)]
 type NodeIdValue = Annotated[NodeId, _IDENTIFIER]
+type DomainIdValue = Annotated[DomainId, _IDENTIFIER]
 type ExecutionIdValue = Annotated[ExecutionId, _IDENTIFIER]
 type ContractIdValue = Annotated[ContractId, _IDENTIFIER]
 type ContractVersionValue = Annotated[ContractVersion, _IDENTIFIER]

@@ -38,6 +38,13 @@ class ExecutionPlan:
         object.__setattr__(self, "nodes", MappingProxyType(dict(self.nodes)))
         object.__setattr__(self, "registrations", MappingProxyType(dict(self.registrations)))
 
+    def require_standard(self, node_id: NodeId) -> None:
+        registration = self.registrations.get(node_id)
+        if registration is None or node_id not in self.nodes:
+            raise ValueError(f"node '{node_id}' is outside the executable plan")
+        registration.require_standard()
+        self.get(node_id, registration.contract)
+
     @property
     def root_members(self) -> frozenset[NodeId]:
         levels = self.pre_llm_levels + tuple(level for group in self.llm_groups for level in group.levels) + self.post_llm_levels
@@ -63,7 +70,9 @@ class ExecutionPlan:
         if registration.contract is not contract:
             raise TypeError(f"contract does not match plan binding '{node_id}'")
         compiled = self.nodes[node_id]
-        registration.validate_node(compiled.node)
+        _, method = registration.validate_binding(compiled.node)
+        if method is not compiled.public_method:
+            raise TypeError("compiled public method changed")
         # Exact binding identity and factory admission witness I/O at this
         # closed heterogeneous boundary; no casts are needed by consumers.
         return cast(CompiledNode[I, O, E], compiled)

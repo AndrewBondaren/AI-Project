@@ -1,9 +1,20 @@
+from pydantic import BaseModel
+
 from app.dataModel.engine.dag.identity import CallKey, InvocationId
 
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
+from app.application.engine.runtime.invocations.protectedValues import ProtectedValues, error_variant
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
-from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationStatus, RegisteredContract
+from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationRecord, InvocationSlot as Slot, InvocationStatus, RegisteredContract
+
+
+def _read[T: BaseModel](protected: ProtectedValues | None, record: InvocationRecord,
+                        slot: Slot, expected: type[T]) -> T:
+    wire = slot.require(record)
+    if protected is not None:
+        return protected.decode(record, slot, wire, expected)
+    return expected.model_validate_json(wire)
 
 
 class CheckpointCodec:
@@ -20,27 +31,34 @@ class CheckpointCodec:
         return graph.model_dump_json().encode()
 
     @classmethod
-    async def restore(cls, blob: bytes, plan: ExecutionPlan) -> InvocationGraph:
-        graph = cls.decode(blob, plan)
+    async def restore(cls, blob: bytes, plan: ExecutionPlan, *, protected: ProtectedValues | None = None) -> InvocationGraph:
+        graph = cls.decode(blob, plan, protected=protected)
         for record in graph.records.values():
             contract = plan.registrations[record.node_id].contract
             if record.status == InvocationStatus.SUCCEEDED and contract.lifecycle is not None:
                 try:
-                    await contract.lifecycle.validate_restored(contract.output_type.model_validate_json(record.terminal_payload()))
+                    value = _read(protected, record, Slot.TERMINAL, contract.output_type)
+                    await contract.lifecycle.validate_restored(value)
                 except Exception as exc:
                     raise RestoreFailure(f"rejected restored output of {record.invocation_id}") from exc
         return graph
 
     @staticmethod
-    def decode(blob: bytes, plan: ExecutionPlan) -> InvocationGraph:
+    def decode(blob: bytes, plan: ExecutionPlan, *, protected: ProtectedValues | None = None) -> InvocationGraph:
         try:
             graph = InvocationGraph.model_validate_json(blob)
             if graph.registry != CheckpointCodec.registry(plan):
                 raise ValueError("registered contracts changed")
             if graph.root not in graph.records:
                 raise ValueError("missing root invocation")
+            if protected is not None:
+                protected.check_graph(graph, restoring=True)
             dispatches: set[tuple[InvocationId, int, CallKey]] = set()
             for key, record in graph.records.items():
+                try:
+                    plan.require_standard(record.node_id)
+                except TypeError as exc:
+                    raise RestoreFailure("incompatible invocation role") from exc
                 contract = plan.registrations[record.node_id].contract
                 if record.execution_id != graph.execution_id or key != record.invocation_id:
                     raise ValueError("incompatible invocation address")
@@ -49,20 +67,21 @@ class CheckpointCodec:
                 if (record.contract_id, record.version) != (contract.contract_id, contract.version):
                     raise ValueError("contract version changed")
                 if record.input is not None:
-                    contract.input_type.model_validate_json(record.input)
+                    _read(protected, record, Slot.INPUT, contract.input_type)
                 if record.continuation is not None:
                     continuation = contract.continuation
                     if continuation is None or (continuation.contract_id, continuation.version) != record.state_contract:
                         raise ValueError("continuation contract changed")
-                    continuation.state_type.model_validate_json(record.continuation)
+                    _read(protected, record, Slot.CONTINUATION, continuation.state_type)
                 if record.status == InvocationStatus.SUCCEEDED:
                     if record.terminal is None:
                         raise ValueError("missing terminal output")
-                    contract.output_type.model_validate_json(record.terminal)
+                    _read(protected, record, Slot.TERMINAL, contract.output_type)
                 if record.error_index is not None:
                     if record.terminal is None:
                         raise ValueError("missing terminal error")
-                    contract.error_types[record.error_index].model_validate_json(record.terminal)
+                    error_type = error_variant(contract.error_types, record.error_index)
+                    _read(protected, record, Slot.TERMINAL, error_type)
                 if record.caller_invocation_id is not None:
                     parent = graph.records[record.caller_invocation_id]
                     if record.call_key is None or record.caller_step is None or record.caller_step > parent.step_index:

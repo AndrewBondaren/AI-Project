@@ -173,7 +173,7 @@ ReadSourceState размещается в `backend/app/dataModel/engine/nodes/so
 
 ### Зачем нужна finalization
 
-Finalization закрепляет конкретный capture с exact object/collection revisions и body mappings как завершённое основание historical proof. Candidate `SourceCaptureWitness(capture_uid, world_uid, capture_body)` сам по себе не подтверждает commit. После candidate checks и разрешённой atomic записи Source facts/verification/seal/retention, confirmed completion и cleanup возвращается `SourceCaptureRef(world_uid, witness_ref)`. Ref указывает на witness, а witness — на capture body. Точный executable binding этой последовательности остаётся OPEN.
+Finalization закрепляет конкретный capture с exact object/collection revisions и body mappings как завершённое основание historical proof. Candidate `SourceCaptureWitness(capture_uid, world_uid, capture_body)` сам по себе не подтверждает commit. После подтверждения успешного исхода и завершения очистки Engine DAG возвращает вызывающей стороне [SourceCaptureRef](../../backend/app/dataModel/sourceVersioning/sourceCaptureRef.py#L17) с полями `world_uid` и `artifact`. Поле `artifact` содержит полный ref witness (Rw), а witness указывает на capture body.
 
 Finalization не назначает revisions, не изменяет latest, не публикует Pack/Snapshot и не превращает witness в lease или вечное удержание. Physical holds каждого required ref обеспечиваются владельцами retention отдельно от семантики Source. Hash тела удостоверяет содержимое, но один hash/constructor/seal не подтверждает Source finalization.
 
@@ -181,7 +181,7 @@ Finalization не назначает revisions, не изменяет latest, н
 
 При partial update неизменённая часть сохраняет provenance CA(A), пересчитанная предъявляет CB(B). Новый capture не переписывает происхождение старых частей. Разные revisions одной identity допустимы в разных captures; конфликтующие revisions внутри одного capture запрещены. Source group admission объединяет usages и сохраняет позиции selections; Pack сохраняет свои keys/basis и проверяет применимость. Полный closure каждого используемого capture v1 включает все его mapping bodies и required format edges, даже при выборе subset logical usage.
 
-Для каждого capture в **непустом** Source proof v1 требуется подтверждённая finalization. Empty proof не требует выдуманного capture. READ/VERIFY/SELECT исторического capture не финализируют его заново и не проверяют successful replay против latest. Размещение finalization при создании NEW capture до первого использования его ref в durable proof — логическая зависимость и рекомендация координации; конкретный public caller и DAG route ещё не приняты.
+Для каждого capture в **непустом** Source proof v1 требуется подтверждённая finalization. Empty proof не требует выдуманного capture. READ/VERIFY/SELECT исторического capture не финализируют его заново и не проверяют successful replay против latest. Новый capture должен быть финализирован до первого использования его ref в durable proof. **ACCEPTED** — внутренний порядок CALL в [маршруте G0](dag-multidomain-patch-publication-draft.md#маршрут-g0). **OPEN** — внешний caller и подключение маршрута.
 
 ### Потребители: форма данных и исполняемая операция
 
@@ -190,19 +190,16 @@ Finalization не назначает revisions, не изменяет latest, н
 | [SourceCaptureUsage.capture](../../backend/app/dataModel/sourceVersioning/sourceCaptureUsage.py), [SourceDurableProof.uses](../../backend/app/dataModel/sourceVersioning/sourceDurableProof.py), existing Source checkers/encoding | **ACTUAL:** употребляют ref/proof и проверяют/кодируют их форму. Это не evidence выполненного finalizer или полного public proof admission |
 | [PackStoredProvenance.source_proof](../../backend/app/dataModel/worldPack/preparation/provenance.py), [PackPreparationService](../../backend/app/application/worldData/pack/preparation/packPreparationService.py), [PackPreparationValidator](../../backend/app/application/worldData/pack/preparation/packPreparationValidator.py), [WildernessChunkAdmission](../../backend/app/application/worldData/pack/preparation/wildernessChunkAdmission.py) | **ACTUAL:** хранят Source proof и выполняют локальные Pack checks, в том числе world correlation. Не вызывают готовый Source finalizer/public proof pipeline |
 | Пять public proof owners §1: admit/read/admit_groups/verify_groups/select | **PROPOSED runtime:** потребляют finalized captures через полный materialized input/evidence. Полные inputs и executable owners не поставлены |
-| Public capture acquisition/finalize entrypoint и его Engine CALL route | **OPEN:** concrete caller/Input/Result/Error и leaf не назначены. SourceCaptureFinalizer — проект внутренней обязанности; forward-only SourceCaptureAdapter не восстанавливается |
+| Создание capture | [Внешний вход SourceCaptureNode](dag-multidomain-patch-publication-draft.md#внешний-вход-sourcecapturenode) задаёт данные связывающей ноды. **OPEN** — регистрация ноды, полный состав E и окончательные публичные сигнатуры участников. Forward-only SourceCaptureAdapter не восстанавливается |
 | Pack metadata exchange и дальнейший final prepare/publication consumer | **PROPOSED/OPEN:** [проект обмена](pack-source-exchange-contract.md) описывает потребность в proof/closure, но не подтверждает готовность signatures/consumer binding. Старый scoped adoption отозван. LOCAL14 Pack leaf и local Source proof integration не закрывают весь exchange |
 
 ### Схема возможного вызова
 
-Стрелки отражают необходимые данные и возможные CALL boundaries, а не автоматический сценарий генератора. Для создания NEW capture показан незавершённый public маршрут без нового NodeId. Source finalization **не является шестой leaf read_source**, не запускается скрыто внутри proof operation и не добавляет write_source в текущий состав.
+Схема начинается с результата [композиции G0 и её внешнего маршрута](dag-multidomain-patch-publication-draft.md#маршрут-g0) либо с ранее завершённого capture. Далее показаны зависимости данных и возможные CALL для proof. Source finalization **не является шестой leaf read_source**, не запускается скрыто внутри proof operation и не добавляет write_source в текущий состав.
 
 ```mermaid
 flowchart TD
-    A["Подготовлены exact revisions и bodies<br/>необходимая защита исходного набора"]
-    A --> B["OPEN: public capture-entrypoint<br/>и его вызов через DAG CALL / leaf"]
-    B -->|"owning binding OPEN"| F["SourceCaptureFinalizer — проект<br/>candidate checks и atomic finalization"]
-    F -->|"confirmed commit и cleanup"| C["SourceCaptureRef<br/>ссылка на committed witness"]
+    C["Результат G0 через Engine DAG<br/>SourceCaptureRef после подтверждения успеха и очистки"]
 
     H["Ранее finalized historical capture"]
     C --> I["Producer предъявляет actual usages<br/>и полный materialized input/evidence<br/>producer/read binding OPEN"]
@@ -223,13 +220,13 @@ flowchart TD
 | Участник | Ответственность в этом trace |
 |---|---|
 | Owning источник данных / producer | Exact версии и bodies; capture inputs и достоверные actual usages. Concrete producer полного historical inventory/authority binding ещё OPEN |
-| Source | Semantic revision/capture identity, finalization meaning, usage/closure и original diagnostics. Proof operations pure над materialized inputs; finalization — отдельная write обязанность |
+| Source | [SourceCaptureFinalizer](source-capture-dag-contracts.md#c2-source) выполняет чистую подготовку без IO. Внутри попытки A для нового C `TransactionalPythonNode` через Engine DAG выполняет CALL исполнительной ноды Source для `Source.check_capture`. Только при NEW после успешного `Artifacts.prepare_write` та же `TransactionalPythonNode` через Engine DAG выполняет отдельный CALL исполнительной ноды Source для `Source.append_capture`. Source отвечает за identity, ревизии, usage/closure и исходную диагностику. Proof operations остаются чистыми над материализованными входами |
 | Artifacts | Protected materialization, physical integrity/seals, holds и GC. Не удостоверяет Source semantic finalization одним physical seal |
-| Publication | Existing transaction capability и confirmed/unknown outcome; не назначает Source rows и не заменяет Source witness OperationRecord |
+| Snapshot через Publication | Общая физическая транзакция и определение исхода операции. Не назначает Source rows и не заменяет Source witness записью OperationRecord |
 | Pack | Provenance своих payload/metadata, matching ожидаемых dependencies, inheritance и completeness конечного состава. Не вызывает Source напрямую |
 | Engine DAG | Выбор/порядок принятых public операций, CALL, exact typed transport/restore; один public owning вызов на leaf |
 | Snapshot | Свой apply/publication contract. Snapshot.apply не prerequisite создания Source capture и не прямой caller Source |
 
-Остаток — exact public capture caller; producer полного historical набора и lawful read authority; BLOB/SQL_ROWS materialized IO/evidence; Source atomic identity/content rows/read mapping и full finalizer constructor/input. Для writer binding отдельно решить необходимость witness backend.write и единственного claim/cleanup owner: исторический append→verify→seal/holds не содержал nested backend.write, поэтому двойной claim не объявляется установленным legacy/runtime дефектом. Provisional verification внутри transaction отделяется от authoritative committed observation.
+**OPEN** — [проверка исполнимости G0 и подключение G1–G3](source-capture-dag-contracts.md#e-порядок-уточнения-и-критерии-закрытия), включая полный исторический набор, полномочия чтения, материализацию BLOB/SQL_ROWS и подтверждение происхождения witness. Предварительная проверка внутри транзакции не заменяет подтверждённое чтение после commit. За writer и seal отвечают [Artifacts в G0](dag-multidomain-patch-publication-draft.md#обязательства-artifacts-в-g0).
 
 Все эти границы согласуются через координатора и владельцев. Полный Source→Pack metadata exchange, publication completion, target publication acquisition и production generator wiring не prerequisites локального proof-ядра. При этом meaningful local proof evidence требует real finalized historical input, а не fabricated fixture, выдаваемой за authority. Порядок приёмки остаётся §6: закрытие верхних вопросов → независимое ревью integration plan → решение пользователя по CALL/restore и One/All. Эта фиксация не является PASS или code-go.

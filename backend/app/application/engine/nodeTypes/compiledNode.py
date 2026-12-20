@@ -1,5 +1,6 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import MethodType
 from typing import Generic, TypeVar
 
 from pydantic import BaseModel
@@ -17,3 +18,4 @@ E = TypeVar("E", bound=NodeError)
 class CompiledNode(Generic[I, O, E]):
     node: BaseNode[I, O, E]
     compiled_rules: tuple[Callable[[BaseNode[I, O, E], object], bool], ...]
+    public_method: MethodType | None = field(default=None, repr=False, compare=False)

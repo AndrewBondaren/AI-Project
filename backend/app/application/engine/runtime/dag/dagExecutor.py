@@ -15,11 +15,12 @@ from app.application.engine.contracts.invocation.executionOptions import Invocat
 from app.application.engine.contracts.invocation.nodeStep import Complete
 from app.application.engine.nodeTypes.resumablePythonNode import ResumablePythonNode
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
+from app.application.engine.runtime.invocations.protectedValues import error_variant
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
 from app.application.engine.runtime.invocations.stepEffect import StepEffect
 from app.application.engine.runtime.invocations.ownedExecution import OwnedExecution
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
-from app.dataModel.engine.dag.invocations.record import InvocationRecord, InvocationStatus
+from app.dataModel.engine.dag.invocations.record import InvocationRecord, InvocationSlot, InvocationStatus
 from app.dataModel.engine.dag.identity import ExecutionId
 from app.application.engine.contracts.pythonExecutor import PythonExecutor
 from app.application.engine.nodeTypes.pythonNode import PythonNode
@@ -87,6 +88,8 @@ class DAGExecutor:
     ) -> InvocationRecord:
         if workers < 1:
             raise ValueError("workers must be positive")
+        # Direct callers supply a separate root. Check it before create or claim.
+        plan.require_standard(root)
         initial: InvocationCoordinator | None = None
         try:
             if (await store.load(execution_id)).stop_intent is not None:
@@ -190,11 +193,17 @@ class DAGExecutor:
         reg = plan.registrations[record.node_id]
         contract = reg.contract
         view = coordinator.view(record)
-        prepared = coordinator.payload(record, "input", record.input, contract.input_type) if record.input is not None else None
+        prepared = coordinator.payload(record, InvocationSlot.INPUT, contract.input_type) if record.input is not None else None
+        admitted: list[BaseModel] = []
+
+        def on_prepared(value: BaseModel) -> None:
+            if coordinator.protected is not None and prepared is None:
+                coordinator.prepare(record, value)
+            admitted.append(value)
+
         if isinstance(node, PythonNode) and reg.executor_cls is not None:
-            admitted: list[BaseModel] = []
             outcome = await self._run_node(plan, view, record.identity(), coordinator.graph.pass_number, 0,
-                                           explicit_input=prepared, on_prepared=admitted.append,
+                                           explicit_input=prepared, on_prepared=on_prepared,
                                            apply_error_policy=record.invocation_id == coordinator.graph.root)
             return StepEffect(step=Complete(outcome.output) if outcome.output is not None else None,
                               prepared=admitted[0] if admitted else None, error=outcome.error, gate=outcome.gate,
@@ -202,12 +211,13 @@ class DAGExecutor:
                               reads=outcome.reads, domain_reads=outcome.domain_reads)
         elif isinstance(node, ResumablePythonNode) and contract.continuation is not None:
             resumable = cast(ResumablePythonNode[BaseModel, BaseModel, NodeError, BaseModel], node)
-            state = (coordinator.payload(record, "continuation", record.continuation, contract.continuation.state_type)
+            state = (coordinator.payload(record, InvocationSlot.CONTINUATION, contract.continuation.state_type)
                      if record.continuation is not None else None)
             event = (InputWaitCoordinator.event(coordinator.graph, plan, record) or coordinator.event(record)
                      if state is not None else None)
             return await self._runner.run_resumable(resumable, view, record.identity(), reg, prepared, state, event,
-                                                    coordinator.graph.pass_number, record.invocation_id == coordinator.graph.root)
+                                                    coordinator.graph.pass_number, record.invocation_id == coordinator.graph.root,
+                                                    on_prepared=on_prepared if coordinator.protected is not None else None)
         raise TypeError("unsupported invocation binding")
 
     async def run_llm_phase(
@@ -333,9 +343,7 @@ class DAGExecutor:
                     contract = plan.registrations[node_id].contract
                     if record.status == InvocationStatus.SUCCEEDED:
                         status = NodeStatus.SUCCESS
-                        output = (coordinator.payload(record, "terminal", record.terminal_payload(), contract.output_type)
-                                  if options.identity_required else
-                                  contract.output_type.model_validate_json(record.terminal_payload()))
+                        output = coordinator.payload(record, InvocationSlot.TERMINAL, contract.output_type)
                         state.catalog.publish(OutputRecord[BaseModel](
                             identity=identity, contract_id=contract.contract_id, contract_version=contract.version,
                             output=output, reads=record.reads, domain_reads=record.domain_reads,
@@ -350,10 +358,8 @@ class DAGExecutor:
                         if record.error_index is None:
                             state.catalog.close_attempt(identity)
                         else:
-                            error = (coordinator.payload(record, "terminal", record.terminal_payload(),
-                                                         contract.error_types[record.error_index])
-                                     if options.identity_required else
-                                     contract.error_types[record.error_index].model_validate_json(record.terminal_payload()))
+                            error_type = error_variant(contract.error_types, record.error_index)
+                            error = coordinator.payload(record, InvocationSlot.TERMINAL, error_type)
                             state.catalog.close_error(identity, error, contract)
                     traces.append(ExecutionTrace(identity, status, started, self._clock(), record.reads,
                                                  record.domain_reads, record.diagnostics, gate))

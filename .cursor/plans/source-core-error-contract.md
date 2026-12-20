@@ -1,6 +1,6 @@
 # Source: state admission, materialized input и postconditions
 
-2026-11-25. Консолидированная Source error delta по пункту 2 остатка архитектуры. Статус: OWNER PROPOSAL, передаётся координатору; не принятая смена wire/runtime. Existing SourceFieldIssue/SourceLogicIssue/SourceFailure переиспользуются без новых полей и зеркальных DTO. Файл назначения кодов после приёмки — `backend/app/dataModel/sourceVersioning/sourceErrors.py`.
+**Область решения · 19.12.2026.** Статус [§3](#3-неполный-materialized-input) и [диагностики избытка](#избыточный-материал-в-g0) уточнён для G0. Остальные предложения от 25.11.2026 сохраняют статус OWNER PROPOSAL. Переиспользовать SourceFieldIssue, SourceLogicIssue и SourceFailure без новых полей и зеркальных DTO. Файл назначения кодов после приёмки — [sourceErrors.py](../../backend/app/dataModel/sourceVersioning/sourceErrors.py#L42).
 
 ## 1. Ровно три предлагаемых дополнения SourceLogicCode
 
@@ -37,6 +37,8 @@ StateFailure не означает persisted terminal refusal. До writes эт�
 
 ## 3. Неполный materialized input
 
+**ACCEPTED · 18.12.2026 · только подготовка Capture в G0.** Для [публичного отказа Source](source-capture-dag-contracts.md#c2-source) добавить `MATERIALIZED_INPUT_INCOMPLETE` в `SourceLogicCode` по [§1](#1-ровно-три-предлагаемых-дополнения-sourcelogiccode). Приёмка реализации и wire остаётся OPEN.
+
 Collector уже возвращает три typed gap tuples: missing_source_values, missing_graph_entries, missing_admission. Для публичного отказа все они проецируются в существующий SourceLogicIssue с MATERIALIZED_INPUT_INCOMPLETE. Различия gap slots сохраняются внутри операции для проверок; новые reason поля и второй error DTO не добавляются.
 
 Каждый gap `(capture, required_ref)` даёт issue с artifact=required_ref, source=None, исходно group_index/use_index=None. Затем existing locate_logic использует **capture origins**, включая все actual occurrences. Не выводить atom identity из первого совпадения ref: required body может не быть selected logical atom. Одинаковые localized issues сводятся после локализации. SourceFailure.operation фиксирована owner: ADMIT, READ, ADMIT_GROUPS, VERIFY_GROUPS либо SELECT. VERIFY использует presented origins; SELECT — projected origins выбранных atoms.
@@ -46,6 +48,10 @@ Collector уже возвращает три typed gap tuples: missing_source_va
 Source operation owner формирует единый failure из доступных независимых semantic issues и localized gaps. Ни один gap не допускает успешный result или публикацию частичного refs. Неполная ветвь не запускает зависимые relation checks; независимые captures проверяются. Не строить field path в синтетическом SourceProofReadInput или в пока неизвестном foreign DTO.
 
 Внутренний helper `proof/closureInputs.py::input_gap_issue(required_ref: ArtifactRef) -> SourceLogicIssue` создаёт только нелокализованную issue указанного кода, с остальными context fields None. Он не принимает operation и не выполняет localization/dedup. SourceFailure собирает owner; повторный алгоритм диагностики в candidate/collector не вводится.
+
+### Избыточный материал в G0
+
+**ACCEPTED · 19.12.2026 · только FINALIZE_CAPTURE при подготовке.** По [проверке состава B](source-core-capture-prune-configuration.md#проверки-при-подготовке) для каждого уникального лишнего полного ref сформировать один `SourceLogicIssue` с существующим [`CLOSURE_MISMATCH`](../../backend/app/dataModel/sourceVersioning/sourceErrors.py#L63). В `artifact` указать этот ref, в `source`, `group_index` и `use_index` передать `None`. Включить все такие ошибки в единый `SourceFailure` в каноническом порядке ArtifactRef. Для пропусков действует [§3](#3-неполный-materialized-input). Правила VERIFY_GROUPS сохраняются.
 
 ## 4. Postcondition и programming transport
 

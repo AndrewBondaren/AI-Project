@@ -1,11 +1,15 @@
 """Every marked line must produce exactly the declared Pyright error."""
 
 from app.application.engine.contracts.invocation.callTarget import CallTarget
+from app.application.engine.contracts.invocation.nodeStep import Complete
+from app.application.engine.contracts.invocation.transactionGroup import TransactionGroup
+from app.application.engine.nodeTypes.transactionalPythonNode import TransactionalPythonNode, TransactionStep
+from app.application.engine.registration.nodeRegistration import PublicNodeRegistration
 from app.application.engine.contracts.invocation.resumeEvent import CallFailure, CallResults, CallSuccess
 from app.dataModel.engine.dag.identity import CallKey
 from typing import Never
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
-from app.dataModel.engine.dag.invocations.record import InvocationRecord
+from app.dataModel.engine.dag.invocations.record import InvocationRecord, InvocationSlot
 from pydantic import BaseModel
 
 from app.application.engine.contracts.dagReadView import DAGReadView
@@ -112,6 +116,27 @@ def wrong_phases() -> None:
 def wrong_plan_lookup(plan: ExecutionPlan) -> None:
     wrong: CompiledNode[OtherInput, LeafOutput, Never] = plan.get(NodeId("typed-python"), LEAF_CONTRACT)  # expect: reportAssignmentType
     print(wrong)
+
+
+class Service:
+    async def wrong_input(self, value: OtherInput) -> int:
+        return 0
+
+    async def wrong_result(self, value: NodeInput) -> str:
+        return ""
+
+
+def transaction_types(
+    declaration: PublicNodeRegistration[NodeInput, LeafOutput, TestNodeError, Service, int],
+    node: type[TransactionalPythonNode[NodeInput, LeafOutput, TestNodeError, NodeInput]],
+    service: Service, output: LeafOutput,
+) -> TransactionStep[LeafOutput, NodeInput]:
+    NodeRegistry().register_python(node, PythonNodeExecutor, declaration.contract)  # expect: reportArgumentType
+    TransactionGroup(NodeId("node"), ())  # expect: reportArgumentType
+    declaration.bind(declaration, service, service.wrong_input)  # expect: reportArgumentType
+    declaration.bind(declaration, service, service.wrong_result)  # expect: reportArgumentType
+    declaration.method(object(), NodeInput(value=1))  # expect: reportArgumentType
+    return Complete(output)  # expect: reportReturnType
 
 
 async def wrong_coordinator(executor: DAGExecutor, plan: ExecutionPlan, state: ExecutionState) -> None:
@@ -230,7 +255,8 @@ def wrong_wait(contract: InputWaitContract[NodeInput, NodeInput], event: InputRe
 
 def wrong_invocation_payload(coordinator: InvocationCoordinator, record: InvocationRecord,
                              catalog: DAGContext, contract: NodeContract[NodeInput, LeafOutput, TestNodeError]) -> None:
-    foreign = coordinator.payload(record, "terminal", "{}", TestOtherError)
+    coordinator.payload(record, "terminal", TestOtherError)  # expect: reportArgumentType
+    foreign = coordinator.payload(record, InvocationSlot.TERMINAL, TestOtherError)
     error: TestNodeError = foreign  # expect: reportAssignmentType
     failure: CallFailure[TestNodeError] = CallFailure(foreign)  # expect: reportAssignmentType
     catalog.close_error(record.identity(), foreign, contract)  # expect: reportArgumentType

@@ -85,16 +85,16 @@ async def finalize(self, request: SourceCaptureWitness, *,
 
 ##### SourceCapturePreparation
 
-**PROPOSED · 15.12.2026.** Неизменяемый результат подготовки (`D/capture/SourceCapturePreparation/definition.py`, frozen). [Публичный маршрут и ошибки](source-capture-dag-contracts.md#c2-source) согласуются отдельно.
+**ACCEPTED · 17.12.2026 · №10.2.** Состав неизменяемого результата подготовки зафиксирован в таблице. Путь `D/capture/SourceCapturePreparation/definition.py` остаётся проектным. [Публичный маршрут и ошибки](source-capture-dag-contracts.md#c2-source) определены отдельно.
 
 | Поле | Тип | Проверяемая гарантия |
 |---|---|---|
 | `witness` | [SourceCaptureWitness](../../backend/app/dataModel/sourceVersioning/sourceCaptureWitness.py#L15) | Исходный кандидат целиком. Совпадают capture_uid, world_uid и полный capture_body. |
 | `witness_ref` | ArtifactRef | Точный SQL_ROWS ref для этого witness по [единому правилу](#каноническая-ссылка-на-witness). |
 | `capture` | [SourceCapture](../../backend/app/dataModel/sourceVersioning/sourceCapture.py#L16) | Материализованное содержимое capture_body с тем же world_uid и точными mappings объектов и коллекций для проверки ревизий. |
-| `body_refs` | tuple[ArtifactRef, ...] | Полный канонический набор из collector без повторов. Включает capture_body, исключает witness_ref. Сверять полные refs. |
+| `body_refs` | tuple[ArtifactRef, ...] | Полный канонический набор из collector без повторов. Включает capture_body и обязательные рекурсивные зависимости форматов, исключает witness_ref. Одних прямых mappings для восстановления набора недостаточно. Сверять полные refs. |
 
-Подготовка не подтверждает commit и не даёт права записи. В результат не входят lease, scope, callback или флаг commit.
+Подготовка не подтверждает commit и не даёт права записи. В неё не переносить сырые тела, граф зависимостей, наблюдения current, решение NEW/REPLAY, lease, scope, callback или флаг commit. Два разных capture_uid могут ссылаться на одно тело. Для каждого witness вычислять [его собственный ref](#каноническая-ссылка-на-witness).
 
 ##### Внутренние операции Source
 
@@ -140,8 +140,13 @@ Store и finalize используют одну чистую функцию `wit
 ##### Проверки при подготовке
 
 1. Public owner проверяет форму, связь request.capture_body с материализованным capture, world и полноту входа. При недостающем capture не вызывает finalize. Внутренний observation обязан относиться к request.capture_uid. Несогласованное внутреннее наблюдение — ValueError. Достоверная чужая привязка uid — CAPTURE_ID_CONFLICT с вычисленным witness_ref до проверки latest.
-2. Для PRESENT с exact identity использовать полные historical значения и проверку closure по тому же collect_candidate. Обе current-последовательности пусты, check_capture_revisions пропускается. Для ABSENT и допустимого STAGED_ONLY нужны все пары current. Сначала агрегировать gaps и issues collector, затем независимые revision issues в порядке ниже. Ни один зависимый шаг не работает на недопущенном значении.
-3. Любой отказ возвращает SourceFailure(operation=FINALIZE_CAPTURE) с исходными field issues и logic issues без group/use. Gaps по [error contract](source-core-error-contract.md) используют предложенный MATERIALIZED_INPUT_INCOMPLETE. Только при полном успехе вернуть подготовку с body_refs из collector. Решение о повторе после конкурентной записи нельзя принимать по старому observation.
+2. Для PRESENT с exact identity использовать полные historical значения и проверку closure по тому же collect_candidate. Обе current-последовательности пусты, check_capture_revisions пропускается. Для ABSENT и допустимого STAGED_ONLY нужны все пары current. Сначала собрать gaps и issues collector, затем проверить состав B при успешном обходе, после этого собрать независимые revision issues в порядке ниже. Ни один зависимый шаг не работает на недопущенном значении.
+
+   **ACCEPTED · 19.12.2026 · G0, точный состав B.** В `prepare_capture` для обеих ветвей `SourceCaptureFinalizer` сравнивает множество полных `admitted_refs` из [проверенного результата Artifacts](source-capture-dag-contracts.md#c1-исходный-набор-и-artifacts) с множеством канонических [`body_refs`](#sourcecapturepreparation) единственного вызова `collect_candidate`. Для успеха требуется равенство. Порядок предъявления и повторы одинакового полного ref на равенство не влияют. Дополнительные удержания под L допустимы и в сравнение не входят. Проверка не требует обращения к хранилищу, второго обхода графа или проверки зависимостей в Engine.
+
+   При пропусках или ошибках [collector возвращает пустые refs](source-x-read-internal-boundary.md#3-внутренний-trace-без-storage). Сравнение пропустить, сохранить исходные ошибки. При успешном обходе применить [диагностику лишних refs](source-core-error-contract.md#избыточный-материал-в-g0) до выдачи подготовки.
+
+3. Любой отказ возвращает SourceFailure(operation=FINALIZE_CAPTURE) с исходными field issues и logic issues без group/use. Неполный вход обрабатывать по [контракту Source §3](source-core-error-contract.md#3-неполный-materialized-input). Только при полном успехе вернуть подготовку с body_refs из collector. Решение о повторе после конкурентной записи нельзя принимать по старому observation.
 4. Проверки для согласования — mutation между подготовкой и записью исключает новый stale capture, конкурентный exact commit допускает replay без новой строки, отказ после append исключает видимый частичный результат, утрата ответа требует сверки durable состояния. Никакая подготовка после JSON restore не доказывает сохранение защиты или успешный commit.
 
 #### Pure revision-observation predicate — уточнение собственного проекта
