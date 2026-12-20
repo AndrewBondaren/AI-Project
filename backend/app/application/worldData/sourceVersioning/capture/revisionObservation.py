@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from pydantic import ValidationError
+
 from app.application.worldData.sourceVersioning.capture.formats import witness_ref
 from app.dataModel.artifacts.references import ArtifactRef
 from app.dataModel.identity.uid import EntityUid
@@ -40,7 +42,14 @@ class SourceCaptureObservation:
         has_content = self.state in (SourceCaptureState.PRESENT, SourceCaptureState.STAGED_ONLY)
         if has_identity != (self.identity is not None) or has_content != (self.content is not None):
             raise ValueError("inconsistent capture observation")
+        if self.identity is not None:
+            if type(self.identity) is not SourceCaptureRef:
+                raise TypeError("expected Source capture identity")
+            SourceCaptureRef.model_validate(self.identity, strict=True)
         if self.content is not None:
+            if type(self.content) is not SourceCaptureWitness:
+                raise TypeError("expected Source capture witness")
+            SourceCaptureWitness.model_validate(self.content, strict=True)
             if self.content.capture_uid != self.capture_uid:
                 raise ValueError("observed another capture uid")
             if self.identity is not None and (
@@ -60,12 +69,22 @@ def check_capture_revisions(
     errors = ValidatorAggregationHelper((SourceLogicIssue,))
     if type(objects) is not tuple or type(collections) is not tuple:
         raise TypeError("expected tuples of observations")
+    capture = SourceCapture.model_validate(capture, strict=True)
     for mappings, observations in ((capture.objects, objects), (capture.collections, collections)):
-        for expected, (requested, current) in zip(mappings, observations, strict=True):
+        for expected, pair in zip(mappings, observations, strict=True):
+            if type(pair) is not tuple:
+                raise TypeError("expected an observation pair")
+            requested, current = pair
             if type(requested) is not type(expected.source) or (
                 current is not None and type(current) is not type(expected)
             ):
                 raise TypeError("wrong revision observation type")
+            try:
+                requested = type(expected.source).model_validate(requested, strict=True)
+                if current is not None:
+                    current = type(expected).model_validate(current, strict=True)
+            except ValidationError as exc:
+                raise TypeError("invalid revision observation") from exc
             if requested != expected.source:
                 raise ValueError("expected one observation per mapping in capture order")
             if current is not None:

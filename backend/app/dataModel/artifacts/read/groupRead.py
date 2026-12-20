@@ -5,7 +5,9 @@ from typing import Annotated, Self
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from app.dataModel.artifacts.lifecycle.lease import OperationLeaseRef
-from app.dataModel.artifacts.references import ArtifactKind, ArtifactRef
+from app.dataModel.artifacts.references import ArtifactFormatKey, ArtifactKind, ArtifactRef
+from app.dataModel.patch.values import FormatVersion
+from app.dataModel.validation.diagnostics.runtimeIssueContext import RevisionHex
 from app.encoding.canonicalCodec import content_digest
 
 
@@ -33,13 +35,16 @@ class ArtifactGroupReadInput(_ReadValue, frozen=True):
         return tuple(dict.fromkeys(self.body_refs))
 
 
-def conflicting_indices(refs: tuple[ArtifactRef, ...]) -> tuple[int, ...]:
-    seen: dict[tuple[ArtifactKind, str, int, str], ArtifactRef] = {}
-    conflicts: list[int] = []
+def conflicting_indices(refs: tuple[ArtifactRef | None, ...]) -> tuple[tuple[int, int], ...]:
+    seen: dict[tuple[ArtifactKind, ArtifactFormatKey, FormatVersion, RevisionHex], int] = {}
+    conflicts: list[tuple[int, int]] = []
     for index, ref in enumerate(refs):
+        if ref is None:
+            continue
         key = ref.kind, ref.format_key, ref.format_version, ref.content_hash
-        if seen.setdefault(key, ref) != ref:
-            conflicts.append(index)
+        first = seen.setdefault(key, index)
+        if refs[first] != ref:
+            conflicts.append((first, index))
     return tuple(conflicts)
 
 

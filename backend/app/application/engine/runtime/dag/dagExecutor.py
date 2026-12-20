@@ -108,9 +108,7 @@ class DAGExecutor:
             graph = await CheckpointCodec.restore(saved.blob, plan)
             if graph.identity_required != identity_required:
                 raise RestoreFailure("identity policy differs from checkpoint")
-            if identity_required and initial is None and graph.records[graph.root].status not in (
-                InvocationStatus.SUCCEEDED, InvocationStatus.FAILED, InvocationStatus.CANCELLED,
-            ):
+            if identity_required and initial is None and not graph.records[graph.root].status.is_terminal:
                 raise RestoreFailure("identity-required invocation cannot resume from checkpoint")
             if identity_required and initial is None and _coordinator_out is not None:
                 raise RestoreFailure("restored terminal cannot publish as a live identity route")
@@ -143,10 +141,9 @@ class DAGExecutor:
     ) -> InvocationRecord:
         graph = coordinator.graph
         root = graph.records[graph.root]
-        terminal = (InvocationStatus.SUCCEEDED, InvocationStatus.FAILED, InvocationStatus.CANCELLED)
         active: dict[asyncio.Task[StepEffect], ExecutionIdentity] = {}
         try:
-            while root.status not in terminal or active:
+            while not root.status.is_terminal or active:
                 ready = coordinator.ready()[:workers - len(active)]
                 if ready:
                     for record in ready:
@@ -154,13 +151,13 @@ class DAGExecutor:
                     for record in ready:
                         active[asyncio.create_task(self._start_selected(coordinator, owned, record))] = record.identity()
                 if not active:
-                    if root.status not in terminal and InputWaitCoordinator.waiting(graph, coordinator.plan).pending:
+                    if not root.status.is_terminal and InputWaitCoordinator.waiting(graph, coordinator.plan).pending:
                         graph.waiting_for_input = True
                         await owned.save()
                         if not graph.waiting_for_input:
                             continue  # A concurrent child cancellation opened a join during the save.
                         break
-                    if root.status not in terminal:
+                    if not root.status.is_terminal:
                         raise ValueError("invocation graph has no runnable step")
                     await owned.save()
                     break
@@ -309,9 +306,7 @@ class DAGExecutor:
                 graph = durable.graph
                 if graph.identity_required != options.identity_required:
                     raise RestoreFailure("identity policy differs from checkpoint")
-                if graph.identity_required and durable.live_coordinator is None and graph.records[graph.root].status not in (
-                    InvocationStatus.SUCCEEDED, InvocationStatus.FAILED, InvocationStatus.CANCELLED,
-                ):
+                if graph.identity_required and durable.live_coordinator is None and not graph.records[graph.root].status.is_terminal:
                     raise RestoreFailure("identity-required invocation cannot resume from checkpoint")
                 if graph.identity_required and durable.live_coordinator is None:
                     raise RestoreFailure("restored terminal cannot publish as a live identity route")

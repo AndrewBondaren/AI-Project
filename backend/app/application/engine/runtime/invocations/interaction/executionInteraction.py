@@ -107,7 +107,7 @@ class ExecutionInteraction[O: BaseModel]:
             if graph.response is not None or graph.failure is not None or graph.cancellation is not None:
                 return
             for record in graph.records.values():
-                if record.status not in (InvocationStatus.SUCCEEDED, InvocationStatus.FAILED, InvocationStatus.CANCELLED):
+                if not record.status.is_terminal:
                     record.status = InvocationStatus.CANCELLED
             graph.waiting_for_input = False
             graph.cancellation = "execution cancelled"

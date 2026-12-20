@@ -42,7 +42,9 @@ from app.dataModel.sourceVersioning.sourceDescriptor import (
     SourceDescriptorRegistry, SourceDescriptorScope, SourceMemberKeyKind,
 )
 from app.dataModel.sourceVersioning.sourceDurableProof import SourceDurableProof
-from app.dataModel.sourceVersioning.sourceErrors import SourceFailure, SourceLogicCode as Code, SourceOperation
+from app.dataModel.sourceVersioning.sourceErrors import (
+    SourceFailure, SourceFieldCode, SourceLogicCode as Code, SourceLogicIssue, SourceOperation,
+)
 from app.dataModel.sourceVersioning.sourceObjectId import SourceCollectionId, SourceSettingsId
 from app.dataModel.sourceVersioning.sourceObjectRevision import SourceRevision
 from app.dataModel.sourceVersioning.sourceVersionRef import SourceCollectionVersionRef
@@ -63,7 +65,8 @@ class CapturePreparationTests(unittest.TestCase):
         collection = SourceDescriptorDefinition(key=RegistryKey("all_settings"), category=Category.COLLECTION,
             scope=SourceDescriptorScope.WORLD, key_kind=SourceMemberKeyKind.NONE,
             collection_order=SourceCollectionOrder.SET, member_descriptors=(member.key,))
-        self.collector = SourceProofClosureCollector(SourceDescriptorRegistry(entries=(member, collection)))
+        self.registry = SourceDescriptorRegistry(entries=(member, collection))
+        self.collector = SourceProofClosureCollector(self.registry)
         self.finalizer = SourceCaptureFinalizer(self.collector)
         self.limits = DecodeLimits(max_bytes=65536, max_nodes=4096, max_depth=64, max_items=256)
         self.lease = OperationLeaseRef(operation_id="l", world_uid="w", kind=OperationKind.SNAPSHOT_APPLY,
@@ -187,7 +190,95 @@ class CapturePreparationTests(unittest.TestCase):
         request = self.input(rc, rb).model_copy(update={
             "witness": self.witness.model_copy(update={"capture_body": rc.ref})})
         failure = self.failure(self.prepare(request, self.new))
-        self.assertEqual([(x.code, x.artifact) for x in failure.logic_issues], [(Code.UNSUPPORTED_FORMAT, rb.ref)])
+        self.assertEqual([(x.code, x.artifact, x.source) for x in failure.logic_issues], [
+            (Code.UNSUPPORTED_FORMAT, rb.ref, None),
+            (Code.BODY_MAPPING_CONFLICT, rb.ref, self.source)])
+
+    def test_noncanonical_source_order_rejected_on_new_and_replay(self) -> None:
+        member, collection = self.registry.entries
+        other = collection.model_copy(update={"key": RegistryKey("others")})
+        finalizer = SourceCaptureFinalizer(SourceProofClosureCollector(
+            SourceDescriptorRegistry(entries=(member, collection, other))))
+        identity = SourceCollectionId(kind=Category.COLLECTION, world_uid="w", descriptor=other.key)
+        rb = blob(COLLECTION, CODEC.encode(SourceCollectionBody(collection=identity, members=())))
+        mapping = SourceCollectionVersion(body=rb.ref, source=SourceCollectionVersionRef(
+            collection_id=identity, revision=self.source.revision))
+        for reverse in (False, True):
+            mappings = tuple(sorted((mapping, self.mapping), key=lambda m: CODEC.encode(m.source), reverse=reverse))
+            capture = SourceCapture(world_uid="w", objects=(), collections=mappings)
+            rc = blob(CAPTURE, CODEC.encode(capture))
+            witness = SourceCaptureWitness(capture_uid="c", world_uid="w", capture_body=rc.ref)
+            request = SourceCapturePreparationInput(witness=witness, data=self.input(rb, rc, self.rb).data)
+            replay = SourceCaptureObservation("c", SourceCaptureState.PRESENT,
+                SourceCaptureRef(world_uid="w", artifact=witness_ref(witness)), witness)
+            for state in (self.new, replay):
+                with self.subTest(reverse=reverse, state=state.state):
+                    result = prepare_capture(request, limits=self.limits, finalizer=finalizer,
+                        observation=state, objects_current=(),
+                        collections_current=tuple((m.source, m) for m in mappings) if state is self.new else ())
+                    if reverse:
+                        self.assertEqual([(x.code, x.artifact) for x in self.failure(result).logic_issues],
+                                         [(Code.CORRUPT_BODY, rc.ref)])
+                    else:
+                        self.assertIsInstance(result, SourceCapturePreparation)
+
+    def test_revalidate_both_parts_of_current_observations_before_equality(self) -> None:
+        bad_seq = self.source.revision.model_copy(update={"seq": 3.0})
+        bad_source = self.source.model_copy(update={"revision": bad_seq})
+        bad_ref = self.rb.ref.model_copy(update={"format_version": True})
+        for pair in ((bad_source, self.mapping),
+                     (self.source, self.mapping.model_copy(update={"source": bad_source})),
+                     (self.source, self.mapping.model_copy(update={"body": bad_ref}))):
+            with self.subTest(pair=pair), self.assertRaises(TypeError) as caught:
+                prepare_capture(self.request, limits=self.limits, finalizer=self.finalizer,
+                    observation=self.new, objects_current=(), collections_current=(pair,))
+            self.assertIsInstance(caught.exception.__cause__, ValidationError)
+
+    def test_nested_unknown_and_invalid_key_retain_owning_paths(self) -> None:
+        witness = self.witness.model_copy(update={"unknown": None})
+        ref = self.rb.ref.model_copy(update={"format_key": None})
+        read = self.request.data.request.model_copy(update={"body_refs": (ref, self.rc.ref)})
+        data = self.request.data.model_copy(update={"request": read})
+        forged = self.request.model_copy(update={"witness": witness, "data": data})
+        with patch.object(self.finalizer, "finalize") as finalize:
+            failure = self.failure(self.prepare(forged, self.new))
+            finalize.assert_not_called()
+        self.assertEqual([(i.code, i.path.projection()) for i in failure.field_issues], [
+            (SourceFieldCode.INVALID_SHAPE, ("witness",)),
+            (SourceFieldCode.INVALID_SHAPE, ("data", "request", "body_refs", 0, "format_key"))])
+        self.assertIn("unknown", failure.field_issues[0].message)
+        with self.assertRaises(ValidationError):
+            self.prepare(self.request.model_copy(update={"unknown": None}), self.new)
+
+    def test_corrupt_body_preserves_independent_revision_issue(self) -> None:
+        rb = blob(COLLECTION, b"bad")
+        mapping = SourceCollectionVersion(source=self.source, body=rb.ref)
+        rc = blob(CAPTURE, CODEC.encode(SourceCapture(world_uid="w", objects=(), collections=(mapping,))))
+        witness = SourceCaptureWitness(capture_uid="c", world_uid="w", capture_body=rc.ref)
+        request = SourceCapturePreparationInput(witness=witness, data=self.input(rc, rb).data)
+        replay = SourceCaptureObservation("c", SourceCaptureState.PRESENT,
+            SourceCaptureRef(world_uid="w", artifact=witness_ref(witness)), witness)
+        with patch.object(self.collector, "collect_candidate") as collect:
+            for state in (self.new, replay):
+                failure = self.failure(prepare_capture(request, limits=self.limits,
+                    finalizer=self.finalizer, observation=state, objects_current=(),
+                    collections_current=((self.source, None),) if state is self.new else ()))
+                expected: list[tuple[Code, ArtifactRef | None, SourceCollectionVersionRef | None]] = [
+                    (Code.CORRUPT_BODY, rb.ref, None)]
+                if state is self.new:
+                    expected.append((Code.REVISION_CONFLICT, None, self.source))
+                self.assertEqual([(x.code, x.artifact, x.source) for x in failure.logic_issues], expected)
+            collect.assert_not_called()
+
+    def test_capture_error_rejects_unrelated_proof_positions_or_missing_ref(self) -> None:
+        for code in (Code.MATERIALIZED_INPUT_INCOMPLETE, Code.CLOSURE_MISMATCH):
+            for group, use, source, ref in ((1, None, None, self.rb.ref), (None, 0, None, self.rb.ref),
+                                            (None, None, self.source, self.rb.ref), (None, None, None, None)):
+                reason = SourceLogicIssue(code=code, artifact=ref, source=source, group_index=group, use_index=use)
+                failure = SourceFailure(operation=SourceOperation.FINALIZE_CAPTURE,
+                                        field_issues=(), logic_issues=(reason,))
+                with self.assertRaises(ValidationError):
+                    SourceCaptureNodeError.model_validate_json('{"error":' + failure.model_dump_json() + '}')
 
     def test_binary_roundtrip_and_deep_revalidation(self) -> None:
         binary = blob(COLLECTION, b"\x00\xff")

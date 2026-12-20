@@ -1,5 +1,7 @@
 """Candidate membership and physical dependencies, without a finalized witness."""
 
+from itertools import pairwise
+
 from app.application.worldData.sourceVersioning.capture.formats import CODEC
 from app.application.worldData.sourceVersioning.capture.revisionObservation import issue
 from app.dataModel.artifacts.references import ArtifactRef
@@ -17,6 +19,14 @@ from app.dataModel.validation.diagnostics.validatorAggregationHelper import Vali
 type DependencyGraph = tuple[tuple[ArtifactRef, tuple[ArtifactRef, ...]], ...]
 type CollectionValues = tuple[tuple[SourceCollectionVersion, SourceCollectionBody], ...]
 type CandidateGaps = tuple[tuple[SourceCaptureWitness, ArtifactRef], ...]
+
+
+def canonical_mappings(capture: SourceCapture) -> bool:
+    for mappings in (capture.objects, capture.collections):
+        keys = (CODEC.encode(mapping.source) for mapping in mappings)
+        if any(left >= right for left, right in pairwise(keys)):
+            return False
+    return True
 
 
 def inspect_graph(

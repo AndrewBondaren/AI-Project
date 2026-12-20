@@ -23,10 +23,11 @@ from app.dataModel.artifacts.read.readErrors import (
     ArtifactGroupReadNodeError, ArtifactGroupReadRefusal, ArtifactReadByteBudgetExceeded,
     ArtifactReadObjectBudgetExceeded, ArtifactReadRowBudgetExceeded, ArtifactReadUnavailable,
 )
-from app.dataModel.artifacts.references import ArtifactKind, ArtifactRef
+from app.dataModel.artifacts.references import ArtifactFormatRegistry, ArtifactKind, ArtifactRef
 from app.dataModel.artifacts.staging.inputErrors import ArtifactInputIssue, ArtifactInputIssueCode
 from app.dataModel.registryKey import RegistryKey
 from app.dataModel.validation.importIssues.jsonFieldError import JsonFieldError
+from app.dataModel.validation.importIssues.jsonValidationCode import JsonValidationCode
 from app.encoding.canonicalCodec import content_digest
 from app.storage.artifacts.blobBackend import ContentAddressedBlobBackend
 
@@ -118,6 +119,39 @@ class GroupReadTests(unittest.IsolatedAsyncioTestCase):
                 self.request.model_copy(update={"limits": limits}))
         self.assertEqual([x.path.projection() for x in caught.exception.error.issues if isinstance(x, JsonFieldError)],
                          [("limits", "max_objects"), ("limits", "max_total_rows")])
+
+    async def test_invalid_keys_and_independent_conflict_preserve_positions(self) -> None:
+        class MutableKey(RegistryKey[ArtifactFormatRegistry]):
+            def __init__(self, value: str) -> None:
+                self.items: list[str] = []
+
+        for key in (None, RegistryKey[ArtifactFormatRegistry](""), MutableKey("source.capture")):
+            invalid = self.a.ref.model_copy(update={"format_key": key})
+            with self.subTest(key=key), self.assertRaises(ValidationError):
+                ArtifactBlobValue(ref=invalid, payload=self.a.payload)
+            refs = (self.b.ref, invalid, self.b.ref.model_copy(update={"nbytes": 1}))
+            limits = self.limits.model_copy(update={"max_objects": False})
+            request = self.request.model_copy(update={"body_refs": refs, "limits": limits})
+            with patch.object(self.registry, "validate") as validate, self.assertRaises(ArtifactInputRejected) as caught:
+                await ArtifactGroupRead(self.registry, self.limits).read_verified(request)
+            validate.assert_not_called()
+            error = caught.exception.error
+            self.assertEqual(len(error.issues), 3)
+            self.assertEqual([(x.code, x.path.projection()) for x in error.issues
+                              if isinstance(x, (JsonFieldError, ArtifactInputIssue))], [
+                (JsonValidationCode.SCHEMA_VIOLATION, ("body_refs", 1, "format_key")),
+                (JsonValidationCode.SCHEMA_VIOLATION, ("limits", "max_objects")),
+                (ArtifactInputIssueCode.DESCRIPTOR_MISMATCH, ("body_refs", 2)),
+            ])
+            envelope = ArtifactGroupReadNodeError(error=error)
+            self.assertEqual(ArtifactGroupReadNodeError.model_validate_json(envelope.model_dump_json()), envelope)
+
+    def test_refusal_carrier_revalidates_nested_reasons(self) -> None:
+        reason = ArtifactReadUnavailable(reason="NOT_AUTHORIZED", ref=None)
+        refusal = ArtifactGroupReadRefusal(request=self.request, reasons=(reason,))
+        for reasons in ([], [reason], (reason.model_copy(update={"ref": self.a.ref}),)):
+            with self.assertRaises(ValidationError):
+                ArtifactReadRejected(refusal.model_copy(update={"reasons": reasons}))
 
     def test_lease_failure_is_bound_to_original_writable_lease(self) -> None:
         failure = ArtifactLeaseFailure(lease=self.lease, requirement=ArtifactLeaseRequirement.WRITABLE,

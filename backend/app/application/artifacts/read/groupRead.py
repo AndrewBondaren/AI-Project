@@ -16,6 +16,7 @@ from app.dataModel.artifacts.read.readErrors import (
 from app.dataModel.artifacts.references import ArtifactKind, ArtifactRef
 from app.dataModel.artifacts.staging.inputErrors import ArtifactInputError, ArtifactInputIssue, ArtifactInputIssueCode
 from app.dataModel.fields.checkedPath import CheckedPath
+from app.dataModel.fields.fieldBinding import bind_field
 from app.dataModel.fields.fieldRef import FieldRef
 from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 from app.dataModel.validation.importIssues.jsonFieldError import JsonFieldError
@@ -24,30 +25,50 @@ from app.dataModel.validation.importIssues.wireShapeIssue import WireShapeIssue
 
 class ArtifactReadRejected(Exception):
     def __init__(self, refusal: ArtifactGroupReadRefusal) -> None:
-        self.refusal = refusal
+        self.refusal = ArtifactGroupReadRefusal.model_validate(refusal, strict=True)
         super().__init__("artifact group read rejected")
 
 
+_BODY_REFS: FieldRef[ArtifactGroupReadInput, tuple[ArtifactRef, ...]] = FieldRef(
+    lambda: ArtifactGroupReadInput, lambda value: value.body_refs)
+
+
+def _valid_slots(request: ArtifactGroupReadInput) -> tuple[ArtifactRef | None, ...]:
+    """Keep original positions when another field or one of the refs failed."""
+    if not isinstance(request, ArtifactGroupReadInput) or bind_field(_BODY_REFS).field not in vars(request):
+        return ()
+    refs = _BODY_REFS.select(request)
+    if type(refs) is not tuple:
+        return ()
+    slots: list[ArtifactRef | None] = []
+    for ref in refs:
+        try:
+            slots.append(ArtifactRef.model_validate(ref, strict=True))
+        except ValidationError:
+            slots.append(None)
+    return tuple(slots)
+
+
 def _validate(request: ArtifactGroupReadInput) -> ArtifactGroupReadInput:
+    issues = ValidatorAggregationHelper[JsonFieldError | WireShapeIssue | ArtifactInputIssue](
+        (JsonFieldError, WireShapeIssue, ArtifactInputIssue))
+    refs: tuple[ArtifactRef | None, ...]
     try:
         request = ArtifactGroupReadInput.model_validate(request, strict=True)
+        refs = _BODY_REFS.select(request)
     except ValidationError as exc:
-        issues = ValidatorAggregationHelper[JsonFieldError | WireShapeIssue]((JsonFieldError, WireShapeIssue))
         context = ResolveContext(collect_only=True)
-        for issue in pydantic_issues(context, ArtifactGroupReadInput, exc):
+        for issue in pydantic_issues(context, ArtifactGroupReadInput, exc, raw=request):
             if not isinstance(issue, (JsonFieldError, WireShapeIssue)):
                 raise RuntimeError("unexpected structural issue") from exc
             issues.add(issue)
-        raise ArtifactInputRejected(ArtifactInputError(issues=issues.snapshot())) from exc
+        refs = _valid_slots(request)
 
-    field: FieldRef[ArtifactGroupReadInput, tuple[ArtifactRef, ...]] = FieldRef(
-        lambda: ArtifactGroupReadInput, lambda value: value.body_refs)
-    conflicts = ValidatorAggregationHelper((ArtifactInputIssue,))
-    for index in conflicting_indices(field.select(request)):
-        conflicts.add(ArtifactInputIssue(code=ArtifactInputIssueCode.DESCRIPTOR_MISMATCH,
-            path=CheckedPath.root(ArtifactGroupReadInput).field(field).item(index).freeze(),
-            message="same artifact identity has inconsistent descriptors"))
-    conflicts.raise_if_any(lambda items: ArtifactInputRejected(ArtifactInputError(issues=items)))
+    for first, index in conflicting_indices(refs):
+        issues.add(ArtifactInputIssue(code=ArtifactInputIssueCode.DESCRIPTOR_MISMATCH,
+            path=CheckedPath.root(ArtifactGroupReadInput).field(_BODY_REFS).item(index).freeze(),
+            message=f"artifact descriptors at indices {first} and {index} disagree"))
+    issues.raise_if_any(lambda items: ArtifactInputRejected(ArtifactInputError(issues=items)))
     return request
 
 

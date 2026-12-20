@@ -11,7 +11,7 @@ from app.dataModel.sourceVersioning._value import SourceValue
 from app.dataModel.sourceVersioning.sourceCapture import SourceCapture
 from app.dataModel.sourceVersioning.sourceCaptureRef import SourceCaptureRef
 from app.dataModel.sourceVersioning.sourceCaptureWitness import SourceCaptureWitness
-from app.dataModel.sourceVersioning.sourceErrors import SourceFailure, SourceOperation
+from app.dataModel.sourceVersioning.sourceErrors import SourceFailure, SourceLogicCode, SourceOperation
 
 
 class SourceCapturePreparationInput(SourceValue, frozen=True):
@@ -45,4 +45,10 @@ class SourceCaptureNodeError(NodeError):
     def capture_operation(self) -> Self:
         if self.error.operation is not SourceOperation.FINALIZE_CAPTURE:
             raise ValueError("expected FINALIZE_CAPTURE failure")
+        for issue in self.error.logic_issues:
+            if issue.group_index is not None or issue.use_index is not None:
+                raise ValueError("capture failures have no proof positions")
+            if issue.code in (SourceLogicCode.MATERIALIZED_INPUT_INCOMPLETE, SourceLogicCode.CLOSURE_MISMATCH):
+                if issue.artifact is None or issue.source is not None:
+                    raise ValueError("expected only the missing or excess artifact ref")
         return self

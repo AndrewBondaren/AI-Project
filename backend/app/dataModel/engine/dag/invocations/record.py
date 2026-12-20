@@ -26,6 +26,10 @@ class InvocationStatus(StrEnum):
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
 
+    @property
+    def is_terminal(self) -> bool:
+        return self in (InvocationStatus.SUCCEEDED, InvocationStatus.FAILED, InvocationStatus.CANCELLED)
+
 
 class ExecutionResponseStatus(StrEnum):
     COMPLETED = "COMPLETED"
@@ -179,7 +183,7 @@ class InvocationGraph(BaseModel):
 
     def join_complete(self, caller: InvocationRecord) -> bool:
         return caller.status == InvocationStatus.WAITING_CALLS and all(
-            child.status in (InvocationStatus.SUCCEEDED, InvocationStatus.FAILED, InvocationStatus.CANCELLED)
+            child.status.is_terminal
             for child in self.records.values()
             if child.caller_invocation_id == caller.invocation_id and child.caller_step == caller.step_index
         )

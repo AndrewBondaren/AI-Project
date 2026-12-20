@@ -422,9 +422,7 @@ class InvocationCoordinator:
     def event(self, parent: InvocationRecord) -> CallResults:
         step = self.protected.return_step(self.graph, parent) if self.protected is not None else parent.step_index - 1
         children = self.children(parent, step)
-        if self.protected is not None and (not children or any(
-            child.status not in (Status.SUCCEEDED, Status.FAILED, Status.CANCELLED) for child in children
-        )):
+        if self.protected is not None and (not children or any(not child.status.is_terminal for child in children)):
             raise RestoreFailure("protected resume requires a complete CALL group")
         entries: list[ReturnedCall] = []
         calls = self.plan.registrations[parent.node_id].contract.calls

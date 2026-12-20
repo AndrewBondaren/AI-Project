@@ -139,10 +139,7 @@ class ProtectedValues:
         self.check_identity(graph)
         if graph.execution_id != self.execution_id or graph.pass_number != self._pass_number:
             raise RestoreFailure("protected execution or pass changed")
-        if restoring and graph.identity_required and any(
-            record.status not in (InvocationStatus.SUCCEEDED, InvocationStatus.FAILED, InvocationStatus.CANCELLED)
-            for record in graph.records.values()
-        ):
+        if restoring and graph.identity_required and any(not r.status.is_terminal for r in graph.records.values()):
             raise RestoreFailure("identity-required invocation cannot resume from checkpoint")
         if graph.waits or graph.session is not None or graph.response is not None:
             raise RestoreFailure("unbound protected checkpoint section")

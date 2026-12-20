@@ -7,7 +7,7 @@ part of the DAG input and this module does not obtain a storage snapshot.
 from pydantic import ValidationError
 
 from app.application.worldData.sourceVersioning.capture.candidate import (
-    CollectionValues, DependencyGraph, SourceProofClosureCollector,
+    CollectionValues, DependencyGraph, SourceProofClosureCollector, canonical_mappings,
 )
 from app.application.worldData.sourceVersioning.capture.formats import CODEC, COLLECTION, decode_body, witness_ref
 from app.application.worldData.sourceVersioning.capture.revisionObservation import (
@@ -47,35 +47,45 @@ class SourceCaptureFinalizer:
         dependencies: DependencyGraph, admitted_refs: tuple[ArtifactRef, ...],
         observation: SourceCaptureObservation, objects_current: ObjectObservations,
         collections_current: CollectionObservations,
+        materialization_issues: tuple[SourceLogicIssue, ...] = (),
     ) -> SourceCapturePreparation | SourceFailure:
         if observation.capture_uid != request.capture_uid:
             raise ValueError("observation addresses another uid")
+        errors = ValidatorAggregationHelper((SourceLogicIssue,))
+        for reason in materialization_issues:
+            errors.add(reason)
+        if not canonical_mappings(capture):
+            errors.add(issue(SourceLogicCode.CORRUPT_BODY, request.capture_body))
+            return _failure(errors.snapshot())
         expected = witness_ref(request)
         identity = observation.identity
         if ((identity is not None and (identity.world_uid != request.world_uid or identity.artifact != expected))
                 or (observation.content is not None and observation.content != request)):
-            return _failure((issue(SourceLogicCode.CAPTURE_ID_CONFLICT, expected),))
+            errors.add(issue(SourceLogicCode.CAPTURE_ID_CONFLICT, expected))
+            return _failure(errors.snapshot())
         if observation.state is SourceCaptureState.CONTENT_REMOVED:
-            return _failure((issue(SourceLogicCode.MISSING_BODY, expected),))
+            errors.add(issue(SourceLogicCode.MISSING_BODY, expected))
+            return _failure(errors.snapshot())
         replay = observation.state is SourceCaptureState.PRESENT
         if replay and (objects_current or collections_current):
             raise ValueError("historical replay cannot use current mappings")
 
-        refs, missing, entries, admission, issues = self._collector.collect_candidate(
-            request, capture=capture, collections=collections, dependencies=dependencies,
-            admitted_refs=admitted_refs)
-        errors = ValidatorAggregationHelper((SourceLogicIssue,))
-        for _, ref in dict.fromkeys((*missing, *entries, *admission)):
-            errors.add(_gap(ref))
-        for reason in issues:
-            errors.add(reason)
-        if not (missing or entries or admission or issues):
-            admitted = set(admitted_refs)
-            required = set(refs)
-            if not required or not required.issubset(admitted):
-                raise RuntimeError("collector returned an incomplete success")
-            for extra in sorted(admitted - required, key=CODEC.encode):
-                errors.add(issue(SourceLogicCode.CLOSURE_MISMATCH, extra))
+        refs: tuple[ArtifactRef, ...] = ()
+        if not materialization_issues:
+            refs, missing, entries, admission, issues = self._collector.collect_candidate(
+                request, capture=capture, collections=collections, dependencies=dependencies,
+                admitted_refs=admitted_refs)
+            for _, ref in dict.fromkeys((*missing, *entries, *admission)):
+                errors.add(_gap(ref))
+            for reason in issues:
+                errors.add(reason)
+            if not (missing or entries or admission or issues):
+                admitted = set(admitted_refs)
+                required = set(refs)
+                if not required or not required.issubset(admitted):
+                    raise RuntimeError("collector returned an incomplete success")
+                for extra in sorted(admitted - required, key=CODEC.encode):
+                    errors.add(issue(SourceLogicCode.CLOSURE_MISMATCH, extra))
         if not replay:
             for reason in check_capture_revisions(capture, objects=objects_current, collections=collections_current):
                 errors.add(reason)
@@ -95,10 +105,18 @@ def prepare_capture(
     except ValidationError as exc:
         fields = ValidatorAggregationHelper((SourceFieldIssue,))
         for error in exc.errors(include_input=False):
-            path = CheckedPath.from_pydantic_loc(SourceCapturePreparationInput, error["loc"])
+            loc = error["loc"]
+            path = CheckedPath.from_pydantic_loc(SourceCapturePreparationInput, loc)
+            while path is None and len(loc) > 1:
+                loc = loc[:-1]
+                path = CheckedPath.from_pydantic_loc(SourceCapturePreparationInput, loc)
             if path is None:
+                # A root error has no containing request field (§11.3).
                 raise
-            fields.add(SourceFieldIssue(code=SourceFieldCode.INVALID_SHAPE, path=path, message=error["msg"]))
+            message = error["msg"]
+            if error["type"] == "extra_forbidden":
+                message = f"{message} ({error['loc'][-1]})"
+            fields.add(SourceFieldIssue(code=SourceFieldCode.INVALID_SHAPE, path=path, message=message))
         return SourceFailure(operation=SourceOperation.FINALIZE_CAPTURE, field_issues=fields.snapshot(), logic_issues=())
 
     witness = request.witness
@@ -116,6 +134,8 @@ def prepare_capture(
         errors.add(issue(SourceLogicCode.CORRUPT_BODY, root))
         return _failure(errors.snapshot())
 
+    if capture.world_uid != witness.world_uid:
+        errors.add(issue(SourceLogicCode.WRONG_WORLD, root))
     # The first G0 format has no registered object decoders or implicit leaves.
     for item in capture.objects:
         errors.add(issue(SourceLogicCode.UNSUPPORTED_FORMAT, item.body))
@@ -136,7 +156,6 @@ def prepare_capture(
         for collection in capture.collections:
             if collection.body not in bodies:
                 errors.add(_gap(collection.body))
-        return _failure(errors.snapshot())
 
     graph: DependencyGraph = (
         (root, tuple(mapping.body for mapping in capture.collections)),
@@ -144,4 +163,5 @@ def prepare_capture(
     )
     return finalizer.finalize(
         witness, capture=capture, collections=tuple(mappings), dependencies=graph, admitted_refs=tuple(bodies),
-        observation=observation, objects_current=objects_current, collections_current=collections_current)
+        observation=observation, objects_current=objects_current, collections_current=collections_current,
+        materialization_issues=errors.snapshot())

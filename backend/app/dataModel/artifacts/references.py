@@ -9,7 +9,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from app.dataModel.patch.values import FormatVersion
 from app.dataModel.registryKey import RegistryKey
@@ -52,6 +52,14 @@ class ArtifactRef(BaseModel):
     content_hash: RevisionHex
     nbytes: Annotated[StrictInt, Field(ge=0)]
     row_count: Annotated[StrictInt, Field(ge=0)] | None = None
+
+    @field_validator("format_key", mode="before")
+    @classmethod
+    def exact_format_key(cls, value: object) -> object:
+        # RegistryKey's instance branch bypasses its wire string constraints.
+        if type(value) not in (str, RegistryKey) or not value:
+            raise ValueError("expected a nonempty artifact format key")
+        return value
 
     @model_validator(mode="after")
     def representation_fields(self) -> Self:
