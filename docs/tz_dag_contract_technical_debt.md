@@ -332,3 +332,25 @@ wire IDs и transaction semantics. Проверить positive/negative typing,
 concrete schema/JSON, binding и terminal persistence/replay.
 OUT: новые public ports из таблицы, новые ноды/workflows, Source/Pack/Cache
 реализация, Stage2/recovery, Engine transport/lifecycle, activation/N5.
+
+## DAG-TX-VALUES-01
+
+**CLOSED · P1 · Engine. Подмена исхода CALL без терминального POJO.** [План исправления TX-VALUES](../.cursor/plans/dag-engine-value-preservation.md#план-исправления-tx-values) · [обсуждение и повторное ревью](codex://threads/01a293a7-5700-7842-8d8a-6ca8805f56b6).
+
+По [ТЗ Engine §6.1](tz_engine_node_context.md#L103) родитель получает результат после завершения всей группы. [Защита 2C](../.cursor/plans/dag-engine-value-preservation.md#L7) сохраняет конкретный вариант результата. До исправления при пустом `terminal` координатор выбирал вариант по текущему статусу ребёнка без сверки с исходным завершением.
+
+На локальном checkpoint с прежним свидетельством воспроизведены две подмены. При `CANCELLED → FAILED` родитель получил `CallRuntimeFailure` вместо `CallCancelled`, и [Group.resume](../backend/tests/dag_typing/invocations/test_world_calls.py#L162) завершился ошибкой вместо `joined`. При `RUNNING → CANCELLED` родитель вышел из ожидания до завершения ребёнка. Пробы не затрагивали БД.
+
+**Критерий закрытия.** Обе подмены и изменение адреса диагностируемой попытки отклоняются до допуска родителя к исполнению. Подлинные отмена и техническая ошибка сохраняют свой вариант при передаче и восстановлении.
+
+**Проверено локально · независимое ревью PASS.** [ProtectedValues](../backend/app/application/engine/runtime/invocations/protectedValues.py#L196) сохраняет свидетельство в том же терминальном слоте при отмене и технической ошибке, включая сбой зависимости. [Восстановление](../backend/app/application/engine/runtime/invocations/protectedValues.py#L145), [готовность и выдача результата](../backend/app/application/engine/runtime/invocations/calls/returns.py#L28) проверяют привязку. [Регрессии](../backend/tests/dag_typing/invocations/test_protected_transitions.py#L39) охватывают подмену статуса, попытки и ревизии.
+
+## DAG-TX-VALUES-02
+
+**CLOSED · Engine. Замена живого состояния при повторном dispatch.** [План исправления TX-VALUES](../.cursor/plans/dag-engine-value-preservation.md#план-исправления-tx-values) · [обсуждение и повторное ревью](codex://threads/01a293a7-5700-7842-8d8a-6ca8805f56b6).
+
+При `identity_required=True` два прямых вызова [accept](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L269) для одного шага с равными, но разными экземплярами состояния группы оставляли первые входы детей. Координатор менял ссылку на `continuation`, и `resume` получал второй экземпляр. Повтор через штатный планировщик не установлен.
+
+**Критерий закрытия.** Повтор принятого dispatch сохраняет первый экземпляр состояния и входов детей до конца живой передачи. Это вывод из [правила повторного dispatch](../.cursor/plans/dag-invocations-bake-admission.md#L32) и [различия живой передачи и восстановления](../.cursor/plans/dag-engine-value-preservation.md#L30). Сохранение Python-идентичности после перезапуска не требуется.
+
+**Проверено локально · независимое ревью PASS.** [Повтор группы](../backend/app/application/engine/runtime/invocations/calls/dispatch.py#L88) проходит сверку и завершается без перезаписи состояния или входов. [Регрессии](../backend/tests/dag_typing/invocations/test_protected_transitions.py#L118) проверяют отклонение чужой ревизии, неизменность checkpoint при конфликте и передачу первого экземпляра в `resume`.

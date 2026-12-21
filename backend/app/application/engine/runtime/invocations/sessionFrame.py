@@ -8,7 +8,7 @@ from app.application.engine.runtime.dag.executionLevelSnapshot import ExecutionL
 from app.application.engine.runtime.dag.executionTrace import ExecutionTrace
 from app.application.engine.runtime.execution.nodeOutcome import GateSignal, LevelDecision
 from app.dataModel.engine.dag.errors.nodeError import NodeError
-from app.dataModel.engine.dag.identity import ContractId, ContractVersion, ExecutionIdentity, NodeId, PlanInstanceId
+from app.dataModel.engine.dag.identity import ContractId, ContractVersion, ExecutionIdentity, NodeId, PlanInstanceIdValue
 from app.dataModel.engine.dag.nodeStatus import NodeStatus
 from app.dataModel.engine.dag.records import DependencyRead, DomainReadEvidence, OutputRecord
 from app.dataModel.engine.dag.snapshotMetadata import SnapshotMetadata
@@ -25,7 +25,7 @@ class SavedValue(BaseModel):
 class SessionFrame(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     metadata: SnapshotMetadata
-    instance: PlanInstanceId
+    instance: PlanInstanceIdValue
     closed: tuple[ExecutionIdentity, ...]
     contracts: tuple[tuple[NodeId, ContractId, ContractVersion], ...]
     values: tuple[SavedValue, ...]

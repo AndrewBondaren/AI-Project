@@ -1,23 +1,24 @@
 import asyncio
 import unittest
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 from app.application.engine.contracts.executionBindings import ResolveResult
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
 from app.application.engine.contracts.invocation.nodeStep import Call, Complete
-from app.application.engine.contracts.invocation.resumeEvent import CallSuccess
+from app.application.engine.contracts.invocation.resumeEvent import CallCancelled, CallRuntimeFailure, CallSuccess
 from app.application.engine.runtime.execution.pythonNodeError import PythonNodeError
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
 from app.application.engine.runtime.invocations.protectedResponse import ProtectedResponse
 from app.application.engine.runtime.invocations.protectedValues import ProtectedValues
 from app.application.engine.runtime.invocations.stepEffect import StepEffect
-from app.dataModel.engine.dag.identity import CallKey
+from app.dataModel.engine.dag.identity import CallKey, PlanRevision
 from app.dataModel.engine.dag.invocations.record import InvocationSlot, InvocationStatus
 from tests.dag_typing.fixtures import TestNodeError
 from tests.dag_typing.invocations.test_protected_values import EXECUTION, FORMAT, REVISION, compiled, dispatched
 from tests.dag_typing.invocations.test_world_calls import (
-    Count, Group, Payload, Pipeline, Transform, TransformRequest, TransformResult,
+    TRANSFORM, Count, Group, Payload, Pipeline, Text, Transform, TransformRequest, TransformResult, runtime,
 )
 
 
@@ -35,6 +36,158 @@ class Nested(Payload):
 
 
 class ProtectedTransitionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unfinished_call_cannot_be_restored_as_cancelled(self):
+        coordinator, proof, parent, child, _ = dispatched()
+        child.status = InvocationStatus.CANCELLED
+        with self.assertRaises(RestoreFailure):
+            await CheckpointCodec.restore(CheckpointCodec.encode(coordinator.graph), coordinator.plan, protected=proof)
+        with self.assertRaises(RestoreFailure):
+            coordinator.ready()
+        self.assertIs(parent.status, InvocationStatus.WAITING_CALLS)
+        self.assertEqual(parent.step_index, 0)
+
+    async def test_empty_return_binds_variant_and_attempt_before_resume(self):
+        for cancelled in (True, False):
+            with self.subTest(cancelled=cancelled):
+                coordinator, proof, parent, child, target = dispatched()
+                identity = child.identity()
+                coordinator.finish(child, identity, StepEffect(cancelled=cancelled))
+                status = child.status
+                coordinator.ready()
+                graph = coordinator.graph
+                valid = CheckpointCodec.encode(graph)
+                restored = await CheckpointCodec.restore(valid, coordinator.plan, protected=proof)
+                resumed = InvocationCoordinator(coordinator.plan, restored, 10, protected=proof)
+                root, = resumed.ready()
+                resumed.begin(root)
+                expected = CallCancelled() if cancelled else CallRuntimeFailure(identity)
+                self.assertEqual(resumed.event(root).get(CallKey("child"), target), expected)
+
+                def reject():
+                    with self.assertRaises(RestoreFailure):
+                        CheckpointCodec.decode(CheckpointCodec.encode(graph), coordinator.plan, protected=proof)
+                    with self.assertRaises(RestoreFailure):
+                        coordinator.event(parent)
+
+                child.status = InvocationStatus.FAILED if cancelled else InvocationStatus.CANCELLED
+                reject()
+                child.status = InvocationStatus.RUNNING
+                reject()
+                child.status = status
+                child.attempt_counter += 1
+                reject()
+                child.attempt_counter -= 1
+                child.plan_revision = PlanRevision("other")
+                reject()
+
+    async def test_dependency_failure_has_a_verified_runtime_return(self):
+        built = runtime(entry=Group, diamond=True)
+        assert isinstance(built, tuple)
+        _, plan = built
+        proof = ProtectedValues(EXECUTION, FORMAT)
+        coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 20, Payload(), protected=proof)
+        graph = coordinator.graph
+        parent = graph.records[graph.root]
+        coordinator.begin(parent)
+        step = await Group().start(Payload())
+        coordinator.accept(parent, step)
+        for record in coordinator.ready():
+            coordinator.begin(record)
+            coordinator.finish(record, record.identity(), StepEffect(cancelled=True))
+        self.assertEqual(coordinator.ready(), (parent,))
+        restored = await CheckpointCodec.restore(CheckpointCodec.encode(graph), plan, protected=proof)
+        resumed = InvocationCoordinator(plan, restored, 20, protected=proof)
+        event = resumed.event(restored.records[restored.root])
+        for request in step.requests:
+            child = next(r for r in graph.records.values() if r.call_key == request.key)
+            self.assertEqual(event.get(request.key, TRANSFORM), CallRuntimeFailure(child.identity()))
+
+    async def test_ordinary_call_keeps_checkpoint_on_state_codec_failure(self):
+        _, plan = compiled(Group)
+        coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 10, Payload())
+        graph = coordinator.graph
+        parent = graph.records[graph.root]
+        coordinator.begin(parent)
+        step = await Group().start(Payload())
+        before = CheckpointCodec.encode(graph)
+        with patch.object(Payload, "model_dump_json", side_effect=ValueError("bad state")):
+            with self.assertRaisesRegex(ValueError, "bad state"):
+                coordinator.accept(parent, step)
+        self.assertEqual(CheckpointCodec.encode(graph), before)
+
+    async def test_replay_rejects_changed_waiting_revision_before_dispatch_or_join(self):
+        _, plan = compiled(Group)
+        for live in (False, True):
+            with self.subTest(live=live):
+                coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 10, Payload(), live,
+                                                           protected=ProtectedValues(EXECUTION, FORMAT))
+                graph = coordinator.graph
+                parent = graph.records[graph.root]
+                coordinator.begin(parent)
+                first = await Group().start(Payload())
+                coordinator.accept(parent, first)
+                parent.plan_revision = PlanRevision("other")
+                before = CheckpointCodec.encode(graph)
+                with self.assertRaises(RestoreFailure):
+                    coordinator.accept(parent, await Group().start(Payload()))
+                with self.assertRaises(RestoreFailure):
+                    coordinator.ready()
+                self.assertEqual(CheckpointCodec.encode(graph), before)
+                parent.plan_revision = REVISION
+                self.assertEqual(len(coordinator.ready()), len(first.requests))
+                if live:
+                    self.assertIs(coordinator.payload(parent, InvocationSlot.CONTINUATION, Payload), first.state)
+
+    async def test_group_replay_preserves_admitted_objects_through_resume(self):
+        executor, plan = compiled(Group)
+        for live in (False, True):
+            with self.subTest(live=live):
+                proof = ProtectedValues(EXECUTION, FORMAT)
+                coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 10, Payload(),
+                                                           live, protected=proof)
+                graph = coordinator.graph
+                parent = graph.records[graph.root]
+                coordinator.begin(parent)
+                first = await Group().start(Payload())
+                replay = await Group().start(Payload())
+                self.assertIsNot(first.state, replay.state)
+                coordinator.accept(parent, first)
+                saved = CheckpointCodec.encode(graph)
+                last = replay.requests[-1]
+                changed = replace(last, input=TransformRequest(operation="count", value="different"))
+                with self.assertRaises(ValueError):
+                    coordinator.accept(parent, replace(replay, requests=(*replay.requests[:-1], changed)))
+                self.assertEqual(CheckpointCodec.encode(graph), saved)
+                coordinator.accept(parent, replay)
+                self.assertEqual(CheckpointCodec.encode(graph), saved)
+                children = coordinator.ready()
+                self.assertEqual(len(children), len(first.requests))
+                for child in children:
+                    request = next(r for r in first.requests if r.key == child.call_key)
+                    if live:
+                        self.assertIs(coordinator.payload(child, InvocationSlot.INPUT, TransformRequest), request.input)
+                    coordinator.begin(child)
+                    effect = await executor._invocation_step(coordinator, child)
+                    coordinator.finish(child, child.identity(), effect)
+                self.assertEqual(coordinator.ready(), (parent,))
+                cancelled = next(r for r in children if r.status == InvocationStatus.CANCELLED)
+                coordinator.begin(parent)
+                with patch.object(Group, "resume", wraps=Group().resume) as resume:
+                    cancelled.status = InvocationStatus.FAILED
+                    with self.assertRaises(RestoreFailure):
+                        await executor._invocation_step(coordinator, parent)
+                    resume.assert_not_called()
+                    cancelled.status = InvocationStatus.CANCELLED
+                    effect = await executor._invocation_step(coordinator, parent)
+                    resume.assert_awaited_once()
+                    if live:
+                        assert resume.await_args is not None
+                        self.assertIs(resume.await_args.args[0], first.state)
+                self.assertEqual(effect.step, Complete(Text(text="joined")))
+                self.assertTrue(all(child.attempt_counter == 1 for child in children))
+
+
+class ProtectedContinuationTests(unittest.IsolatedAsyncioTestCase):
     def test_continuation_only_receives_the_matching_step(self):
         coordinator, evidence, parent, first, target = dispatched()
         key = CallKey("child")

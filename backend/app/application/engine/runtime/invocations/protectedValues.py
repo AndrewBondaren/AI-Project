@@ -92,13 +92,20 @@ class _Evidence:
         return self.variants == value.variants and self.origin.digest(self.format, value) == self.digest
 
 
+@dataclass(frozen=True)
+class _EmptyReturn:
+    origin: _Origin
+    status: InvocationStatus
+    format: ProjectionFormat
+
+
 class ProtectedValues:
     def __init__(self, execution_id: ExecutionId, format: ProjectionFormat):
         self.execution_id = execution_id
         self.format = ProjectionFormat.model_validate(format)
         self._pass_number: int | None = None
         self._identity_required: bool | None = None
-        self._slots: dict[tuple[InvocationId, Slot], _Evidence] = {}
+        self._slots: dict[tuple[InvocationId, Slot], _Evidence | _EmptyReturn] = {}
         self._producers: dict[InvocationId, int] = {}
         self._root: InvocationId | None = None
 
@@ -145,13 +152,20 @@ class ProtectedValues:
             raise RestoreFailure("unbound protected checkpoint section")
         if self._producers.keys() != graph.records.keys() or self._root != graph.root:
             raise RestoreFailure("changed protected producer set")
-        for record in graph.records.values():
+        for key, record in graph.records.items():
+            if record.invocation_id != key:
+                raise RestoreFailure("protected invocation changed key")
             if record.caller_invocation_id is not None and record.input is None:
                 raise RestoreFailure("missing protected CALL input")
             for slot in Slot:
                 wire = slot.field.select(record)
                 if wire is None:
-                    if (record.invocation_id, slot) in self._slots:
+                    if slot is Slot.TERMINAL and record.status.is_terminal:
+                        proof = self._slots.get((key, slot))
+                        if (not isinstance(proof, _EmptyReturn) or proof.format != self.format
+                                or proof.status is not record.status or proof.origin != self._origin(record, slot)):
+                            raise RestoreFailure("missing or changed protected RETURN")
+                    elif (key, slot) in self._slots:
                         raise RestoreFailure("missing protected slot")
                 else:
                     origin = self._require(record, slot, wire).origin
@@ -170,9 +184,25 @@ class ProtectedValues:
             for slot in Slot:
                 self._slots.pop((key, slot), None)
 
+    def _origin(self, record: InvocationRecord, slot: Slot, caller: InvocationRecord | None = None) -> _Origin:
+        producer = caller or record
+        if record.execution_id != self.execution_id or producer.execution_id != self.execution_id:
+            raise RestoreFailure("foreign protected execution")
+        if record.invocation_id not in self._producers:
+            raise RestoreFailure("unregistered protected producer")
+        return _Origin(_binding(record, slot), slot, self._producers[record.invocation_id],
+                       producer.invocation_id, producer.plan_revision, producer.step_index, producer.attempt_counter)
+
+    def record_empty_return(self, record: InvocationRecord, status: InvocationStatus) -> None:
+        key = (record.invocation_id, Slot.TERMINAL)
+        if (status not in (InvocationStatus.CANCELLED, InvocationStatus.FAILED)
+                or record.terminal is not None or record.error_index is not None or key in self._slots):
+            raise RestoreFailure("inconsistent protected RETURN without payload")
+        self._slots[key] = _EmptyReturn(self._origin(record, Slot.TERMINAL), status, self.format)
+
     def _require(self, record: InvocationRecord, slot: Slot, wire: str) -> _Evidence:
         proof = self._slots.get((record.invocation_id, slot))
-        if proof is None or proof.format != self.format or proof.wire != wire:
+        if not isinstance(proof, _Evidence) or proof.format != self.format or proof.wire != wire:
             raise RestoreFailure("missing or incompatible protected evidence")
         origin = proof.origin
         if (origin.binding != _binding(record, slot) or origin.slot is not slot
@@ -190,8 +220,10 @@ class ProtectedValues:
             if slot is Slot.CONTINUATION:
                 waiting = record.status is InvocationStatus.WAITING_CALLS
                 expected_step = origin.step if waiting else origin.step + 1
-                if record.step_index != expected_step or (waiting and record.attempt_counter != origin.attempt):
+                if record.step_index != expected_step:
                     raise RestoreFailure("protected continuation changed step")
+                if waiting and (record.attempt_counter != origin.attempt or record.plan_revision != origin.revision):
+                    raise RestoreFailure("protected waiting CALL changed producer")
         return proof
 
     def return_step(self, graph: InvocationGraph, parent: InvocationRecord) -> int:
@@ -203,16 +235,10 @@ class ProtectedValues:
 
     def encode(self, record: InvocationRecord, slot: Slot, value: BaseModel, expected: type[BaseModel],
                *, caller: InvocationRecord | None = None) -> str:
-        producer = caller or record
-        if record.execution_id != self.execution_id or producer.execution_id != self.execution_id:
-            raise RestoreFailure("foreign protected execution")
-        if record.invocation_id not in self._producers:
-            raise RestoreFailure("unregistered protected producer")
+        origin = self._origin(record, slot, caller)
         if caller is not None and (slot is not Slot.INPUT or record.caller_invocation_id != caller.invocation_id
                                    or record.caller_step != caller.step_index or record.call_key is None):
             raise RestoreFailure("foreign protected CALL")
-        origin = _Origin(_binding(record, slot), slot, self._producers[record.invocation_id],
-                         producer.invocation_id, producer.plan_revision, producer.step_index, producer.attempt_counter)
         source = project(value, expected)
         key = (record.invocation_id, slot)
         previous = self._slots.get(key)
@@ -222,7 +248,7 @@ class ProtectedValues:
             wire = slot.field.select(record)
             if wire is None or self._require(record, slot, wire).model is not expected:
                 raise RestoreFailure("conflicting protected replay")
-            if not previous.matches(source):
+            if not isinstance(previous, _Evidence) or not previous.matches(source):
                 raise RestoreFailure("changed protected replay value")
             return wire
         digest = origin.digest(self.format, source)

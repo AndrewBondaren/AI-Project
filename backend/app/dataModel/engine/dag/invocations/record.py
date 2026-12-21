@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from app.dataModel.engine.dag.diagnostics import ExecutionDiagnostic
 from app.dataModel.engine.dag.identity import (
     CallKey, ContractIdValue, ContractVersionValue, ExecutionIdValue, ExecutionIdentity,
-    InvocationId, NodeIdValue, PlanInstanceId, PlanRevisionValue,
+    InvocationId, NodeIdValue, PlanInstanceIdValue, PlanRevisionValue,
 )
 from app.dataModel.engine.dag.invocations.inputWait import InteractionOwner, SavedWait
 from app.dataModel.engine.dag.identity import WaitId
@@ -79,7 +79,7 @@ class InvocationRecord(BaseModel):
     execution_id: ExecutionIdValue
     invocation_id: InvocationId
     node_id: NodeIdValue
-    plan_instance_id: PlanInstanceId
+    plan_instance_id: PlanInstanceIdValue
     caller_invocation_id: InvocationId | None = None
     caller_step: int | None = Field(default=None, ge=0)
     call_key: CallKey | None = None

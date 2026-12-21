@@ -25,7 +25,7 @@ from app.application.engine.runtime.responseResolver import ResponseResolver
 from app.application.engine.taskType import TaskType
 from app.dataModel.engine.dag.diagnostics import CancellationRequest
 from app.dataModel.engine.dag.executionPhase import ExecutionPhase
-from app.dataModel.engine.dag.identity import DomainRevision, PlanInstanceId
+from app.dataModel.engine.dag.identity import DomainRevision, pass_plan_instance
 from app.dataModel.engine.dag.invocations.record import CompletedOutcome, FailedOutcome
 
 
@@ -106,7 +106,7 @@ class PassExecution[O: BaseModel, S: BaseModel]:
                             await durable.save()
                         next_revision, next_plan = self._binding.compile(target, next_pass)
                         if next_plan.root_members != plan.root_members:
-                            state.replace_plan_instance(self._registry, PlanInstanceId(f"pass-{next_pass}"))
+                            state.replace_plan_instance(self._registry, pass_plan_instance(next_pass))
                         state.set_plan_context(next_revision, next_pass)
                         state.set_cursor(ExecutionCursor(target, PassStage.PRE_LLM))
                         plan = next_plan

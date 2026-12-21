@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 
-from app.dataModel.engine.dag.identity import CallKey, InvocationId
+from app.dataModel.engine.dag.identity import CallKey, InvocationId, invocation_id
 
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
@@ -62,7 +62,7 @@ class CheckpointCodec:
                 contract = plan.registrations[record.node_id].contract
                 if record.execution_id != graph.execution_id or key != record.invocation_id:
                     raise ValueError("incompatible invocation address")
-                if key != f"{record.plan_instance_id}/{record.node_id}":
+                if key != invocation_id(record.plan_instance_id, record.node_id):
                     raise ValueError("incompatible instance binding")
                 if (record.contract_id, record.version) != (contract.contract_id, contract.version):
                     raise ValueError("contract version changed")

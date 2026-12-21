@@ -14,9 +14,9 @@ from app.application.engine.runtime.dag.context.resultInvalidation import Result
 from app.application.engine.runtime.validation.contractValidator import ContractValidator
 from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.application.engine.runtime.invocations.planInstance import PlanInstance
-from app.dataModel.engine.dag.identity import InvocationId
 from app.dataModel.engine.dag.identity import (
-    DomainRevision, ExecutionId, ExecutionIdValue, ExecutionIdentity, PlanInstanceId, NodeId, NodeIdValue, PlanRevision,
+    DomainRevision, ExecutionId, ExecutionIdValue, ExecutionIdentity, InvocationId, PlanInstanceId, NodeId,
+    NodeIdValue, PlanRevision, root_plan_instance,
 )
 from app.dataModel.engine.dag.records import DependencyRead, OutputRecord
 from app.dataModel.validation.immutableValue import validate_immutable
@@ -32,7 +32,7 @@ def _validate_record(value: object) -> None:
 
 class DAGContext:
     def __init__(self, execution_id: ExecutionId, registry: NodeRegistry, *,
-                 plan_instance_id: PlanInstanceId = PlanInstanceId("root")) -> None:
+                 plan_instance_id: PlanInstanceId = root_plan_instance()) -> None:
         registrations = registry.standard_registrations()
         self.instance = PlanInstance.bind(plan_instance_id, tuple(reg.node_id for reg in registrations))
         self._execution_id = TypeAdapter[ExecutionId](ExecutionIdValue).validate_python(execution_id)

@@ -2,7 +2,7 @@
 
 from typing import Annotated, NewType
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
 
 NodeId = NewType("NodeId", str)
@@ -17,9 +17,19 @@ ContractVersion = NewType("ContractVersion", str)
 PlanRevision = NewType("PlanRevision", str)
 DomainRevision = NewType("DomainRevision", str)
 
+_SEPARATOR = "/"
+
+
+def _instance_segment(value: PlanInstanceId) -> PlanInstanceId:
+    # Only the first separator belongs to the address. Node IDs may contain more.
+    if _SEPARATOR in value:
+        raise ValueError("plan instance contains the invocation separator")
+    return value
+
+
 _IDENTIFIER = StringConstraints(strict=True, min_length=1, pattern=r"^\S(?:.*\S)?$")
 type InvocationIdValue = Annotated[InvocationId, _IDENTIFIER]
-type PlanInstanceIdValue = Annotated[PlanInstanceId, _IDENTIFIER]
+type PlanInstanceIdValue = Annotated[PlanInstanceId, _IDENTIFIER, AfterValidator(_instance_segment)]
 type CallKeyValue = Annotated[CallKey, _IDENTIFIER]
 type WaitIdValue = Annotated[WaitId, _IDENTIFIER]
 type Ordinal = Annotated[int, Field(strict=True, ge=0)]
@@ -31,6 +41,30 @@ type ContractVersionValue = Annotated[ContractVersion, _IDENTIFIER]
 type PlanRevisionValue = Annotated[PlanRevision, _IDENTIFIER]
 type DomainRevisionValue = Annotated[DomainRevision, _IDENTIFIER]
 type Attempt = Annotated[int, Field(strict=True, gt=0)]
+
+_INSTANCE = TypeAdapter[PlanInstanceId](PlanInstanceIdValue)
+_NODE = TypeAdapter[NodeId](NodeIdValue)
+_ORDINAL = TypeAdapter[int](Ordinal)
+
+
+def root_plan_instance() -> PlanInstanceId:
+    return PlanInstanceId("root")
+
+
+def call_plan_instance(ordinal: Ordinal) -> PlanInstanceId:
+    return PlanInstanceId(f"call-{_ORDINAL.validate_python(ordinal)}")
+
+
+def pass_plan_instance(pass_number: Ordinal) -> PlanInstanceId:
+    return PlanInstanceId(f"pass-{_ORDINAL.validate_python(pass_number)}")
+
+
+def validate_plan_instance(instance: PlanInstanceId) -> PlanInstanceId:
+    return _INSTANCE.validate_python(instance)
+
+
+def invocation_id(instance: PlanInstanceId, node: NodeId) -> InvocationId:
+    return InvocationId(f"{validate_plan_instance(instance)}{_SEPARATOR}{_NODE.validate_python(node)}")
 
 
 class ExecutionIdentity(BaseModel):

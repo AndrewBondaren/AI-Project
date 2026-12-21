@@ -11,6 +11,7 @@ from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.dataModel.engine.dag.identity import (
     Attempt, ContractId, ContractIdValue, ContractVersion, ContractVersionValue,
     ExecutionId, ExecutionIdValue, ExecutionIdentity, PlanInstanceId, NodeId, NodeIdValue,
+    invocation_id, root_plan_instance, validate_plan_instance,
 )
 from app.dataModel.engine.dag.records import OutputRecord
 from app.dataModel.validation.immutableValue import validate_immutable
@@ -19,7 +20,7 @@ from app.dataModel.validation.immutableValue import validate_immutable
 @dataclass(frozen=True, kw_only=True)
 class CatalogSnapshot:
     execution_id: ExecutionId
-    plan_instance_id: PlanInstanceId = PlanInstanceId("root")
+    plan_instance_id: PlanInstanceId = root_plan_instance()
     attempt_counters: tuple[tuple[NodeId, int], ...]
     closed_attempts: tuple[ExecutionIdentity, ...]
     contracts: tuple[tuple[NodeId, ContractId, ContractVersion], ...]
@@ -77,6 +78,7 @@ class CatalogSnapshot:
             raise TypeError("snapshot contract id/version does not match requested binding")
 
     def __post_init__(self) -> None:
+        validate_plan_instance(self.plan_instance_id)
         TypeAdapter[ExecutionId](ExecutionIdValue).validate_python(self.execution_id)
         TypeAdapter[tuple[tuple[NodeId, int], ...]](tuple[tuple[NodeIdValue, Attempt], ...]).validate_python(self.attempt_counters)
         TypeAdapter[tuple[tuple[NodeId, ContractId, ContractVersion], ...]](
@@ -95,7 +97,7 @@ class CatalogSnapshot:
             ExecutionIdentity.model_validate(identity)
             if identity.execution_id != self.execution_id or identity.node_id not in bindings:
                 raise ValueError("closed attempt belongs to a different execution/node")
-            if identity.invocation_id != f"{self.plan_instance_id}/{identity.node_id}":
+            if identity.invocation_id != invocation_id(self.plan_instance_id, identity.node_id):
                 raise ValueError("attempt belongs to a different plan instance")
             latest[identity.node_id] = max(latest.get(identity.node_id, 0), identity.attempt)
         if counters != latest:
