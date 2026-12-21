@@ -61,9 +61,7 @@ flowchart TD
 | 6 | **CITY-T-5j** | смешение | Дубль extract NL района (topology vs packing) | P2 | **open** |
 | 7 | **CITY-T-5c** | смешение | Planner импортирует `settlementOutdoorUids` (цикл пакета) | P2 | **open** |
 | 8 | **CITY-T-5k** | смешение | Authored-skip в трёх местах | P2 | **open** |
-| 9 | **CITY-T-5l** | смешение | `load_topology_slots` тянет `specialization_extras` из planner | P2 | **resolved** — один `resolve_settlement_specialization`; штамп `allowed` на слот |
 | 10 | **CITY-T-5f** | legacy | `city_graph_for_settlement` без фильтра `GraphLevel.CITY` (A* позже) | P2 | **open** |
-| 11 | **CITY-T-5e** | legacy | Район `system_template_uid` FK на `building_templates` | P3 | **resolved** — ключ района только в `district_topology.template_system_name`; колонка здания не пишется |
 | 12 | **CITY-T-5d** | хардкод | Smoke `"medium"` вместо `DistrictDensity` | P3 | **open** |
 | 13 | **CITY-T-5m** | смешение | Bake-фасад: `PackMissing` валит `full_bake`; ошибки uid глотаются | P3 | **open** |
 | 14 | **CITY-T-5n** | legacy | C11 не гонит generate геометрии здания: envelope-shell без `front` → extract 422 на любом районе | **P1** | **open** |
@@ -72,6 +70,19 @@ flowchart TD
 **Не этот файл / не эти ID:** алгоритм C22 packing (city §6.3); A* highway (connections §5.1); `init_mode`; interiors; CITY-T-1c стены; CITY-T-2b uid library; CITY-T-3 parallel одного generate (мастер); C16 parallel batch (после C19).
 
 ---
+
+<details>
+<summary>Архив приоритетов · CITY-T-5e и CITY-T-5l</summary>
+
+| # | ID | Ось | Что | P | Status |
+|---|---|---|---|---|---|
+| 9 | **CITY-T-5l** | смешение | `load_topology_slots` тянет `specialization_extras` из planner | P2 | **resolved** — один `resolve_settlement_specialization`; штамп `allowed` на слот |
+| 11 | **CITY-T-5e** | legacy | Район `system_template_uid` FK на `building_templates` | P3 | **resolved** — ключ района только в `district_topology.template_system_name`; колонка здания не пишется |
+
+</details>
+
+<details>
+<summary>История C23</summary>
 
 ## Что C23 уже закрыл (не reopen)
 
@@ -86,6 +97,8 @@ flowchart TD
 После правки `0001`: локальная БД **recreate**, не ALTER.
 
 ---
+
+</details>
 
 ## Ось 1 — конфликты с legacy
 
@@ -152,6 +165,9 @@ C23 как раз создаёт children + city edges **без** packing. Ст�
 
 ---
 
+<details>
+<summary>Закрыто · CITY-T-5e</summary>
+
 ### CITY-T-5e — FK района на building_templates
 
 **Status:** `resolved` | **Severity:** high | **P:** P1  
@@ -162,6 +178,8 @@ C23 как раз создаёт children + city edges **без** packing. Ст�
 **Fix:** район не пишет `system_template_uid`. Ключ чертежа — `district_topology.template_system_name` (`DistrictTopologySlot`). Колонка FK — только здание.
 
 ---
+
+</details>
 
 ### CITY-T-5d — smoke density литерал
 
@@ -302,6 +320,9 @@ Area `uuid4` в `areaPaths.py` — не переносить в этом ID.
 
 ---
 
+<details>
+<summary>Закрыто · CITY-T-5l</summary>
+
 ### CITY-T-5l — loader слотов знает рецепт специализаций
 
 **Status:** `resolved` | **Severity:** low | **P:** P2
@@ -309,6 +330,8 @@ Area `uuid4` в `areaPaths.py` — не переносить в этом ID.
 `load_topology_slots` зовёт тот же `resolve_settlement_specialization` + `slot_allowed_for_template`, что generate. `specialization_extras` удалён. Stamp `DistrictSlot.allowed_structure_types` на reuse. Freeze JSON по-прежнему без tags — пересчёт с мира.
 
 ---
+
+</details>
 
 ### CITY-T-5m — bake-фасад и ошибки topology
 
@@ -382,7 +405,7 @@ God-object’ов в Settlement → District → Area **по-прежнему н
 2. **P1 хардкод streets:** `link_chain` через POJO.  
 3. **P2 слои:** 5i → 5j → 5c (снять цикл пакета).  
 4. **P2 контракт graph:** 5f до A* world routes.  
-5. **P3:** 5e FK, 5d smoke, 5k/5m polish. **5l** resolved (`resolve_settlement_specialization`).  
+5. **P3:** 5d smoke, 5k/5m polish.
 **CITY-T-5b** / lazy generate — **не этот срез.** Wiring ноды — **CITY-T-1b / 1e**, Gate: DAG.
 
 Код C23 / city §8 / outdoor C23 **не** откатывать. Спеку topology **не** переписывать.

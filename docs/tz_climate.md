@@ -1181,6 +1181,9 @@ Read merge: **fine → coarse** field-wise; `climate_delta` (patch) выше о�
 | 5 | fine denser content (per light-cell sample) | ✅ |
 | 6 | fine через `ClimateFinePending` + worker drain (не inline mid-pipeline) | ✅ |
 
+<details>
+<summary>Архив CL-PACK-1–11 · десять исправлений и принятое решение по CL-PACK-4</summary>
+
 ### Архитектурный debt (CL-PACK) — статус после фикса 2026-07-12
 
 | ID | Статус | Примечание |
@@ -1196,6 +1199,8 @@ Read merge: **fine → coarse** field-wise; `climate_delta` (patch) выше о�
 | **CL-PACK-9** | ✅ | `bake_tiles(surface_ctx=…)` |
 | **CL-PACK-10** | ✅ | `climate` = blobs; `climate_coarse_samples` / `climate_fine_tiles` |
 | **CL-PACK-11** | ✅ | `PackReadContext.invalidate_climate*` |
+
+</details>
 
 ### Smoke acceptance (pack climate)
 

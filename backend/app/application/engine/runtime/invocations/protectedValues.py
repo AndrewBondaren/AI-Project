@@ -10,10 +10,8 @@ from typing import NamedTuple
 from pydantic import BaseModel
 
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
-from app.application.engine.contracts.invocation.nodeStep import Dispatch
+from app.application.engine.runtime.invocations.calls.join import check_joins
 from app.application.engine.runtime.invocations.valueProjection import ProjectedValue, Variants, fingerprint, project
-from app.application.engine.runtime.validation.contractValidator import ContractValidator
-from app.application.engine.runtime.validation.transactionStepIssue import StepCheck, TransactionStepIssue, check_step_value
 from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.dataModel.engine.dag.identity import (
     CallKey, ContractId, ContractVersion, ExecutionId, InvocationId, NodeId, PlanInstanceId, PlanRevision,
@@ -21,7 +19,6 @@ from app.dataModel.engine.dag.identity import (
 from app.dataModel.engine.dag.invocations.projection import Projection, ProjectionFormat
 from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationRecord, InvocationSlot as Slot, InvocationStatus
 from app.dataModel.fields.validatedFieldPath import ValidatedFieldPath
-from app.dataModel.validation.diagnostics.validatorAggregationHelper import ValidatorAggregationHelper
 
 
 @cache
@@ -121,22 +118,16 @@ class ProtectedValues:
 
     @contextmanager
     def stage_call(self) -> Generator["ProtectedValues"]:
-        # Evidence is immutable. Only the two indexes change during dispatch.
+        # Immutable evidence can be shared until creation or dispatch succeeds.
         draft = copy(self)
         draft._slots = self._slots.copy()
         draft._producers = self._producers.copy()
         yield draft
+        self._root = draft._root
+        self._pass_number = draft._pass_number
+        self._identity_required = draft._identity_required
         self._slots = draft._slots
         self._producers = draft._producers
-
-    @staticmethod
-    def admit_call(state: BaseModel, state_type: type[BaseModel], requests: tuple[Dispatch, ...]) -> None:
-        errors = ValidatorAggregationHelper((TransactionStepIssue,))
-        validator = ContractValidator()
-        check_step_value(errors, validator, StepCheck.STATE, state, state_type)
-        for request in requests:
-            check_step_value(errors, validator, StepCheck.INPUT, request.input, request.target.input_type)
-        errors.raise_if_any(TypeError)
 
     def check_identity(self, graph: InvocationGraph) -> None:
         if graph.identity_required is not self._identity_required:
@@ -144,6 +135,7 @@ class ProtectedValues:
 
     def check_graph(self, graph: InvocationGraph, *, restoring: bool = False) -> None:
         self.check_identity(graph)
+        check_joins(graph)
         if graph.execution_id != self.execution_id or graph.pass_number != self._pass_number:
             raise RestoreFailure("protected execution or pass changed")
         if restoring and graph.identity_required and any(not r.status.is_terminal for r in graph.records.values()):
@@ -228,7 +220,7 @@ class ProtectedValues:
 
     def return_step(self, graph: InvocationGraph, parent: InvocationRecord) -> int:
         self.check_graph(graph)
-        if (graph.records.get(parent.invocation_id) is not parent or parent.continuation is None
+        if (not graph.owns(parent) or parent.continuation is None
                 or parent.status not in (InvocationStatus.READY, InvocationStatus.RUNNING)):
             raise RestoreFailure("missing protected resume address")
         return self._require(parent, Slot.CONTINUATION, parent.continuation).origin.step

@@ -343,6 +343,9 @@ Evidence подготовки реестра: проверены существ�
 - Первоначальный вывод owner-проверки был неполным: scalar admission temperature находился в _phase(); нарушение устранено в A1.3R, приёмка восстановлена; R/dag/executionPlan.py — только immutable metadata и checked binding lookup. Общие rules переиспользуются; prepare/execute/доменные reads/CRUD/LLM не вызываются. Новых application→domain imports и Any/ignore нет; production Container не менялся.
 - Counts: R/graphs 0→1, R/dag 0→1, T/registry 2→3; новых root-файлов нет, compiler <300 строк. A1.4 не начат.
 
+<details>
+<summary>Закрыто · A1.3R, проверка temperature при создании LLMNode</summary>
+
 ### Обязательный review debt A1.3R: temperature admission (2026-10-30)
 
 **Статус: DONE / блокер приёмки A1.3 устранён.** Зафиксировано по запросу пользователя после ревью фактического кода; исправлено с повторной проверкой владельцев. Первоначальная приёмка была отозвана независимо от проходящих функциональных тестов.
@@ -354,6 +357,8 @@ Evidence подготовки реестра: проверены существ�
 - Evidence A1.3R: `LLMNode.temperature: FiniteFloat`, `__post_init__` вызывает TypeAdapter(FiniteFloat).validate_python(..., strict=True). Проверка и import isfinite удалены из compiler; _phase только выбирает фазу, Python phase admission остаётся в PythonNode.__post_init__. Дополнительных диапазонов, fallback и преобразования сохранённого значения нет.
 - Проверки: U(registry,test_binding.py) 18 PASS, U(registry,test_graph.py) 27 PASS, TYPE 2 PASS (positive 0 diagnostics, negative 17 ожидаемых rule/line; M02 baseline неизменён), DIFF clean. Отказ NaN/+inf/-inf происходит при создании ноды до compiler; default и конечные значения принимаются. Production bootstrap — те же 15 ID.
 - Повторный owner-review: M10 владеет scalar admission; M11 содержит только factory/rules delegation, graph checks и scheduling, без scalar validation в _phase или других helpers. Состав и counts файлов не менялись; архитектурная приёмка A1.3 восстановлена, A1.4 не начат.
+
+</details>
 
 ### Детализация A1.4 перед реализацией
 

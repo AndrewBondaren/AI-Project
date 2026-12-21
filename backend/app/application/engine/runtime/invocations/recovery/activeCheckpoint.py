@@ -38,6 +38,8 @@ class ActiveCheckpoint[O: BaseModel, S: BaseModel]:
     ) -> ExecutionResult[O]:
         assert frame.cursor is not None and header.session is not None
         try:
+            if header.response is None and header.cancellation is None and header.failure is None:
+                header.require_capacity(settings.invocation_limit)
             revision, plan = self._binding.compile(frame.cursor.task_type, frame.metadata.pass_number)
             graph = await CheckpointCodec.restore(saved.blob, plan)
             owned = OwnedExecution(settings.store, claim, saved.revision, graph, settings.lease_seconds)

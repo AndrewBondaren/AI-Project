@@ -12,7 +12,10 @@ bulkSql в repo — всё подтверждено кодом. Ниже — з�
 дефекты, открытые контрактные вопросы и TODO-записи, решённые мастером
 в ревью-чате 2026-10-19.
 
-Связанный документ: [`wilderness-regions-review-debt.md`](wilderness-regions-review-debt.md)
+<details>
+<summary>Закрыто · T-6 и находки ревью шагов 0–7</summary>
+
+Связанный [архив ревью шагов 0–7](wilderness-regions-review-debt-done.md).
 (шаги 0–7). Статус его находок на 2026-10-19:
 
 | Долг 0–7 | Статус |
@@ -24,6 +27,8 @@ bulkSql в repo — всё подтверждено кодом. Ниже — з�
 | #5 `resolve_forest_plains._pick` | ✅ закрыт — модуль удалён шагом 10b |
 | #6 `BboxShape.area()` vs инклюзивный `contains` | ✅ закрыт — вариант a: coverage-клетки (`tz_map_light_bake` + тесты) |
 | #7 `declared_regions` без `DefaultWhenMissing` | ✅ закрыт (`worldTerrainMasks.py:116`) |
+
+</details>
 
 ## Решения мастера (ревью-чат 2026-10-19)
 
@@ -64,6 +69,9 @@ bulkSql в repo — всё подтверждено кодом. Ниже — з�
   удаляется:
   DECLARED-половина — re-derive из POJO, OBSERVED — группировка без
   uid, superseded пер-клеточным uid.
+
+<details>
+<summary>Выполнены шаги 1–5 · шаг 5 только в ТЗ</summary>
 
 ## Карта находок → шаги
 
@@ -204,6 +212,8 @@ bulkSql в repo — всё подтверждено кодом. Ниже — з�
 - **Проверка:** ревью мастера на правку ТЗ.
 - **Done:** `region_states` зафиксирована в WP-DELETE-1.
 
+</details>
+
 ## TODO-записи (не шаги; зафиксированы решениями мастера)
 
 - **T-1 Child-region baked reachability.** При подключении
@@ -232,12 +242,12 @@ bulkSql в repo — всё подтверждено кодом. Ниже — з�
   `seed_*`-потоки (seed/claim/edge/density) → новые seed_xy → новые
   uid autoresolve-регионов/саблокаций, сироты в `region_states`, stale
   membership в pack — мировая миграция уровня re-bake, отдельный трек.
-- **T-6 Долг 0–7 закрыт.** Все находки `wilderness-regions-review-debt.md`
-  (#1–#7) закрыты в коде — см. таблицу статусов в шапке. Запись
-  оставлена как маркер; сам документ-долг можно архивировать при
-  следующей правке планов.
+<details>
+<summary>Порядок выполненных шагов</summary>
 
 ## Порядок
 
 1 → 2 (major, независимы) → 3 (hydro identity, medium) → 4 (minor,
 независим от 3 — можно параллельно) → 5 (minor, в конец).
+
+</details>

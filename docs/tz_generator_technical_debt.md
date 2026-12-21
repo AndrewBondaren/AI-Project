@@ -140,6 +140,16 @@ parent/host, фиксированной точкой или выдуманным
 
 ---
 
+## Частично выполненные задачи
+
+| ID | Было | Решение | Status |
+|---|---|---|---|
+| R-9 | NC-1 anchor=0 маскирует mix grid/meters | `generators/coordinates/` Phase 1–5 | partial → см. NC-1 |
+| CL-1 | Climate Voronoi from admin zones only | pole/local tiers + orchestrator + `tierResolve` | partial → CL-2b admin merge |
+
+<details>
+<summary>Архив исправлений R и CL</summary>
+
 ## Resolved smells
 
 | ID | Было | Решение | Status |
@@ -152,16 +162,16 @@ parent/host, фиксированной точкой или выдуманным
 | R-6 | Per-edge sidewalk на city entry links | `connectionPolicy` + `streets` | resolved |
 | R-7 | `road_tier_bonus` отсутствовал | `roadTravelResolver.py` | resolved |
 | R-8 | `PLAN.md` в дереве кода | `.cursor/plans/` | resolved |
-| R-9 | NC-1 anchor=0 маскирует mix grid/meters | `generators/coordinates/` Phase 1–5 | partial → см. NC-1 |
 | R-10 | Terrain footprint `(map_x±1)` | `settlement_grid_rect` в terrain (removed) | resolved |
 | R-13 | Terrain coupled to cities (urban fallback + city Voronoi) | wilderness + zone Voronoi only | resolved |
 | R-14 | Climate logic inside terrain | `generators/climate/` + terrain delegates | resolved |
-| CL-1 | Climate Voronoi from admin zones only | pole/local tiers + orchestrator + `tierResolve` | partial → CL-2b admin merge |
 | CL-2 | Global local Voronoi kills pole tier | `tierResolve.py` world-relative r + temp blend | resolved |
 | CL-13 | Tier resolution docs vs code | `tz_climate.md` § на ячейке | resolved |
 | R-11 | `collect_map_cells` silent mix | split `collect_surface_grid_*` / `collect_geometry_fine_*` | resolved |
 | R-12 | Inline `// map_cell_fine_span` в planners | только `coordinates/convert.py` | resolved |
 | R-15 | `districtAssembler/planner/tokens.py` 549 строк — subjects + picks + facade | сплит `planner/{subjects,layoutPicks,tokens}.py` (161/256/188); шов `tokens` без изменений | resolved |
+
+</details>
 
 ---
 
@@ -199,7 +209,6 @@ LOCATION_FINE_GRID     x, y, z    interior — v2, отложено
 | Sub-ID | Severity | Проблема | Fix |
 |---|---|---|---|
 | NC-1a | medium | `MapCell` PK без `coordinate_space`; merged upsert без tag | v2 DB column или Option B |
-| NC-1b | ~~medium~~ | ~~Product docs § coordinates~~ | ✅ `tz_terrain_generation.md` rework |
 | NC-1c | medium | Non-city anchors в terrain: `x=anchor.map_x` (fine?) vs cities (grid) | `fine_to_grid` или явный point-anchor contract |
 | NC-1d | low | Voronoi climate: grid corner of **zone** anchor, не центр rect | doc или center-of-rect |
 | NC-1e | low | Half-open fine rect `[x0,x1)` vs gates **on** boundary `y=side_fine` | inclusive boundary helper или doc |
@@ -225,8 +234,6 @@ Hub и settlement-слоты уже без метров: `WORLD_FINE_GRID`, `fin
 | Кластер | Примеры (не исчерпывающий grep) | Целевые имена (черновик) |
 |---|---|---|
 | Горы / relief masks | `MountainSpec.origin_x_m` / `radius_m` / `width_m`, `peak_spacing_m`, `hat_radius_m`, `half_width_m`, `band_m` | `*_fine` или без суффикса + тип `Fine*` на границе convert |
-| ~~Гидрология~~ ✅ | `CorridorForm.half_width_m`, `semi_minor_m`, `spine_m`, `apply_declared_meter_river_carves`, `sparse_meter_hydro`, `merge_meter_hydro_for_tile`, `meter_z_overrides`, `ResolvedConnectionNode.x_m/y_m/z_m` | done: `*_fine`, `apply_declared_fine_river_carves`, `sparse_fine_hydro`, `merge_fine_hydro_for_tile`, `fine_z_overrides`, `x_fine/y_fine/z`; ТЗ `tz_terrain_hydrology` U20/U21/C1 → fine-клетки |
-| ~~Pack / parent light~~ ✅ | `ParentLightTile.tile_m`, `light_m`, `light_m_for`, `tile_size_m`, `background_expand_radius_m`, `corridor_half_width_m`, `max_radius_m`, `meter_surface_z`, `MeterGradeSurface`, `sample_step_m` (wire) | done: `tile_macro` / `light_span` (`light_span_for`) / `*_fine`; `fineGradeSurface`; `sample_step_fine` + `AliasChoices` на чтении старых паков |
 | Locals | `cell_m`, `tile_m`, `xm`/`ym` как «meter x» в surface/pack | `map_cell`, `x_fine` — по касанию, не mass-rename ради grep |
 
 **Замок:**
@@ -330,12 +337,17 @@ Perimeter не учитывает template района — v1 compromise.
 
 ---
 
+<details>
+<summary>Закрыто · NC-9</summary>
+
 ### NC-9 — `settlement_density` на NamedLocation
 
 **Status:** `resolved` | **Severity:** low | **P:** P3  
 **Срез более широкого:** [CITY-T-1a](#city-t-1--контур-вокруг-city-generate)
 
 Колонка `named_locations.settlement_density` + поле `NamedLocation`. Overlay CITY-T-1a.
+
+</details>
 
 ---
 
@@ -351,7 +363,6 @@ Generate (`SettlementAssembler` → `DistrictAssembler`: cache → pass1 → р�
 
 | Sub-ID | Severity | P | Проблема | Fix |
 |---|---|---|---|---|
-| **CITY-T-1a** | **high** | **P1** | ~~import ignore / нет колонок~~ | **resolved** (C23): `BundleNamedLocation` overlay из `SettlementSkeleton`; колонки `0001`; `city_skeleton_from_settlement` читает поля NL |
 | **CITY-T-1b** | high | DAG | Два persist: debug `SettlementOutdoorOrchestrator` (pack + SQL-дерево + connections) vs `lazy_settlement` → только `map_cells` `insert_bulk_ignore`. Игрок и harness видят разный город | Persist/wiring **ноды** — Gate: DAG (агент ноды не трогает). Reuse freeze в generate — **[CITY-T-5b](./tz_city_generation_technical_debt.md)** (интерфейс, не нода) |
 | **CITY-T-1c** | medium | P2 | Два движка стен поселения: `shrink_slot_by_settlement_barrier` (C22 поле) vs `plan_settlement_barriers` (эвристика size/tier, поле не читает). Перекрывает [NC-3](#nc-3--три-barrier-pipeline-разная-gate-политика) | Клетки периметра из инстанса `PerimeterBarrier`; эвристика — только omit/null. Зоны без общей xy — city C22 |
 | **CITY-T-1d** | low | P2 | Документы отстают: шапка city TZ (packing=AABB, persist=map_cells only, C22-поля=⬜); §6.3 «код сейчас»; connections §5.1 «packing→overlay»; нет `.cursor/plans/settlement-assembler-done.md`; `assembler-hierarchy.mdc` ещё пишет NotImplemented на area | Синхрон шапки/§6.3/connections; план или снять ссылку; правило hierarchy |
@@ -372,7 +383,6 @@ Generate (`SettlementAssembler` → `DistrictAssembler`: cache → pass1 → р�
 
 | Sub-ID | Severity | P | Status | Проблема | Fix |
 |---|---|---|---|---|---|
-| **CITY-T-2a** | medium | P2 | **resolved** | Контракт §9.2 в коде (`allowed_fill_structure_types`). Civic flood закрыт allow-list на `civic_center` + cache=tokens (**4c**) | — |
 | **CITY-T-2b** | **high** | **P1** | **open** | ~~Building §5.2: `building_template_registry` = uid → SQL `building_templates`. Packing (`building_layout_templates`) принимает только строки, которые валидятся как `BuildingLayoutTemplate` (`system_name` + `levels`) + builtins (в т.ч. stub `mine`/`temple`/… с телом ратуши). Указатели uid **игнор**~~ — **interim-контракт снят B7 (2026-10-15): колонка и accessors удалены; availability = membership, generate читает snapshot (B3) по member uid** | Generate читает library по uid — реализовано через `TemplateSnapshotLoader`/`BuildingCatalog` (member uid, не world-column). Остаток — smoke/приёмка; статус закрытия за мастером |
 | **CITY-T-2c** | medium | P1 | **partial** | Ничья **района** = клетка footprint + `_districts`. Packing зданий: `BUILDINGS` seed (**4g** ✅). Frontage / city streets — проверить `world_uid` | В seed не `city_size` и не pack tile. Планирование слотов serial (CITY-T-3) |
 | **CITY-T-2d** | medium | P2 | **partial** | Контракт §1.2 в коде: `typical_districts` → роли → морфология; `district_subtype`; registry + subjects; size ≠ рецепт. Leftover: SQL uid (**2b**); материал как отдельный фильтр сверх `subjects` | Не reopen рецепт. Дальше — 2b |
@@ -414,6 +424,9 @@ GIL: cache interior CPU-heavy → тот же backlog ProcessPool, что TR-PAR
 
 **Готово когда:** мастер зафиксировал швы + политику воркеров (кто зовёт pool, cap vs terrain) в city/outdoor ТЗ; агент тогда может имплементировать по контракту. До фиксации — serial.
 
+<details>
+<summary>Закрыто · CITY-T-4 и подпункты 4a–4g</summary>
+
 ### CITY-T-4 — планировщик после 2d: смешение и хардкоды
 
 **Status:** `resolved` | **Severity:** high | **P:** P1 (4e — N+1 типов районов) / P2 (остальное)
@@ -438,6 +451,8 @@ GIL: cache interior CPU-heavy → тот же backlog ProcessPool, что TR-PAR
 
 **Код сейчас:** `ASSEMBLER_REGISTRY` ключи = `building` / `ruins` / `resourceExtraction` / `vastHull`. Каталог `structure_type` (`town_hall`, `tavern`, `mine`, …) не эти ключи → probe skip / packing `NO_CACHE` (не silent ратуша). Настоящие интерьеры / uid library — **2b**.
 
+</details>
+
 ### CITY-T-5 — швы после C23 topology-on-bake
 
 **Status:** `open` | **Severity:** high (5a/5g) | **P:** P1 persist+хардкод / P2 слои; **5b deferred** (lazy позже)
@@ -449,7 +464,7 @@ GIL: cache interior CPU-heavy → тот же backlog ProcessPool, что TR-PAR
 | **5a** / **5g** | legacy | `SettlementPersistService` parent зданий на город; skip «есть дети+city edge» после topology без zst |
 | **5b** | legacy | `generate_map_cells` без reuse freeze — **deferred** (lazy позже); не нода |
 | **5h** / **5d** | хардкод | `"road"` / `"city"` / smoke `"medium"` |
-| **5i**–**5m** | смешение | два planner call site; дубль extract; uids в outdoor-пакете; skip×3; loader+рецепт; отчёт bake |
+| **5i**, **5j**, **5k**, **5m** | смешение | два planner call site; дубль extract; uids в outdoor-пакете; skip×3; отчёт bake |
 
 ---
 
@@ -458,13 +473,11 @@ GIL: cache interior CPU-heavy → тот же backlog ProcessPool, что TR-PAR
 | ID | Severity | Где | Проблема | Fix | Status |
 |---|---|---|---|---|---|
 | MR-1 | medium | `buildingCache.py` | cache + registry import + probe + `derive_structure_context` | split cache / context; silent `"building"` снят (**4f**) | **partial** |
-| MR-8 | **high** | `planner/districts.py`, `placement.py`, `tokens.py` | после 2d: слоты+проходы+streets; три алгоритма select; cache≠tokens; walk ролей в district **и** tokens | **[CITY-T-4](#city-t-4--планировщик-после-2d-смешение-и-хардкоды)** | **resolved** |
 | MR-2 | medium | `layoutCells.py` | collect + rebind + `needs_geometry` | rebind → structure; probe → service | partial (split collect ✅) |
 | MR-3 | low | `StructureAreaAssembler` | 4 шага в оркестраторе | OK as orchestrator | accepted |
 | MR-4 | low | `streets.py` | graph + policy | policy → `road/` | open |
 | MR-5 | info | `settlementAssembler/planner/` defaults | smoke defaults cross-import | `generators/defaults/` | open |
 | MR-6 | medium | `footprint.py` | sizing + gates + facade + deprecated + `district_templates` | split `footprintSizing.py` + thin facade | open |
-| MR-7 | medium | `mapCellService.py` | CRUD/import + `save_terrain_batch` (pole, chunking, gap stats, persist) | `TerrainBatchOrchestrator` или DAG node; service → repo only | **resolved** |
 
 ---
 
@@ -479,7 +492,6 @@ GIL: cache interior CPU-heavy → тот же backlog ProcessPool, что TR-PAR
 | LC-3 | area → settlement.layoutCells.rebind | medium | `generators/structure/layoutRebind.py` | open |
 | LC-4 | settlement.buildingCache → area.derive_structure_context | medium | `structureAssembler/structureContext.py` | open |
 | LC-5 | settlement.barriers → settlement.barrierDefaults | low | same as LC-1 | open |
-| LC-6 | terrain → settlement.planner.footprint | medium | removed — terrain uses `coordinates/` only | resolved |
 
 ---
 
@@ -503,34 +515,24 @@ GIL: cache interior CPU-heavy → тот же backlog ProcessPool, что TR-PAR
 
 | ID | Severity | Где | Fix | P |
 |---|---|---|---|---|
-| FM-1 | medium | `TerrainGeneratorService` monolith | thin facade → `ClimateOrchestratorService` | resolved |
-| **TR-1** | **high** | Multi-pass terrain skeleton + climate pass split | ✅ impl 2026-06 — см. [`tz_terrain_generation.md`](./tz_terrain_generation.md) § Impl queue |
-| **HY-1** | **high** | Liquid = global `z≤0` overlay; нет carve рек/озёр/морских basin | Phase **D HY** (H-1…H-7a) — [`tz_terrain_generation.md`](./tz_terrain_generation.md) § Phase 9+; [`.cursor/plans/hydrology-pre-dag.md`](../.cursor/plans/hydrology-pre-dag.md) | open |
 | **HY-2** | medium | Cave STUB без подземной воды / ecosystem | U12: `CaveHydrologyService` в `generate-caves` (Phase B); `cave_liquid_candidate` ≠ surface mask | open |
 | **HY-3** | medium | Нет LLM naming для autoresolved geography | U13: `llm_name_procedural_locations` + persist; **после DAG**, gate `materialize_named_locations` | open |
 | **HY-4** | low | `type_classify` null в template без normalize | U22: import validator подставляет schema defaults и пишет explicit values; runtime fallback до validator | open |
 | **HY-5** | medium | **Smoke 2026-07-17:** rivers/lakes cells=0 (flat z, absolute detect, min_z=20). | **partial (Pass 1.4 + debt fixes):** relief_objects_z before hydro; `coarse_relief_z` vs post-1.4 (no light double-rise); shared footprint/depression; explicit `ProminenceScale`; pole required on coarse mountain. **Smoke checklist:** rebake `world_test_gen` → `world-height` max ≫ plains; rivers/lakes cells>0 **or** sources/basins in log. **HY-5b:** light procedural RIVER paint still open | partial |
 | **HY-BATH-1** | medium | Light SEA (`~`) с `surface_z` как у plains: hydro paint role без bathymetry z; Relief читает `coarse_relief_z` (намеренно). **2026-10-20:** carve не смотрит на рельеф — профиль строится от `z_sea` вверх (`level + shelf − d + 1`), а не от `z_land` вниз; `bands.min` как гарантированный счётчик съедает узкую воду целиком (`world_test_004` после сдвига линии: 1 столбец воды, `bands.min=5` → всё deepening band, open water нет). | **partial (stub 2026-07-19):** `HydrologySeasPolicy.stub_drop_fraction_of_span` + `resolve_open_water_surface_z`; light `apply_coarse_open_water` пишет floor (prefer coarse ≤ z_sea, else stub drop). **TZ:** full DepressionForm pipeline still open. **Target (2026-10-20):** океан = впадина в heightmap; U15 bands = **rim-профиль борта** впадины `z_land(K) → z_floor` (ширина из перепада/grade, `bands.max` — cap), не счётчик от берега → пересмотр D4 (`shelf = U15` ≠ Depression) и `bands.min` для моря в `tz_terrain_hydrology.md` §U15. Не clamp-костыль в `_shelf_depth`. **Роль поднята (HY-8):** DepressionForm — не «котловины внутри уже существующего open ocean», а **источник autoresolve-океана**: бассейн через общий placement → relief spec до level-fill; natural-only autoresolve читает готовые впадины, bbox-edge synthesis снят (GEO-1 отдельно); Scope A «только внутри open_ocean mass» снимается | partial |
-| **HY-6** | medium | Declared coastline flood: осевой `_in_water_strip` не давал воду для N-S берегов; unbounded flood обтекал торцы; берег на bounds молчаливо оставался без воды. **Smoke 2026-10-19** `world_test_004`: x=-1500 на gx=-2 → `coastal_sea cells=5` (только shore), `autoresolve_sea cells=0`. | **Resolved 2026-10-20:** общий `shore/waterSideFootprint.py`: ближайший отрезок (не растровая клетка), единые owning `n(K)`/проекция для seeds, land shore и bounded/unbounded flood; dot-стена, deterministic max-dot tie; `passable` как параметр, footprint → apply carve. Оба warning пишутся в generation log. **35 тестов OK** (HY-6 + hy2/hy5a), compileall/diff-check OK. Smoke после x=-500: light/full HTTP 200, `coastal_sea cells=9`, пять клеток gx=-2 с `water_dist=1` / `deepening_index=1`, ocean-пин на band; warning `water extent 1 <= bands.min 5`. Исходное состояние даёт warning `water_dist=0`. По решению мастера пропуск band в L0 выделен в **HY-10**; HY-7/HY-8/HY-BATH-1 не реализованы. [План и evidence](../.cursor/plans/hy-6-coastline-water-side-done.md). | resolved |
 | **HY-7** | medium | **Shoreline × mountain mask** (smoke 2026-10-19 `world_test_004`: `s` идёт сквозь `m` по всей высоте карты). (G1) `carve_deepening_bands` land_shore + light `apply_declared_basins` ставят role `SHORE` / `shore_sea` на клетке `system_terrain == mountain`; (G2) carve безусловно `surface_z = z_sea` → гора режется в вертикальную стену по линии; (G3) precedence `mountain` vs hydro-role `SHORE` в `tz_map_light_bake` § precedence не определён (`hydro не затирает terrain` покрывает только paint, не role); (G4) light z-band stub `m` vs порядок carve (R3/R4). | Семантика: океан — впадина; **shoreline рисуется только там, где борт выходит на не-гору; на клетках `mountain`-маски shoreline не рисуется** (ни `SHORE`, ни bands, ни `shore_sea`) — гора кончается на воде. Критерий — маска `system_terrain == mountain`, **не** порог z и **не** relief grade (`SHEER`/cliff — другая ось, не вводить). Вода на водной стороне внутри маски — всё равно впадина (линия мастера главнее); warning `coastline crosses mountain mask`. Гора на берегу **сама является скалистым берегом** по семантике — отдельного класса/paint не нужно. Зафиксировать precedence role в `tz_map_light_bake`. Фикстура — `world_test_004` как есть (линия через западный `m`-столбец); линию по z не двигать. **Механизм — HY-8** (level-fill не заходит на z > `z_sea`, борт глубиной ≤ `bands.max` гору не прорезает); маска `mountain` — семантика берега, не отдельная проверка | open |
-| **HY-8** | **high** | Legacy вода была paint/flood с безусловной z-записью и заливкой гор. | **Resolved семантика 2026-10-21 в HY-12:** единый placement → relief carve → strict `z < z_water_level` → derived dry shore. `z = level` остаётся сушей. Горы защищены reserved-клетками, bands задают ширину профиля, не z-cap (решение HY-12/3); fill рельеф не меняет. Natural-only не синтезирует океан; уровень принадлежит телу. Legacy writers удалены, unit/coarse/hash-seed приёмка в [HY-12](../.cursor/plans/hy-12-sea-elevation-contract-done.md). Mountain-mask precedence HY-7 и L0 bands HY-10 остаются открыты. | resolved |
 | **COV-1** | **high** | **Бритвенная граница покрытия на eligibility-отсеве** (smoke 2026-10-19 `world_test_004`: forest↔plains — идеальная параллель через всю карту). Цепочка: `climate.rainfall`-факт — зонно-константный (`base_rainfall` профиля nearest anchor, `factConsumers/climate.py`); builtin `forest` eligibility = `rainfall ≥45, required=True` → кандидат отпадает разом на всей зонной полосе → граница = ступень факта, не край маски: `edge_noise`/claim-шум к ней не применяются. Тот же паттерн у любого `required`-факта на зонно-константном значении | **P1.** Целевое: факт с вариативностью — `ClimateZoneProfile.rainfall_variance` уже в контракте, но не читается → `base + seeded_u01(uid, x, y)·variance` в `ClimateFacts` (или continuous-факт `distance_to_zone_edge`): порог → рваный контур без смены контракта eligibility. Альтернативы (решение мастера): `required`→`weight` + satisfaction-falloff = переходная полоса. Authored-workaround уже сегодня: `declared_regions` с `edge_noise` поверх autoresolve | open |
 | **HY-9** | medium | **Coastline form: единственная форма — дословная ломаная.** `DeclaredCoastline.path` растеризуется точь-в-точь → абсолютно прямой берег выглядит ненатурально; autoresolve без declare — bbox-edge flood (прямые края мира). Нет аналога `RegionShape.edge_noise` для гидрологии; нет бухт/лагун — только руками через `declared_lakes` | `DeclaredCoastline += form: CoastlineForm` (`straight` default — авторская воля / `sine_noise` / `sine_lagoons`) + knobs (amplitude, wavelength, noise_scale, bay_density); `default_seas` += политика формы для autoresolve (`seeded_u01(channel="coast_form")`); трансформация спайна на границе load → master input **до** rasterize (HY-6 водная сторона не трогается); лагуны — эмиссия `LakeSpec` (существующий carve, детерминированно); autoresolve без declare — процедурный спайн вдоль ocean-axis вместо bbox-edge flood; U14 ≤45° на изгибы; clip bounds. План: [`.cursor/plans/coastline-forms.md`](../.cursor/plans/coastline-forms.md) | open |
 | **HY-10** | medium | **Deepening band отсутствует в L0 при корректном coarse flood.** Smoke 2026-10-20 `world_test_004`, x=-500: пять западных coarse-клеток gx=-2 имеют `SHORE`, `deepening_index=1`, ocean-пин на band; L0 gx=-2 содержит **0 `s`**, на всей карте 160 `s` только declare-линии. `coarseOpenWater._OPEN_WATER` пропускает `SHORE` (только `SEA`/`LAKE`), `declaredBasins` красит только линию; compact light wire не хранит `deepening_index`. [Coarse evidence](../.local/map-render/1ff7d3a4-a832-4951-ad33-fe9cb314336c/hy6-coarse-acceptance.json), [L0 dump](../.local/map-render/1ff7d3a4-a832-4951-ad33-fe9cb314336c/20261019T222833Z/world-map.txt). | По решению мастера выделено из HY-6, геометрия HY-6 закрыта. Спроектировать light-footprint shore/deepening bands и его применение через `HydroContributor`/compose с общим merge ролей; coarse planning остаётся диагностическим источником, **не** вторым SoT L0 mask (см. `tz_map_light_bake` § Source of truth). Согласовать сохранение band metadata и precedence с HY-7/HY-8; не делать flood/carve или rim-профиль повторно в paint, не подменять это HY-BATH-1. До кода — отдельный план и ТЗ. | open |
-| **HY-11** | **high** | Hydrology обходила `WorldTopology`: planar flood/метрика/центроид и rasterize в wrapped-мире; вода за краем была void. | **Resolved 2026-10-20:** `dataModel/topology/`, unrolled images/метрика/проекция/centroid/canonical frame; declared flood и sea-autoresolve используют домен, rasterize канонизирует выходные клетки. 233 теста OK; compileall/diff-check OK. Smoke `world_test_004`, runtime `1ff7d3a4-a832-4951-ad33-fe9cb314336c`: coastline x=-1500, wrapped; light/full HTTP 200 (10240/25600 L0 cells), render HTTP 200; все пять gx=+2 имеют `water_dist=1`, `deepening_index=1`. Ложного `water_dist=0` нет; `water extent 2 <= bands.min 5` ожидаем. L0 band остаётся HY-10. [Выполненный план](../.cursor/plans/hy-11-topology-domain-geometry-done.md); [HTTP/coarse evidence](../.local/map-render/1ff7d3a4-a832-4951-ad33-fe9cb314336c/hy11-generation-evidence.json). | resolved |
-| **HY-12** | **high** | Legacy declare морей = линия → paint/flood, bbox-edge autoresolve; footprint/kind/уровень на тело отсутствовали. | **Resolved 2026-10-21:** шаги 1–6: общий placement → абсолютный relief basinZ → priority elevation hierarchy/spill/physical union → strict fill `z < z_water_level` → dry shore → river waterline/RiverBedSpec. Legacy body generators, bbox-edge flood, deepening paint-carver и bathymetry stub удалены. Fine river profiles читают один snapshot. Offline production `world_test_004`: 11 water + 10 shore, wrapped-шов/UID/level/reserved mountains и replay подтверждены; synthetic planar/sphere/river и hash-seed replay покрыты. 523 tests OK, compileall/diff-check. [План](../.cursor/plans/hy-12-sea-elevation-contract-done.md), [coarse evidence](../.local/map-render/hy12-coarse/acceptance.json), [render](../.local/map-render/hy12-coarse/coarse.svg). HTTP/L0, HY-7/9/10, дополнительные Depression forms, GEO-1, HY-RIV-1, HY-WF-1 и W/L не закрыты. Review-долг шага 5/6 (2026-10-21): [hy-12-step5-review-debt](../.cursor/plans/hy-12-step5-review-debt-done.md) — контракт `topology=None`, приватный `_channel_depth_step`, shim `generate_rivers`, алиасинг `surface_z` в fine-пути, POJO `with_*`; решения R-1…R-5 приняты 2026-10-21; R-6 принят: default допуска authored mouth — 200 world-fine cells (L2); coarse использует пересчёт того же расстояния. Runtime-fallback — ближайший достижимый водоём с полным WarningError; отсутствие водоёмов/достижимых тел — отдельные отказы. Глубина POJO — default 3 cells. Review-debt шаги 1–2 выполнены: явный WorldTopology без PLANAR-fallback, один resolve на caller; POJO channel_depth_cells=3 с mountain-множителем, riverBedProfile вместо приватного depth-helper; 157 tests OK. Шаг 3 выполнен: accepted-only assembler без shim/bed_specs, атомарный runtime-fallback к ближайшему достижимому телу, полные typed WarningError; mouth_search_radius_fine=200 и прежний cap пути через POJO; 468 tests OK. Шаг 4 выполнен: resolved вода до fine planning, sparse sampling через coordinate hub/topology, общий prepare и полный diagnostic sink, возврат hm.surface_z без alias-контракта; 478 tests OK + финальные 38 tests OK (12 fine tests). Шаг 5 выполнен: with_* сохраняют все поля и повторно валидируют обновления, test-helper требует явный z_min; 117 tests OK. Шаг 6 выполнен: ТЗ/docstring сверены с accepted-only результатом, общим устьем, проходимым SHORE, fallback и fine-метрикой допуска; алгоритмы не менялись. Шаг 7 выполнен 2026-10-22: location/body UID разделены, terminal притоки с typed drainage и защитой от циклов, неверный тип изолирован по объектам, RECEIVER_METADATA возвращается отдельной причиной поиска; исходный reason сохранён. Явная policy/topology, общий runtime gate; 515 tests OK (22 новых round2), compileall/diff-check. Review-debt шаги 1–7 закрыты. | resolved |
 | **GEO-1** | **high** | **Процедурный океан — неоткуда взяться: рельеф генерирует noise-поля без понятия «океанское дно».** Autoresolve гидрологии по elevation (HY-12) умеет только классифицировать существующие впадины; на плоском/высоком heightmap воды нет вообще. Вариант «synthesize бассейн из lowest-component» отклонён мастером: нестабилен на пересчёте (читает post-carve террейн → океан прыгает между re-bake) и делает океан случайностью распределения — нет доли воды, нет континентальной структуры. На wrapped/sphere нет «ocean-края bbox» — размещение не опирается на bounds. Граница слоёв: **размещение воды — не задача гидрологии** (HY-12 = fill/classify/shore/rivers только) | **Designed water = объект общего Placement resolver.** Контракт (мастер, `tz_map_light_bake` § Placement priority, единый для всех объектов генератора): водоёмы и coastline участвуют в общем resolve размещения — `placement_specificity` → площадь footprint → `region_uid`; зависимости «опора → зависимый»; coastline = контракт создания воды (приоритет 0 без воды). Будущий алгоритм размещения океана — **continental/plate-поле в terrain pass**: низкочастотное поле опускает designed-регионы ниже `default_water_level` **до** hydrology (кандидаты: plate-модель Azgaar-типа, continental noise + target `water_fraction` скаляр мира, authored region→basin); hydrology затем читает готовый heightmap. Стабильность пересчёта: размещение определяется от pre-hydrology снимка рельефа, не от post-carve. Отдельный план: архитектура общего resolver + инвентарь потребителей + миграция — согласуется с мастером до кода. Связи: HY-12 (declare-сторона), TOPO-1 (поле через шов), relief-треки | open |
 | **TOPO-1** | **high** | Системный перевод генераторов на домен топологии при default `wrapped`. **HY-11 закрыт:** доменный корень/сервисы и первый консьюмер — морская геометрия; маски/landcover и pack seam/halo также проводные. Реки переведены на topology D8 и waterline в HY-12/5 (2026-10-21). Остаются климат, рельеф/горы и локации. | [Карта консьюмеров и очередь](../.cursor/plans/topo-1-domain-consumers.md). Домен + морской консьюмер подтверждены 233 тестами и HTTP smoke HY-11; остальные домены подключаются отдельными планами/smoke. Per-domain обход wrap запрещён. | open |
 | **HY-RIV-1** | **high** | **Источник процедурных рек под новым контрактом не решён.** `proceduralRiverAutoresolve` синтезирует реки из terrain без declare; после HY-12 declared-путь покрыт (RiverBedSpec → relief writer, устье на waterline), но мир без authored рек остаётся либо на legacy-модуле, либо без рек вовсе. Варианты: declare-only (мастер обязан описать), policy-синтез источников через общий placement resolver, или как часть GEO-1 designed water. | Решение мастера: отдельный мини-план (согласовать до кода). До решения `proceduralRiverAutoresolve` остаётся единственным producer'ом — не удалять в HY-12 cleanup приёмке. Связи: GEO-1 (размещение воды), P3-миграция consumers. | open |
 | **HY-WF-1** | medium | **Waterfall — только факты, нет продукта.** HY-12/5 даёт `waterfalls/riverDrops` → typed `WaterfallDrop` в `HydrologyResult.waterfall_drops` (физический факт перепада; на устье нижний уровень = waterline). Нет: игрового render/persist фичи водопада, sill-producer (порог по relief grade), authored-drop producer (мастер задаёт водопад явно), cell-роли вертикальной воды. | Отдельный waterfall-домен: мини-контракт (порог перепада, POJO фичи, роль клетки, producers sill/authored) — согласовать до кода. Не внутри HY-12. | open |
-| **TR-1b** | medium | Generator isolation: pole resolve **вне** `TerrainGeneratorService` | **resolved** — `MapCellService` / `map.py`; `pole_field` аргумент |
-| **DBG-1** | medium | `debug_settlement.py` pipeline smoke in-process | **resolved** — HTTP path **2** + `debug_api_helpers.py` |
 | **TR-M** | low | Magma antipode teleport (edge case) | **partial** — skeleton band + `antipode_xy`; M-3 movement ⬜ |
 | FM-2 | medium | `streets.plan_city_street_grid` | split graph vs policy | P3 |
 | FM-3 | low | `pick_barrier_template_type` | registry-driven pick; см. § ниже | P2 |
 | FM-4 | medium | `structure/structureGeneratorService.py` — файл 825 строк, class body ~575 (250→825) | 2× лимит `class-size-limit`, phased pipeline растёт; latent `ctx.wall_material` deref (:667) до guard `ctx is not None` (:670); мёртвый `validate_template` stub (:824-825) | split по фазам (instantiate/layout/cells/transitions); guard order; удалить stub | P2 |
 | DBG-2 | medium | `scripts/debug_settlement.py` monolith (~1500 строк) | split `debug_climate.py` / core settlement smoke; shared `make_test_world()` | P2 |
-| **FM-5** | **high** | ~~`pack/refine/fine/fineTerrainRefineOrchestrator.py` — 382 строки (>300 лимит `class-size-limit`), facade L2 fine-terrain refine~~ | smell размазанной ответственности: scene/path/queued-chunk dispatch + serial prep координация + column drain/persist + grade catalog emit в одном классе | **resolved** 2026-10-26 — split по жизненному циклу: `fineEntryRefineOps.py` (scene/path/schedule, entry-зона), `fineRectRefiner.py` (drain: refine_rect/queued_chunk + relief templates), `fineRefineGradePersist.py` (общий persist); facade удалён, `EntryRefineOrchestrator` принимает оба; выявлен при folder-composition 2026-10-26 | ~~**P1**~~ |
 
 ---
 
@@ -544,7 +546,6 @@ GIL: cache interior CPU-heavy → тот же backlog ProcessPool, что TR-PAR
 
 | ID | Severity | P | Проблема | Fix | Status |
 |---|---|---|---|---|---|
-| TR-3 | medium | P2 | ~~Defaults разбросаны: padding, chunk, N_base, z bounds~~ | `World` fields + `terrain/worldMapSettings.py` (`world_z_min/max` fallback −8000…8000) | **resolved** |
 | TR-H1 | low | P3 | Terrain type fallbacks в `terrainZ.py`: `"plains"`, `["earth","plains"]`, `"magma"` | registry-driven или explicit world default terrain | open |
 | TR-H2 | info | P3 | Stubs ores/caves: 3%, `"iron"`, XOR magic constants | OK до Phase B; пометить в terrain TZ | accepted |
 
@@ -573,7 +574,6 @@ Passes (`surfacePass`, `columnFillPass`, …) — OK (40–96 строк). Fat: 
 
 | ID | Severity | P | Проблема | Fix | Status |
 |---|---|---|---|---|---|
-| MR-7 | medium | P2 | `MapCellService.save_terrain_batch` / `save_z_slice`: persist layer знает pole, chunking, gap logging | extract `TerrainBatchOrchestrator` (симметрия с `ClimateOrchestratorService`) | **resolved** |
 | TR-5 | low | P3 | `TerrainGeneratorService.generate_minimal` — terrain facade + inline climate (lazy gameplay) | lazy node: stub + climate pass или shared DR-7 helper; document until DAG | open |
 | TR-8 | medium | P2 | `ClimateSurfaceAssembler._non_surface_anchor_cells` — orchestrator синтезирует MapCell (imports вынесены — CL-11 ✅, pass extraction — нет) | `passes/nonSurfaceAnchorPass.py` | open |
 | MAP-2 | low | P3 | `map.py` — HTTP + pipeline wiring + module singleton generators | container / deps | open |
@@ -585,13 +585,10 @@ Passes (`surfacePass`, `columnFillPass`, …) — OK (40–96 строк). Fat: 
 | TR-6 | medium | P2 | `save_pass(layer: str)` — `"terrain"`/`"climate"`/`"ore"`/`"cave"`; какие поля перезаписывает — только в repo, не в типе | enum + documented upsert field matrix (`tz_terrain_generation.md` или repo docstring) | open |
 | TR-7 | low | P3 | Три insert-пути terrain (`insert_bulk_ignore`, `insert_terrain_bulk`, `upsert_terrain_skeleton`) + DAG bypass repo | `BulkInsertMode` + scope enum; см. [`tz_terrain_generation.md`](./tz_terrain_generation.md) § TR-PERF-DEBT-4 | open (was: dual API) |
 
-### TR-PAR bootstrap DB (resolved)
+### Дополнительные задачи terrain и climate
 
 | ID | Severity | P | Проблема | Fix | Status |
 |---|---|---|---|---|---|
-| TR-PAR-5 | high | P2 | PRAGMA bulk session на shared connection — concurrent jobs перетирали PRAGMA | `_bootstrap_conn` + `asyncio.Lock`; dual conn foundation | **resolved** — см. [`tz_terrain_generation.md`](./tz_terrain_generation.md) § TR-PAR-5 |
-| TR-PAR-DEBT-1 | medium | P2 | ContextVar ambient conn routing на `db.conn` (TR-PAR-5 v1 interim) | **TR-PAR-6** `BootstrapMapCellWriter` + explicit `conn` on repo bulk methods | **resolved** — см. § TR-PAR-6 |
-| TR-PAR-6 | medium | P2 | Implicit bulk persist contract (repos via magic `db.conn`) | `BootstrapMapCellWriter` port; orchestrator `writer.session()` | **resolved** — [`bootstrapMapCellWriter.py`](../backend/app/application/worldData/bootstrapMapCellWriter.py) |
 | TR-4 | medium | P3 | `save_z_slice` / `generate_z_slice`: полный heightmap + gap analysis для одной `(gx, gy)` | cache heightmap per world bbox или explicit lazy contract | open |
 | CL-16 | low | P3 | `cellWeatherPass`: `location_uid` берётся из `sample.zone_location_uid`, не из исходного cell | doc или preserve cell attribution | open |
 | CL-7 | medium | P2 | `recalculate`: `run_cell_weather` gate'ит liquid, не weather; нет `run_liquid_overlay` | split flags per [`tz_climate.md`](./tz_climate.md) § C2 | partial |
@@ -599,10 +596,9 @@ Passes (`surfacePass`, `columnFillPass`, …) — OK (40–96 строк). Fat: 
 ### Рекомендуемый порядок (без DAG)
 
 1. ~~**TR-2**~~ — deferred → snapshot-run  
-2. **MR-7** — extract terrain batch orchestrator из `MapCellService`  
-3. **DR-6** — `terrain_registry_set`  
-4. **DBG-2** — split debug scripts  
-5. **TR-6** — upsert field matrix doc  
+2. **DR-6** — `terrain_registry_set`
+3. **DBG-2** — split debug scripts
+4. **TR-6** — upsert field matrix doc
 
 ---
 
@@ -627,6 +623,9 @@ system_city_size ∈ city+       → city_wall
 
 Легенда: **✅** — пройдено в текущем цикле; без пометки — open.
 
+<details>
+<summary>История климатического спринта</summary>
+
 ### ✅ Climate sprint (2026-06) — пройдено
 
 | ID | Результат |
@@ -646,25 +645,20 @@ system_city_size ∈ city+       → city_wall
 
 Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 
+</details>
+
 ### P1 — settlement / coordinates
 
 | ID | Действие | Status |
 |---|---|---|
 | **R41-T-25** | Pack: алгоритм **полного** заполнения 8 слотов (каскад mill ≠ тело×8; не игнор восьмёрки) | **open** |
-| **R41-T-17** | Pack 8 слотов: leftover-only → SLOPE/SHEER + COUPLE; first-wins на слоте | **resolved** |
-| **R41-T-18** | Seed: вёдра Q1 leftover/claimed + Q2 `(z_q1, uid)`; сетка один раз | **resolved** |
-| **R41-T-19** | Снос mill-очереди Q3 (`is_q3_seed`, `q3_s`, `q3_parent`); бок-attach persist оставить | **resolved** |
-| ~~NC-1b~~ | ✅ `tz_terrain_generation.md` rework | resolved |
 | NC-1a | Persist contract / optional `coordinate_space` column | open |
 | **NC-10** | leftover `_m` вне hub (горы; ~~гидрология ✅~~ / ~~pack ✅~~ / locals) — отдельный ID | open |
 | LC-1..LC-4 | Neutral packages | open |
 | NC-2 | Parcel cells в `areaSlots`; замок C21 план §2.2b (не margin на `PerimeterBarrier`) | open |
-| **CITY-T-1a** | Скелет C22: import/SQL `named_locations` (density, style, barrier, counts, frontage) | **resolved** |
-| **CITY-T-2a** | `allowed` null = каталог (§9.2) — civic flood закрыт **4c** | **resolved** |
 | **CITY-T-2b** | Packing читает `building_templates` по uid реестра мира (building §5.2) | **open** |
 | **CITY-T-2c** | Seed чертежа = `world_uid`+uid города+клетка footprint (city §9.6); leftover frontage/`world_uid` | **partial** |
 | **CITY-T-2d** | Рецепт §1.2 в коде (город → роли → морфология, subjects); leftover **2b** | **partial** |
-| **CITY-T-4e** | `CITY_SIZE_ORDER` / `DISTRICT_TYPE_PREFERENCE` / condition `type` strings → POJO | **resolved** |
 | **CITY-T-5a** / **5g** | Dual persist + ложный skip packing после C23 | **open** |
 
 ### P2 — ближайший polish
@@ -672,7 +666,6 @@ Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 | ID | Действие | Status |
 |---|---|---|
 | MR-1, MR-2, MR-6 | Split cache / rebind / footprint | open |
-| **CITY-T-4** | Смешение + хардкоды после 2d | **resolved** |
 | NC-3, NC-4, **CITY-T-1c** | Barrier contract; стены поселения = C22 инстанс, не эвристика size | open |
 | **NC-10** | leftover `_m` вне hub (горы; ~~гидрология ✅~~ / ~~pack ✅~~ / locals); слайс по кластеру | open |
 | **CITY-T-1d** | Синхрон шапки city TZ / §6.3 / connections §5.1 vs C22 packing | open |
@@ -680,32 +673,23 @@ Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 | DR-1, FM-3 | span_lines; barrier pick | open |
 | **FM-4** | `StructureGeneratorService` 825 / class ~575 — split по фазам; ctx-deref :667; dead stub :824 | open |
 | **CL-3** | Единый `ClimateSpatialSample` / Protocol | open |
-| **CL-4** | `climate_pole_mode` в `poleResolve.py` | **resolved** |
-| **CL-2b** | Admin не merge при active pole | **resolved** |
-| **CL-10, CL-11** | heightmap: pole_field.sample only; public helpers | **resolved** |
-| **CL-12, DR-5** | Shared helpers → `climate/math.py`, `locations.py`, `terrainZ.py` | **resolved** |
 | **TR-2** | Double pole-resolve debug S→CL | **deferred** → snapshot |
-| **MR-7, TR-8** | MapCellService orchestration; non-surface pass extraction | open |
+| **TR-8** | Extract non-surface pass | open |
 | **DR-6, DBG-2** | `terrain_registry_set`; split `debug_settlement.py` | open |
-| ~~**TR-3**~~ | Generation defaults → `worldMapSettings.py` | **resolved** |
 | **TR-6** | Layer upsert matrix | open |
-| **R41-T-13, T-15** | Ravine equal-z на envelope; L=1 vs якорь R36t | **resolved** |
-| **R41-T-20…T-23** | Полиш mill: планировщик / typed report / enum вёдер / SRP vertices+apron | **resolved** |
 
 ### P3 — когда будет время
 
 | ID | Действие | Status |
 |---|---|---|
 | MR-4, FM-2 | Split `streets.py` | open |
-| NC-6..NC-9 | Docs / model fields / validators | open |
+| NC-6..NC-8 | Docs / model fields / validators | open |
 | DR-2, DR-3, DR-4 | API cleanup после Phase 6 | open |
 | DR-8 | `grid_bbox_padding` — третий литерал; fallback мёртв (NOT NULL колонка) | open |
 | **CL-7** | contracts `ClimateChangeEvent`/`ClimateRecalcRequest` ✅; node routing spec ✅; generator impl + node ⬜ |
 | **CL-5, CL-6, CL-8, CL-9** | validator; pole contract; legacy deprecate; CGS split | open |
-| **CL-2a, CL-2c..CL-2e** | tierResolve edge cases (см. § CL) | open / accepted |
+| **CL-2c, CL-2d** | tierResolve edge cases (см. § CL) | open / accepted |
 | **TR-4, TR-5, TR-7** | z-slice full recompute; `generate_minimal`; dual persist API | open |
-| **R41-T-14, T-16** | один `seam[]`; `slope_fits` vs L_min | **resolved** |
-| **R41-T-24** | `z_at` → `z_height_map` (relief heightmap, не T-17) | **resolved** |
 | **DR-7, MAP-1, MAP-2, CL-16** | lazy cell helper; map.py boilerplate; location_uid attribution | open |
 | **CITY-T-3** | Parallel generate **одного** поселения — контракт швов; **owner: мастер** | **open** |
 
@@ -720,24 +704,22 @@ Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 
 | ID | Severity | P | Проблема | Fix | Status |
 |---|---|---|---|---|---|
-| CL-2 | high | — | ~~Global local Voronoi kills pole~~ | `tierResolve.py` | **resolved** |
 | CL-3 | medium | P2 | `PoleClimateSample` vs `SurfaceClimateSample`; tier blend добавляет 3-й путь маппинга | единый spatial sample | open |
-| CL-4 | medium | P2 | ~~`climate_pole_mode` не читается~~ | `PoleMode` + `_should_autoresolve` | **resolved** |
 | CL-5 | medium | P3 | Import validator max 1 `climate_pole`, refs — **отложен** до фиксации JSON-контрактов | validator upsert (+ editor); runtime fallback **не убирать** | **partial** — fallback ✅ |
 | CL-6 | low | P3 | `pole_kind` / `weight` через convention на `NamedLocation` | contract или doc | open |
 | CL-7 | low | P3 | ~~RecalcTrigger stub~~ | contracts ✅; routing в `recalculate_climate` node; generator impl ⬜ | **partial** |
 | CL-8 | low | P3 | Legacy `build_coarse_field` / `build_zone_field` в main path не используются | deprecate / v1 entry | open |
-| CL-2a | low | P3 | ~~`uid_map` в `resolve_tier_sample` не используется~~ | removed param | **resolved** |
-| CL-2b | medium | P2 | ~~Admin anchors мёртвые в merge~~ | `include_admin_fallback=pole_field.is_empty()` | **resolved** |
 | CL-2c | info | P3 | `r` cap `dist_to_2nd/2` **per-cell** — неочевидно из ТЗ | doc / comment in `tierResolve` | open |
 | CL-2d | info | — | Скачок zone/rainfall на `dist = r` (temp smooth, zone hard) | accepted v2.2 compromise; zone blend → v3 | **accepted** |
-| CL-2e | info | P3 | ~~`pole_field.bbox is None` → modifiers игнорируются~~ | `_influence_diagonal` fallback from modifiers | **resolved** |
 
 ### God-object / concentration
 
 | ID | Severity | P | Проблема | Fix | Status |
 |---|---|---|---|---|---|
 | CL-9 | low | P3 | `ClimateGeneratorService` utility god + lazy import cycle с `tierResolve` | pure pole sample; split physics | open |
+
+<details>
+<summary>Закрыто · CL-10–CL-12</summary>
 
 ### Mixed responsibility
 
@@ -752,13 +734,12 @@ Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 |---|---|---|---|---|---|
 | CL-12 | medium | P2 | ~~`_static_anchors`, `_z_to_terrain`, `_world_seed` × файлов~~ | `climate/math.py`, `locations.py`, `terrainZ.py` | **resolved** |
 
+</details>
+
 ### Docs / product sync
 
 | ID | Severity | P | Проблема | Fix | Status |
 |---|---|---|---|---|---|
-| CL-13 | info | — | Tier resolution docs vs code | synced in `tz_climate.md` | **resolved** |
-| CL-14 | info | P3 | ~~Таблица tier-2 lists admin fallback; cell resolve admin off~~ | merge vs resolve в `tz_climate.md` | **resolved** |
-| CL-15 | medium | — | Rainfall = raw zone moisture; Earth freeze hardcoded | `precipitation_liquid` + `precipitation.py` + peak clamp | **resolved** |
 | CL-16 | low | P3 | `cellWeatherPass` `location_uid` from zone sample, not source cell | doc or preserve cell attribution | open |
 | CL-17 | medium | P2 | `SurfaceClimateField` — spec C6 ✅, impl ⬜; optional in **world snapshot** blob (CL-17) | `build_surface_climate_field`; ≠ unified snapshot module | open |
 | CL-18 | medium | P2 | Climate LOD — `ClimateLODPolicy`, zone routing near/medium/far | orchestrator / DAG tick; **Todo** с lazy sim LS-T2/T9 ([`tz_lazy_simulation.md`](./tz_lazy_simulation.md)) | open |
@@ -792,9 +773,12 @@ Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 
 **Fix (2026-06):** `hydrologyLocations.py` — `system_location_type == GEOGRAPHIC_LOCATION_TYPE`; `GeographicSubtype` StrEnum + `from_wire` в `dataModel/locations/enums/`.
 
-**Остаток:** split edges по `HydrologyConnectionType`, полный `HydrologyMasterInput` по ТЗ — HY-S-3; сравнения по `GeographicSubtype.*` в hydrology pipeline — HY-5 P2.
+**Остаток:** split edges по `HydrologyConnectionType`, сравнения по `GeographicSubtype.*` в hydrology pipeline — HY-5 P2.
 
 ---
+
+<details>
+<summary>Закрыто · BUNDLE-1</summary>
 
 ### BUNDLE-1 — `_remap_bundle` growth in `WorldBundleService`
 
@@ -820,6 +804,8 @@ Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 **Связь:** connections import special-case (HY-S-2) — отдельный smell; remap и import order ортогональны.
 
 ---
+
+</details>
 
 ### WP-DELETE-1 — `DELETE /worlds/{uid}` не FK-safe / не atomic
 
@@ -848,9 +834,12 @@ Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 
 ---
 
+<details>
+<summary>Закрыто · HY-S-2 и BUNDLE-2</summary>
+
 ### HY-S-2 — connections import вне `sections` loop
 
-**Severity:** low · **P:** P2 · **Status:** open
+**Severity:** low · **P:** P2 · **Status:** resolved (BUNDLE-2)
 
 `ConnectionGraphService` не реализует `import_from_json(world_uid, data)` как races/locations → `WorldBundleService` держит два if-блока после цикла.
 
@@ -872,6 +861,8 @@ Smoke: `test_climate_*` (11 tests) в `debug_settlement.py`.
 
 **Follow-up (не BUNDLE-2):** fixture/scripts rename `races`→`race_templates`; subgraph location transfer API; ImportResult import sweep (T-29).
 ---
+
+</details>
 
 ### HY-5 — wire enum (JSON ↔ StrEnum, без string literals в коде)
 
@@ -1068,6 +1059,9 @@ Parse на location/edge/policy — не на map cell. Bottleneck — LLM + gri
 
 ---
 
+<details>
+<summary>Закрыто · HY-S-3</summary>
+
 ### HY-S-3 — `HydrologyMasterInput` vs TZ target
 
 **Severity:** low · **P:** P1 · **Status:** **resolved (2026-07, U23)**
@@ -1075,6 +1069,8 @@ Parse на location/edge/policy — не на map cell. Bottleneck — LLM + gri
 Declare geometry: `declared_coastline_segments`, `declared_lake_specs`, `declared_river_edges`, `declared_river_intents` из `loadDeclaredHydrology` — см. `types.py` / `buildHydrologyMasterInput.py`. `connection_graph` в master input — placeholder для roads; hydrology declare **не** из graph.
 
 ---
+
+</details>
 
 ### HY-S-5 — `LoadedConnectionGraph.edges: list[dict]`
 
@@ -1087,6 +1083,9 @@ Nodes typed (`ResolvedConnectionNode`, `types.py:55-64`), edges — `asdict(Conn
 **Fix:** `ResolvedConnectionEdge` frozen dataclass (снять асимметрию с `ResolvedConnectionNode`); или reuse `ConnectionEdge` если generator layer may import DB models (climate pattern).
 
 ---
+
+<details>
+<summary>Закрыто · HY-S-6–HY-S-8</summary>
 
 ### HY-S-6 — `HydrologyBands`: dataclass-дубль POJO + divergent defaults
 
@@ -1188,6 +1187,8 @@ backend не запускался, коммит не создавался.
 
 ---
 
+</details>
+
 ### CONN-1 — rename `connection_nodes.node_type` → `connection_node_type`
 
 **Severity:** low (naming) · **P:** P2 · **Status:** **open** (todo; не HY-5 literals)
@@ -1222,20 +1223,126 @@ backend не запускался, коммит не создавался.
 | ID | Severity | P | Проблема | Status |
 |---|---|---|---|---|
 | HY-GEO-1 | high | P1 | geographic filter doc↔DB notation | **partial** (filter ✅; `GeographicSubtype` in dataModel; hydrology member compares — HY-5) |
-| BUNDLE-1 | medium | P2 | `_remap_bundle` monolith | **resolved** — `bundleRemapService.py` registry |
-| HY-S-2 | low | P2 | connections import special-case | **resolved** (BUNDLE-2 connection handlers) |
-| **BUNDLE-2** | medium | P2 | WorldBundleService → section handlers | **resolved** — handlers + library domains (relief/building/race/perk); see [`tz_world_bundle.md`](./tz_world_bundle.md) |
 | HY-5 | medium | P1 | StrEnum / policy parse (Retrofit 2) | **partial** — dataModel ✅; shims + literals ⬜; JV-0 ⬜ |
 | HY-BATH-1 | medium | P1 | light SEA z = plains; Depression forms TZ | **partial** — HY-12/6: единый BasinSpec/RegionShape + shelf→slope→floor relief pipeline готов, L0 копирует рассчитанное дно, interim stub удалён; дополнительные DepressionSpec/Form/Kind внутри дна остаются будущим расширением |
 | HY-S-4 | low | P2 | `HYDROLOGY_SCHEMA_DEFAULTS` scatter | open |
-| HY-S-3 | medium | P1 | MasterInput stub vs TZ | open |
 | HY-S-5 | low→medium | P2 | edges as dict (`asdict` + `.get` consumers) | open |
-| HY-S-6 | medium | P2 | `HydrologyBands` дубль POJO + divergent clamp defaults | **resolved 2026-10-21** — один POJO, legacy resolver удалён; 68 tests OK |
-| HY-S-7 | medium | P2 | `RiverTypeClassify`: активный runtime-дубль POJO и ручное копирование/fallback | **resolved 2026-10-21** — прямой POJO accessor, 126 tests OK |
-| HY-S-8 | low | P3 | Неиспользуемые autoresolve policy-обёртки поверх существующих POJO | **resolved 2026-10-21** — loader удалён, coverage на POJO/production; 115 tests OK |
 | CONN-1 | low | P2 | `node_type` → `connection_node_type` wire rename | open |
 
 ---
+
+<details>
+<summary>Архив таблиц генераторов · выполненные работы и принятые решения</summary>
+
+| Sub-ID | Severity | Проблема | Fix |
+|---|---|---|---|
+| NC-1b | ~~medium~~ | ~~Product docs § coordinates~~ | ✅ `tz_terrain_generation.md` rework |
+
+| Кластер | Примеры (не исчерпывающий grep) | Целевые имена (черновик) |
+|---|---|---|
+| ~~Гидрология~~ ✅ | `CorridorForm.half_width_m`, `semi_minor_m`, `spine_m`, `apply_declared_meter_river_carves`, `sparse_meter_hydro`, `merge_meter_hydro_for_tile`, `meter_z_overrides`, `ResolvedConnectionNode.x_m/y_m/z_m` | done: `*_fine`, `apply_declared_fine_river_carves`, `sparse_fine_hydro`, `merge_fine_hydro_for_tile`, `fine_z_overrides`, `x_fine/y_fine/z`; ТЗ `tz_terrain_hydrology` U20/U21/C1 → fine-клетки |
+| ~~Pack / parent light~~ ✅ | `ParentLightTile.tile_m`, `light_m`, `light_m_for`, `tile_size_m`, `background_expand_radius_m`, `corridor_half_width_m`, `max_radius_m`, `meter_surface_z`, `MeterGradeSurface`, `sample_step_m` (wire) | done: `tile_macro` / `light_span` (`light_span_for`) / `*_fine`; `fineGradeSurface`; `sample_step_fine` + `AliasChoices` на чтении старых паков |
+
+| Sub-ID | Severity | P | Проблема | Fix |
+|---|---|---|---|---|
+| **CITY-T-1a** | **high** | **P1** | ~~import ignore / нет колонок~~ | **resolved** (C23): `BundleNamedLocation` overlay из `SettlementSkeleton`; колонки `0001`; `city_skeleton_from_settlement` читает поля NL |
+
+| Sub-ID | Severity | P | Status | Проблема | Fix |
+|---|---|---|---|---|---|
+| **CITY-T-2a** | medium | P2 | **resolved** | Контракт §9.2 в коде (`allowed_fill_structure_types`). Civic flood закрыт allow-list на `civic_center` + cache=tokens (**4c**) | — |
+
+| ID | Severity | Где | Проблема | Fix | Status |
+|---|---|---|---|---|---|
+| MR-8 | **high** | `planner/districts.py`, `placement.py`, `tokens.py` | после 2d: слоты+проходы+streets; три алгоритма select; cache≠tokens; walk ролей в district **и** tokens | **[CITY-T-4](#city-t-4--планировщик-после-2d-смешение-и-хардкоды)** | **resolved** |
+| MR-7 | medium | `mapCellService.py` | CRUD/import + `save_terrain_batch` (pole, chunking, gap stats, persist) | `TerrainBatchOrchestrator` или DAG node; service → repo only | **resolved** |
+
+| ID | From → To | Severity | Fix | Status |
+|---|---|---|---|---|
+| LC-6 | terrain → settlement.planner.footprint | medium | removed — terrain uses `coordinates/` only | resolved |
+
+| ID | Severity | Где | Fix | P |
+|---|---|---|---|---|
+| FM-1 | medium | `TerrainGeneratorService` monolith | thin facade → `ClimateOrchestratorService` | resolved |
+| **HY-1** | **high** | Liquid = global `z≤0` overlay; нет carve рек/озёр/морских basin | [HydrologyGeneratorService.apply](../backend/app/application/worldData/generators/hydrology/hydrologyGeneratorService.py) собирает водоёмы и реки. [liquidOverlayPass](../backend/app/application/worldData/generators/assemblers/climateAssembler/passes/liquidOverlayPass.py) проверяет `liquid_candidate` и температуру верхней клетки. | resolved |
+| **TR-1** | **high** | Multi-pass terrain skeleton + climate pass split | ✅ impl 2026-06 — см. [`tz_terrain_generation.md`](./tz_terrain_generation.md) § Impl queue |
+| **HY-6** | medium | Declared coastline flood: осевой `_in_water_strip` не давал воду для N-S берегов; unbounded flood обтекал торцы; берег на bounds молчаливо оставался без воды. **Smoke 2026-10-19** `world_test_004`: x=-1500 на gx=-2 → `coastal_sea cells=5` (только shore), `autoresolve_sea cells=0`. | **Resolved 2026-10-20:** общий `shore/waterSideFootprint.py`: ближайший отрезок (не растровая клетка), единые owning `n(K)`/проекция для seeds, land shore и bounded/unbounded flood; dot-стена, deterministic max-dot tie; `passable` как параметр, footprint → apply carve. Оба warning пишутся в generation log. **35 тестов OK** (HY-6 + hy2/hy5a), compileall/diff-check OK. Smoke после x=-500: light/full HTTP 200, `coastal_sea cells=9`, пять клеток gx=-2 с `water_dist=1` / `deepening_index=1`, ocean-пин на band; warning `water extent 1 <= bands.min 5`. Исходное состояние даёт warning `water_dist=0`. По решению мастера пропуск band в L0 выделен в **HY-10**; HY-7/HY-8/HY-BATH-1 не реализованы. [План и evidence](../.cursor/plans/hy-6-coastline-water-side-done.md). | resolved |
+| **HY-8** | **high** | Legacy вода была paint/flood с безусловной z-записью и заливкой гор. | **Resolved семантика 2026-10-21 в HY-12:** единый placement → relief carve → strict `z < z_water_level` → derived dry shore. `z = level` остаётся сушей. Горы защищены reserved-клетками, bands задают ширину профиля, не z-cap (решение HY-12/3); fill рельеф не меняет. Natural-only не синтезирует океан; уровень принадлежит телу. Legacy writers удалены, unit/coarse/hash-seed приёмка в [HY-12](../.cursor/plans/hy-12-sea-elevation-contract-done.md). Mountain-mask precedence HY-7 и L0 bands HY-10 остаются открыты. | resolved |
+| **HY-11** | **high** | Hydrology обходила `WorldTopology`: planar flood/метрика/центроид и rasterize в wrapped-мире; вода за краем была void. | **Resolved 2026-10-20:** `dataModel/topology/`, unrolled images/метрика/проекция/centroid/canonical frame; declared flood и sea-autoresolve используют домен, rasterize канонизирует выходные клетки. 233 теста OK; compileall/diff-check OK. Smoke `world_test_004`, runtime `1ff7d3a4-a832-4951-ad33-fe9cb314336c`: coastline x=-1500, wrapped; light/full HTTP 200 (10240/25600 L0 cells), render HTTP 200; все пять gx=+2 имеют `water_dist=1`, `deepening_index=1`. Ложного `water_dist=0` нет; `water extent 2 <= bands.min 5` ожидаем. L0 band остаётся HY-10. [Выполненный план](../.cursor/plans/hy-11-topology-domain-geometry-done.md); [HTTP/coarse evidence](../.local/map-render/1ff7d3a4-a832-4951-ad33-fe9cb314336c/hy11-generation-evidence.json). | resolved |
+| **HY-12** | **high** | Legacy declare морей = линия → paint/flood, bbox-edge autoresolve; footprint/kind/уровень на тело отсутствовали. | **Resolved 2026-10-21:** шаги 1–6: общий placement → абсолютный relief basinZ → priority elevation hierarchy/spill/physical union → strict fill `z < z_water_level` → dry shore → river waterline/RiverBedSpec. Legacy body generators, bbox-edge flood, deepening paint-carver и bathymetry stub удалены. Fine river profiles читают один snapshot. Offline production `world_test_004`: 11 water + 10 shore, wrapped-шов/UID/level/reserved mountains и replay подтверждены; synthetic planar/sphere/river и hash-seed replay покрыты. 523 tests OK, compileall/diff-check. [План](../.cursor/plans/hy-12-sea-elevation-contract-done.md), [coarse evidence](../.local/map-render/hy12-coarse/acceptance.json), [render](../.local/map-render/hy12-coarse/coarse.svg). HTTP/L0, HY-7/9/10, дополнительные Depression forms, GEO-1, HY-RIV-1, HY-WF-1 и W/L не закрыты. Review-долг шага 5/6 (2026-10-21): [hy-12-step5-review-debt](../.cursor/plans/hy-12-step5-review-debt-done.md) — контракт `topology=None`, приватный `_channel_depth_step`, shim `generate_rivers`, алиасинг `surface_z` в fine-пути, POJO `with_*`; решения R-1…R-5 приняты 2026-10-21; R-6 принят: default допуска authored mouth — 200 world-fine cells (L2); coarse использует пересчёт того же расстояния. Runtime-fallback — ближайший достижимый водоём с полным WarningError; отсутствие водоёмов/достижимых тел — отдельные отказы. Глубина POJO — default 3 cells. Review-debt шаги 1–2 выполнены: явный WorldTopology без PLANAR-fallback, один resolve на caller; POJO channel_depth_cells=3 с mountain-множителем, riverBedProfile вместо приватного depth-helper; 157 tests OK. Шаг 3 выполнен: accepted-only assembler без shim/bed_specs, атомарный runtime-fallback к ближайшему достижимому телу, полные typed WarningError; mouth_search_radius_fine=200 и прежний cap пути через POJO; 468 tests OK. Шаг 4 выполнен: resolved вода до fine planning, sparse sampling через coordinate hub/topology, общий prepare и полный diagnostic sink, возврат hm.surface_z без alias-контракта; 478 tests OK + финальные 38 tests OK (12 fine tests). Шаг 5 выполнен: with_* сохраняют все поля и повторно валидируют обновления, test-helper требует явный z_min; 117 tests OK. Шаг 6 выполнен: ТЗ/docstring сверены с accepted-only результатом, общим устьем, проходимым SHORE, fallback и fine-метрикой допуска; алгоритмы не менялись. Шаг 7 выполнен 2026-10-22: location/body UID разделены, terminal притоки с typed drainage и защитой от циклов, неверный тип изолирован по объектам, RECEIVER_METADATA возвращается отдельной причиной поиска; исходный reason сохранён. Явная policy/topology, общий runtime gate; 515 tests OK (22 новых round2), compileall/diff-check. Review-debt шаги 1–7 закрыты. | resolved |
+| **TR-1b** | medium | Generator isolation: pole resolve **вне** `TerrainGeneratorService` | **resolved** — `MapCellService` / `map.py`; `pole_field` аргумент |
+| **DBG-1** | medium | `debug_settlement.py` pipeline smoke in-process | **resolved** — HTTP path **2** + `debug_api_helpers.py` |
+| **FM-5** | **high** | ~~`pack/refine/fine/fineTerrainRefineOrchestrator.py` — 382 строки (>300 лимит `class-size-limit`), facade L2 fine-terrain refine~~ | smell размазанной ответственности: scene/path/queued-chunk dispatch + serial prep координация + column drain/persist + grade catalog emit в одном классе | **resolved** 2026-10-26 — split по жизненному циклу: `fineEntryRefineOps.py` (scene/path/schedule, entry-зона), `fineRectRefiner.py` (drain: refine_rect/queued_chunk + relief templates), `fineRefineGradePersist.py` (общий persist); facade удалён, `EntryRefineOrchestrator` принимает оба; выявлен при folder-composition 2026-10-26 | ~~**P1**~~ |
+
+| ID | Severity | P | Проблема | Fix | Status |
+|---|---|---|---|---|---|
+| TR-3 | medium | P2 | ~~Defaults разбросаны: padding, chunk, N_base, z bounds~~ | `World` fields + `terrain/worldMapSettings.py` (`world_z_min/max` fallback −8000…8000) | **resolved** |
+
+| ID | Severity | P | Проблема | Fix | Status |
+|---|---|---|---|---|---|
+| MR-7 | medium | P2 | `MapCellService.save_terrain_batch` / `save_z_slice`: persist layer знает pole, chunking, gap logging | extract `TerrainBatchOrchestrator` (симметрия с `ClimateOrchestratorService`) | **resolved** |
+
+### TR-PAR bootstrap DB (resolved)
+
+| ID | Severity | P | Проблема | Fix | Status |
+|---|---|---|---|---|---|
+| TR-PAR-5 | high | P2 | PRAGMA bulk session на shared connection — concurrent jobs перетирали PRAGMA | `_bootstrap_conn` + `asyncio.Lock`; dual conn foundation | **resolved** — см. [`tz_terrain_generation.md`](./tz_terrain_generation.md) § TR-PAR-5 |
+| TR-PAR-DEBT-1 | medium | P2 | ContextVar ambient conn routing на `db.conn` (TR-PAR-5 v1 interim) | **TR-PAR-6** `BootstrapMapCellWriter` + explicit `conn` on repo bulk methods | **resolved** — см. § TR-PAR-6 |
+| TR-PAR-6 | medium | P2 | Implicit bulk persist contract (repos via magic `db.conn`) | `BootstrapMapCellWriter` port; orchestrator `writer.session()` | **resolved** — [`bootstrapMapCellWriter.py`](../backend/app/application/worldData/bootstrapMapCellWriter.py) |
+
+| ID | Действие | Status |
+|---|---|---|
+| **R41-T-17** | Pack 8 слотов: leftover-only → SLOPE/SHEER + COUPLE; first-wins на слоте | **resolved** |
+| **R41-T-18** | Seed: вёдра Q1 leftover/claimed + Q2 `(z_q1, uid)`; сетка один раз | **resolved** |
+| **R41-T-19** | Снос mill-очереди Q3 (`is_q3_seed`, `q3_s`, `q3_parent`); бок-attach persist оставить | **resolved** |
+| ~~NC-1b~~ | ✅ `tz_terrain_generation.md` rework | resolved |
+| **CITY-T-1a** | Скелет C22: import/SQL `named_locations` (density, style, barrier, counts, frontage) | **resolved** |
+| **CITY-T-2a** | `allowed` null = каталог (§9.2) — civic flood закрыт **4c** | **resolved** |
+| **CITY-T-4e** | `CITY_SIZE_ORDER` / `DISTRICT_TYPE_PREFERENCE` / condition `type` strings → POJO | **resolved** |
+
+| ID | Действие | Status |
+|---|---|---|
+| **CITY-T-4** | Смешение + хардкоды после 2d | **resolved** |
+| **CL-4** | `climate_pole_mode` в `poleResolve.py` | **resolved** |
+| **CL-2b** | Admin не merge при active pole | **resolved** |
+| **CL-10, CL-11** | heightmap: pole_field.sample only; public helpers | **resolved** |
+| **CL-12, DR-5** | Shared helpers → `climate/math.py`, `locations.py`, `terrainZ.py` | **resolved** |
+| ~~**TR-3**~~ | Generation defaults → `worldMapSettings.py` | **resolved** |
+| **R41-T-13, T-15** | Ravine equal-z на envelope; L=1 vs якорь R36t | **resolved** |
+| **R41-T-20…T-23** | Полиш mill: планировщик / typed report / enum вёдер / SRP vertices+apron | **resolved** |
+
+| ID | Действие | Status |
+|---|---|---|
+| **R41-T-14, T-16** | один `seam[]`; `slope_fits` vs L_min | **resolved** |
+| **R41-T-24** | `z_at` → `z_height_map` (relief heightmap, не T-17) | **resolved** |
+
+| ID | Severity | P | Проблема | Fix | Status |
+|---|---|---|---|---|---|
+| CL-2 | high | — | ~~Global local Voronoi kills pole~~ | `tierResolve.py` | **resolved** |
+| CL-4 | medium | P2 | ~~`climate_pole_mode` не читается~~ | `PoleMode` + `_should_autoresolve` | **resolved** |
+| CL-2a | low | P3 | ~~`uid_map` в `resolve_tier_sample` не используется~~ | removed param | **resolved** |
+| CL-2b | medium | P2 | ~~Admin anchors мёртвые в merge~~ | `include_admin_fallback=pole_field.is_empty()` | **resolved** |
+| CL-2e | info | P3 | ~~`pole_field.bbox is None` → modifiers игнорируются~~ | `_influence_diagonal` fallback from modifiers | **resolved** |
+
+| ID | Severity | P | Проблема | Fix | Status |
+|---|---|---|---|---|---|
+| CL-13 | info | — | Tier resolution docs vs code | synced in `tz_climate.md` | **resolved** |
+| CL-14 | info | P3 | ~~Таблица tier-2 lists admin fallback; cell resolve admin off~~ | merge vs resolve в `tz_climate.md` | **resolved** |
+| CL-15 | medium | — | Rainfall = raw zone moisture; Earth freeze hardcoded | `precipitation_liquid` + `precipitation.py` + peak clamp | **resolved** |
+
+| ID | Severity | P | Проблема | Status |
+|---|---|---|---|---|
+| BUNDLE-1 | medium | P2 | `_remap_bundle` monolith | **resolved** — `bundleRemapService.py` registry |
+| HY-S-2 | low | P2 | connections import special-case | **resolved** (BUNDLE-2 connection handlers) |
+| **BUNDLE-2** | medium | P2 | WorldBundleService → section handlers | **resolved** — handlers + library domains (relief/building/race/perk); see [`tz_world_bundle.md`](./tz_world_bundle.md) |
+| HY-S-3 | medium | P1 | MasterInput stub vs TZ | resolved (U23) |
+| HY-S-6 | medium | P2 | `HydrologyBands` дубль POJO + divergent clamp defaults | **resolved 2026-10-21** — один POJO, legacy resolver удалён; 68 tests OK |
+| HY-S-7 | medium | P2 | `RiverTypeClassify`: активный runtime-дубль POJO и ручное копирование/fallback | **resolved 2026-10-21** — прямой POJO accessor, 126 tests OK |
+| HY-S-8 | low | P3 | Неиспользуемые autoresolve policy-обёртки поверх существующих POJO | **resolved 2026-10-21** — loader удалён, coverage на POJO/production; 115 tests OK |
+
+</details>
+
+<details>
+<summary>Закрыто · RELIEF-BAR-1</summary>
 
 ## Relief ↔ barrier — smells registry (RELIEF-BAR)
 
@@ -1244,6 +1351,8 @@ backend не запускался, коммит не создавался.
 | **RELIEF-BAR-1** | medium | **resolved** | P2 | Intent `structure_refs` → light wall via `ribbonFence` + `ribbonBarrierApply` (не в relief). Stamp/obstacle keys ← `WorldTerrainRegistry` (`require_engine_terrain_key` / `canonical_barrier_terrain_keys`), не литералы wall/gate. | [`tz_terrain_relief.md`](./tz_terrain_relief.md) Wave C · [`tz_locations.md`](./tz_locations.md) § barrier registry |
 
 **Не путать:** `earthen_canal` ≠ lined/`structure_refs`; R36n clearance ≠ R36p canal policy; `canal_template_registry` ≠ `barrier_template_registry`.
+
+</details>
 
 ---
 
@@ -1256,6 +1365,9 @@ backend не запускался, коммит не создавался.
 
 **Verdict (god-object):** 500+ LOC **relief generator** god-class нет. Round-1 + round-2 — **resolved**.  
 **Round-3 (2026-08-02):** generators остаются мелкие/typed; долг сместился в (1) JV facades `worldRow` / `worldSlices`, (2) bake multi-concern (`roadShoulderApply`, `RoadContributor`), (3) DRY knobs Mode A vs `ReliefGradeKnobs`, (4) value-fallback мимо POJO. Эталон scalars: `WorldReliefGradeObstacleScalars` (не долг).
+
+<details>
+<summary>Архив RELIEF-T-1–67 и JV-SCALARS · исправления и принятые решения</summary>
 
 ### Registry — round 1 (закрыто / accepted)
 
@@ -1297,7 +1409,7 @@ backend не запускался, коммит не создавался.
 ### Registry — round 3 (SOLID + dataModel audit, 2026-08-02)
 
 Оси: god-object · SRP · DRY · wire keys ≠ dataModel · values ≠ dataModel.  
-IDs **RELIEF-T-28…T-41** — open backlog; resolved не удалять.
+Задачи **RELIEF-T-28…T-41** закрыты.
 
 | ID | Sev | Status | P | Категория | Суть |
 |---|---|---|---|---|---|
@@ -1432,6 +1544,8 @@ IDs **RELIEF-T-28…T-41** — open backlog; resolved не удалять.
 
 ---
 
+</details>
+
 ### Registry — 2026-10-14 (repo review)
 
 | ID | Sev | Status | P | Категория | Суть |
@@ -1455,6 +1569,9 @@ IDs **RELIEF-T-28…T-41** — open backlog; resolved не удалять.
 **Product SoT:** [`tz_terrain_relief.md`](./tz_terrain_relief.md) § Порядок · [`.cursor/plans/relief-dev-plan-done.md`](../.cursor/plans/relief-dev-plan-done.md).  
 **Post-B2/B3 review map:** § [Post-B2/B3 review](#post-b2b3-review-god--dry--srp-2026-08-06) выше.
 
+<details>
+<summary>История волн B–D и GradeFormation</summary>
+
 1. ~~**Wave B1 — Q6** dilate shoulder sample~~ ✅  
 2. ~~**Wave B2/B3 — T-60 / T-56**~~ ✅  
 3. ~~**Wave B4 — B4a T-54 → B4b T-64**~~ ✅  
@@ -1466,8 +1583,15 @@ IDs **RELIEF-T-28…T-41** — open backlog; resolved не удалять.
    ~~**Post-impl (не Wave E):** **R36i-T-4…T-11**~~ ✅ — § [R36i-T post-impl](#r36i-t--gradeformation-apply--post-impl-smells)
    ~~**R36i-T-12**~~ ✅ — write-set `reconcile` (R36j uid ↔ `cell_refs`)
    ~~**R36i-T-13…T-15**~~ ✅ — T-12 leftovers (`of` / drop-log / sorted refs)
+
+</details>
+
 9. **Wave E —** R36s / R36r / R36o / Q4 / R36f/k / UI R30 (later; после GradeFormation apply)
 10. **Parallel eng (не gate waves):** ~~T-33…T-41, T-66~~ ✅; road-facade naming optional; fixtures `*_templates`  
+
+<details>
+<summary>Выполненные параллельные работы</summary>
+
 ~~T-28 / T-29 / T-37~~ ✅ worldRow ← slices + import merge module + runtime merge-policy  
    ~~shared `RoadShoulderIntent`/`grade_road_shoulder_*`~~ ✅ → `RibbonIntent` / `grade_ribbon_segments`  
    ~~**T-31/T-32**~~ ✅  
@@ -1475,6 +1599,9 @@ IDs **RELIEF-T-28…T-41** — open backlog; resolved не удалять.
    ~~**R36i-T-4…T-11**~~ ✅ — GradeFormation post-impl ([§ R36i-T](#r36i-t--gradeformation-apply--post-impl-smells))  
    ~~**R36i-T-12**~~ ✅ — write-set reconcile  
    ~~**R36i-T-13…T-15**~~ ✅ — T-12 leftovers
+
+</details>
+
 11. (optional) rename `MountainSideRecipeMode` wire A–D — breaking + migration
 
 ---
@@ -1537,6 +1664,9 @@ IDs **RELIEF-T-28…T-41** — open backlog; resolved не удалять.
 #### F. Tests, завязанные на L0 ribbon writer
 
 L0 harness deleted (`test_relief_road_shoulder_sample`, `test_relief_bar1`, `test_relief_intent_t54_t64`). Sample coverage → `test_detailed_grade_generate`; compose-order → `test_relief_wave_d`; pure canal → `test_relief_canal_r36pq`.
+
+<details>
+<summary>Закрыто · R36u, R36v, R36w и FineChunkRunner</summary>
 
 ### R36u post-impl smells (R36u-T)
 
@@ -1612,15 +1742,24 @@ L0 harness deleted (`test_relief_road_shoulder_sample`, `test_relief_bar1`, `tes
 
 **Не трогать:** mask carry; DAG; R36w catalog-before-pool; halo = `grid_neighbor` only.
 
+</details>
+
 ### R36i-T — volume z / canal on detailed
 
 **Контекст:** 2026-08-14 apply shipped — [`tz_terrain_relief.md`](./tz_terrain_relief.md) § Post-R36w. Plan: [`.cursor/plans/detailed-grade-volume-canal-done.md`](../.cursor/plans/detailed-grade-volume-canal-done.md).
 
 | ID | Severity | Status | P | Ось | Smell | Target |
 |---|---|---|---|---|---|---|
-| **R36i-T-1** | **high** | **resolved** | P1 | неявный контракт | uid-only; voxels = parent cliff при Grade SLOPE; canal не в apply | **Fix:** `GradeFormation` + `DetailedGradeResult.surface_z`; rect-local heightmap в `compute_rect`; `resolve_seed_canal` → factory; якоря R36t |
 | **R36i-T-2** | medium | **open** | P2 | call site | BAR-1: L0 `paintBarrier` снят; нет detailed fence | **Вне** apply и **вне** C28; later, не silent impl |
 | **R36i-T-3** | low | **split** | P3 | residual | был: System unused + face-graph + L0 ASCII | → **T-3a / T-3b / T-3c** |
+| **R41-T-25** | **high** | **open** | P1 | неявный контракт / consume | нет **алгоритма** полного occupancy 8 слотов; дыры на каскаде; interim `downhill_leftover` или игнор восьмёрки → dump `_` | **Target:** сначала полный fill (COUPLE + leftover каскада); mill без тела×8; узкий skip диагонали прямой W×L — **после** алгоритма, не вместо |
+
+<details>
+<summary>Архив R36i и R41 · исправления и принятые решения</summary>
+
+| ID | Severity | Status | P | Ось | Smell | Target |
+|---|---|---|---|---|---|---|
+| **R36i-T-1** | **high** | **resolved** | P1 | неявный контракт | uid-only; voxels = parent cliff при Grade SLOPE; canal не в apply | **Fix:** `GradeFormation` + `DetailedGradeResult.surface_z`; rect-local heightmap в `compute_rect`; `resolve_seed_canal` → factory; якоря R36t |
 | **R36i-T-3a** | low | **accepted** | P3 | residual | L0 `world-grade` ASCII | PAR-G5 omit; не impl. Dump cleanup later, не архитектура |
 | **R36i-T-3b** | medium | **resolved** | P2 | topology | face-graph union-find; соседние грани с одним `(kind, outward, θ)` — разные instance | **Fix (v1 occupancy, срезан слой 7):** было `stitch_planned_segments` / `plan_grade_for_rects` / `ctx.planned`. Каталог `face_key` живой. Discover SoT — R41 |
 | **R36i-T-3c** | low | **resolved** | P3 | entity | `ReliefGradeSystem` unused (POJO+SQL есть) | **Fix:** слой 6 — `VertexSlotSeam` на `ChunkComputeResult`; `emit_relief_grade_systems` после `merge_grade_instances` (slot intra-chunk; тело 8 на C29; UF этого refine). 1 фронт → нет строки; клетка → Instance. Макро-шов двух bake не impl. SoT [`tz_terrain_relief.md`](./tz_terrain_relief.md) § T-3c на шве чанков |
@@ -1636,7 +1775,6 @@ L0 harness deleted (`test_relief_road_shoulder_sample`, `test_relief_bar1`, `tes
 | **R41-T-10** | low | **resolved** | P3 | DRY | `site_id` / `terrain_key` считаются в facade; `DiscoveredFront` живой (T-2) | **Fix:** `front_bake_identity` + `discovered_front_from` |
 | **R41-T-11** | low | **resolved** | P3 | dataModel / хардкод | `_TRACE_CAP=64`; `site_id` строка; `owner_uid=context.value` | **Fix:** walk cap = envelope max ∩ knobs; site `PackJobUid`; owner omit |
 | **R41-T-12** | low | **resolved** | P3 | leftover | `Coord` alias в types / meter / catalog / halo | **Fix:** `planned` слой 7 ✅; новые модули без `Coord` alias; существующие не склеивали |
-| **R41-T-25** | **high** | **open** | P1 | неявный контракт / consume | нет **алгоритма** полного occupancy 8 слотов; дыры на каскаде; interim `downhill_leftover` или игнор восьмёрки → dump `_` | **Target:** сначала полный fill (COUPLE + leftover каскада); mill без тела×8; узкий skip диагонали прямой W×L — **после** алгоритма, не вместо |
 | **R41-T-17** | **high** | **resolved** | P1 | неявный контракт / consume | sidecar = leftover `rim∪corridor×outward`; same-z вид mill skip без записи; валидатор закрывает `+` из z | **Fix:** `couple_rim_rays` на leftover + 8-halo; merge first-wins; валидатор только pack / нет соседа |
 | **R41-T-18** | **high** | **resolved** | P1 | pipeline / seed | impl: `millBuckets` + цикл `z_top`; приёмка мастера | канон § Две очереди; снос Q3 — **T-19**; полиш — **T-20…T-23** |
 | **R41-T-19** | **high** | **resolved** | P1 | leftover mill | impl: нет `is_q3_seed` / `q3_s` / `q3_parent*`; бок = Q2 + `side_parent` | grep mill пуст; attach бока жив |
@@ -1652,6 +1790,10 @@ L0 harness deleted (`test_relief_road_shoulder_sample`, `test_relief_bar1`, `tes
 
 **Fix order:** **T-25** первым (полный pack occupancy). ~~T-1…T-12~~ ✅. ~~**T-17**~~ ✅ (COUPLE + валидатор не из z — не заменяет T-25). ~~**T-18**~~ ✅. ~~**T-19**~~ ✅. ~~**T-20…T-23**~~ ✅. ~~**T-24**~~ ✅. ~~**T-13…T-16**~~ ✅. T-2 (BAR-1) не блокирует C28. **Не трогать:** Wave E; DAG; mask carry; parent `surface_z` upsample; `refresh_tile_gaps` из worker; voxel-ditch writer без plugin; Volume/`GradeFormation`; склеивать Rim/Front/Seam обратно в один `core.py`; Occupancy v1.
 
+</details>
+
+**Fix order:** **T-25** первым (полный pack occupancy). T-2 (BAR-1) не блокирует C28. **Не трогать:** Wave E; DAG; mask carry; parent `surface_z` upsample; `refresh_tile_gaps` из worker; voxel-ditch writer без plugin; Volume/`GradeFormation`; склеивать Rim/Front/Seam обратно в один `core.py`; Occupancy v1.
+
 **Agent pointer:** [`.cursor/plans/relief-pipeline-v2-done.md`](../.cursor/plans/relief-pipeline-v2-done.md). Очередь SoT [`tz_terrain_relief.md`](./tz_terrain_relief.md) § Осталось — v2 vs L2 volume. Volume не форкать.
 
 ### R41-T — pipeline v2 post-impl smells
@@ -1661,6 +1803,9 @@ L0 harness deleted (`test_relief_road_shoulder_sample`, `test_relief_bar1`, `tes
 **Не долг (сделано правильно):** стадии C39→R42→C41 как классы; `ReliefVertices` / `GradePaintSpec` не persist-POJO; маски с `WorldTerrainMasks`; барьеры с `WorldTerrainRegistry`; knobs через `grade_constrained` / `RibbonGradeDecision`; halo с `ReliefOntologyEnvelopes.canonical_defaults()` (в POJO SoT v1); L2 volume не форк; один fill после paint; DAG/schema не трогали. **T-17 ✅** закрыл leftover-only vs COUPLE и валидатор-из-z — **не** алгоритм полного occupancy (**T-25** open). **Mill T-18/T-19 ✅:** ведра не на `ReliefVertices`; `_seed_one` не копировали на очередь; предикаты посадки/бока не слиты в один `is_seed`; Rim/Front/Seam не склеены. **T-20…T-23 ✅:** цикл `z_top` в `millSchedule`; `DiscoverResult`; enum вёдер.
 
 ---
+
+<details>
+<summary>Закрыто · R41-T-17</summary>
 
 #### R41-T-17 — pack leftover-only vs 8 слотов + COUPLE
 
@@ -1688,6 +1833,8 @@ L0 harness deleted (`test_relief_road_shoulder_sample`, `test_relief_bar1`, `tes
 
 ---
 
+</details>
+
 #### R41-T-25 — алгоритм полного заполнения 8 слотов pack
 
 **Ось:** неявный контракт / consume. **Status:** `open`. **P:** P1. **Severity:** high (критический).
@@ -1712,6 +1859,9 @@ L0 harness deleted (`test_relief_road_shoulder_sample`, `test_relief_bar1`, `tes
 **Target (когда сядем за код):** generate пишет 8 кодов по [`tz_terrain_relief.md`](./tz_terrain_relief.md) § Pack-слот / Правила стрелок (`GradeOctant` 0…7 = поток SLOPE, `SEAM=8`, `SHEER=9`, `COUPLE=10`; не один enum; глифы только dump). θ честный `atan(h/L)`; местность (0, 90); SHEER **[80, 90)**. Новый валидатор читает коды (нет кода = ERROR, не «закрыто из z»). Эталоны ямы / W×L / каскад — в том же ТЗ. `slope_outcome(L=1)` 45° и `downhill_leftover_rim_rays` — не SoT. Locked-файл [`backend/tests/relief/test_relief_r41_t25_locked_cases.py`](../backend/tests/relief/test_relief_r41_t25_locked_cases.py) без правки карт до явной просьбы.
 
 ---
+
+<details>
+<summary>Закрыто · R41-T-2–16 и R41-T-18–24</summary>
 
 #### R41-T-18 — вёдра Q1 / Q2; очереди Q3 нет
 
@@ -2118,6 +2268,11 @@ Classify/`dz` pick смотрят дальний конец полного сл�
 
 ---
 
+</details>
+
+<details>
+<summary>Закрыто · GradeFormation и write-set reconcile</summary>
+
 ### R36i-T — GradeFormation apply — post-impl smells
 
 **Контекст:** 2026-08-15 — ревью apply по осям: god-object · хардкоды · dataModel · смешанная ответственность · DRY. **Не** переоткрывать R36i-T-1 (z+canal+fill работают). **Не** Wave E.
@@ -2205,6 +2360,11 @@ reconcile  → cell_refs(g) := [xy | uid[xy] == g]  (стабильный пор
 
 ---
 
+</details>
+
+<details>
+<summary>Закрыто · PAR-T-1–8</summary>
+
 ## Pack ASCII / L2 grade carry — post-impl smells (PAR-T)
 
 **Контекст:** 2026-08-12 — L2 location grade ASCII shipped ([`tz_pack_ascii_render.md`](./tz_pack_ascii_render.md) **PAR-G7…G10**; plan `grade-detailed-location-render`). Ревью: неявные контракты · dataModel · хардкоды · SRP.
@@ -2219,6 +2379,8 @@ reconcile  → cell_refs(g) := [xy | uid[xy] == g]  (стабильный пор
 | **PAR-T-6** | low | **resolved** | P3 | ответственность | grade legend in ASCII body + dump | **Fix:** body = grid only; dump uses `render_grade_legend()` for `LEVEL_GRADE` |
 | **PAR-T-7** | low | **resolved** | P3 | SRP / typing | `TileSurfaceState` `object` bag | **Fix:** typed `SurfaceHeightmap` + `n_eff` + hydro dict |
 | **PAR-T-8** | low | **resolved** | P3 | SRP | columnFill facing+grade inline | **Fix:** `_surface_carry_attrs` helper |
+
+</details>
 
 **Related (info, не отдельные ID пока):** dangling `system_grade_uid` без проверки SQL Instance; `grade_symbol` невалидный facing → silent sheer; legacy blob omit без schema version bump.
 
@@ -2239,7 +2401,6 @@ reconcile  → cell_refs(g) := [xy | uid[xy] == g]  (стабильный пор
 | ID | Severity | Status | P | Ось | Smell | Target |
 |---|---|---|---|---|---|---|
 | **LIBPACK-T-1** | medium | **open** | P1 | владение | Ownerless write-paths ещё открыты: `relief_template_uid()`, `building_template_uid()`, `upsert_outline(pack_uid=None)` в relief/building libs пишут тела вне членства (тело без членства владельца не имеет, TZ §1.1) | Закрыть/запретить ownerless-paths когда все писатели на `LibraryPackService`; не позднее 5b |
-| **LIBPACK-T-2** | medium | **resolved** | P1 | interim API | `ReliefWorldImportService.import_library_uid_into_world` — копия engine-тела в `legacy` world-пак | ✅ [`libpack-t2-relief-import-instantiate-done.md`](../.cursor/plans/libpack-t2-relief-import-instantiate-done.md): роут `template_uid` → member→pack→`instantiate_pack`; R34 → `ReliefPackAdapter.remap_world_refs` (helper `reliefTerrainSync`, raw-scan); метод удалён; W2-3 разблокирован |
 | **LIBPACK-T-3** | low | **open** | P2 | transitional | `get_by_system_name` на domain repos deprecated: при >1 строке обязан ошибкой — коллизии `system_name` возможны с 4a (контракт шага 2) | Снять с registry-миграцией — **шаг 5b** |
 | **LIBPACK-T-4** | low | **open** | P3 | производительность | `_swap_pointer` O(реестр) на член → `delete_pack` O(members × registry); pointer-write идёт через полный `worlds.update` (normalize+merge всей строки мира) | Принято: реестры умирают в 5b, оптимизировать не нужно |
 | **LIBPACK-T-5** | medium | **open** | P1 | used-member policy | `member_usages` покрывает pins (`library_pins`) + `relief_pick_policy.*.default_template_uid`; refs **внутри тел** (`main_building.structure` и прочие cross-template ссылки) не сканируются — удаление члена может оставить битый ref | Referenced-set — **шаг 4c** (`member_usages` — точка расширения адаптера) |
@@ -2252,6 +2413,15 @@ reconcile  → cell_refs(g) := [xy | uid[xy] == g]  (стабильный пор
 **Agent pointer:** [`.cursor/plans/library-packs-model-done.md`](../.cursor/plans/library-packs-model-done.md) **шаг 4a**; SoT [`tz_template_library_packs.md`](./tz_template_library_packs.md) §0.2/§1.1/§3.
 
 ---
+
+<details>
+<summary>Закрыто · LIBPACK-T-2</summary>
+
+| ID | Severity | Status | P | Ось | Smell | Target |
+|---|---|---|---|---|---|---|
+| **LIBPACK-T-2** | medium | **resolved** | P1 | interim API | `ReliefWorldImportService.import_library_uid_into_world` — копия engine-тела в `legacy` world-пак | ✅ [`libpack-t2-relief-import-instantiate-done.md`](../.cursor/plans/libpack-t2-relief-import-instantiate-done.md): роут `template_uid` → member→pack→`instantiate_pack`; R34 → `ReliefPackAdapter.remap_world_refs` (helper `reliefTerrainSync`, raw-scan); метод удалён; W2-3 разблокирован |
+
+</details>
 
 ## Out of scope (не tech debt этого registry)
 

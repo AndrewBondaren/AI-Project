@@ -12,12 +12,11 @@ from app.application.engine.nodeTypes.baseNode import BaseNode
 from app.application.engine.nodeTypes.compiledNode import CompiledNode
 from app.application.engine.nodeTypes.llmNode import LLMNode
 from app.application.engine.nodeTypes.resumablePythonNode import ResumablePythonNode
-from app.application.engine.nodeTypes.pythonNode import PythonNode
 from app.application.engine.registration.nodeRegistration import NodeRegistration, transaction_only
 from app.application.engine.registration.nodeRegistry import NodeRegistry
 from app.application.engine.runtime.graphs.transactionGraph import validate_transaction_graph
 from app.application.engine.rules.rule import Rule
-from app.application.engine.runtime.dag.executionPlan import ExecutionPlan, LLMGroup
+from app.application.engine.runtime.dag.executionPlan import ExecutionPlan, LLMGroup, build_levels, phase_of
 from app.dataModel.engine.dag.executionPhase import ExecutionPhase
 from app.dataModel.engine.dag.identity import NodeId
 
@@ -81,7 +80,7 @@ class GraphCompiler:
         post: dict[NodeId, CompiledNode[BaseModel, BaseModel, NodeError]] = {}
         buckets: dict[float, dict[NodeId, CompiledNode[BaseModel, BaseModel, NodeError]]] = {}
         for node_id, compiled in roots.items():
-            phase = self._phase(compiled.node)
+            phase = phase_of(compiled.node)
             if phase is ExecutionPhase.PRE_LLM:
                 pre[node_id] = compiled
             elif phase is ExecutionPhase.POST_LLM:
@@ -92,27 +91,19 @@ class GraphCompiler:
         if self._requires_transaction:
             definitions = {key: value for key, value in definitions.items() if key not in self._requires_transaction}
         return ExecutionPlan(
-            pre_llm_levels=self._build_levels(pre),
+            pre_llm_levels=build_levels(pre),
             llm_groups=tuple(
-                LLMGroup(temperature, self._build_levels(buckets[temperature]))
+                LLMGroup(temperature, build_levels(buckets[temperature]))
                 for temperature in sorted(buckets)
             ),
-            post_llm_levels=self._build_levels(post), nodes=definitions,
+            post_llm_levels=build_levels(post), nodes=definitions,
             registrations={node_id: self._registrations[node_id] for node_id in definitions},
             estimated_cost=sum(compiled.node.cost.cpu for compiled in roots.values()), invocation_root=invocation_root,
         )
 
     @staticmethod
-    def _phase(node: BaseNode[BaseModel, BaseModel, NodeError]) -> ExecutionPhase:
-        if isinstance(node, (PythonNode, ResumablePythonNode)):
-            return node.phase
-        if isinstance(node, LLMNode):
-            return ExecutionPhase.LLM
-        raise TypeError(f"node '{node.id}' must be a PythonNode or LLMNode")
-
-    @classmethod
-    def _position(cls, node: BaseNode[BaseModel, BaseModel, NodeError]) -> tuple[int, float]:
-        phase = cls._phase(node)
+    def _position(node: BaseNode[BaseModel, BaseModel, NodeError]) -> tuple[int, float]:
+        phase = phase_of(node)
         return tuple(ExecutionPhase).index(phase), node.temperature if isinstance(node, LLMNode) else 0.0
 
     @classmethod
@@ -143,7 +134,7 @@ class GraphCompiler:
                         f"node '{node_id}' reads producer '{producer}': incompatible Output "
                         f"{actual.__name__}; expected {expected.__name__}"
                     )
-                if cls._phase(node) is ExecutionPhase.LLM and positions[producer] == positions[node_id]:
+                if phase_of(node) is ExecutionPhase.LLM and positions[producer] == positions[node_id]:
                     raise ValueError(f"node '{node_id}' reads producer '{producer}' in the same LLM group")
         combined = TopologicalSorter[NodeId]()
         for node_id, registration in registrations.items():
@@ -187,33 +178,4 @@ class GraphCompiler:
         except CycleError as exc:
             raise ValueError("cycle detected in CALL/dependency graph") from exc
         # deps alone define ordering. reads never add another graph edge.
-        cls._build_levels(nodes)
-
-    @staticmethod
-    def _build_levels(
-        nodes: dict[NodeId, CompiledNode[BaseModel, BaseModel, NodeError]],
-    ) -> tuple[tuple[NodeId, ...], ...]:
-        in_degree = {node_id: 0 for node_id in nodes}
-        dependents: dict[NodeId, list[NodeId]] = {node_id: [] for node_id in nodes}
-        for node_id, compiled in nodes.items():
-            for producer in compiled.node.deps:
-                if producer in nodes:
-                    in_degree[node_id] += 1
-                    dependents[producer].append(node_id)
-        ready: list[NodeId] = [node_id for node_id, degree in in_degree.items() if degree == 0]
-        levels: list[tuple[NodeId, ...]] = []
-        visited = 0
-        while ready:
-            level = tuple(sorted(ready, key=lambda node_id: (-nodes[node_id].node.priority, node_id)))
-            levels.append(level)
-            visited += len(level)
-            ready = []
-            for producer in level:
-                for consumer in dependents[producer]:
-                    in_degree[consumer] -= 1
-                    if in_degree[consumer] == 0:
-                        ready.append(consumer)
-        if visited != len(nodes):
-            remaining = sorted(node_id for node_id, degree in in_degree.items() if degree)
-            raise ValueError(f"cycle detected in DAG among nodes: {remaining}")
-        return tuple(levels)
+        build_levels(nodes)

@@ -6,10 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from app.dataModel.engine.dag.diagnostics import ExecutionDiagnostic
 from app.dataModel.engine.dag.identity import (
-    CallKey, ContractIdValue, ContractVersionValue, ExecutionIdValue, ExecutionIdentity,
+    CallKeyValue, ContractIdValue, ContractVersionValue, ExecutionIdValue, ExecutionIdentity,
     InvocationId, NodeIdValue, PlanInstanceIdValue, PlanRevisionValue,
 )
 from app.dataModel.engine.dag.invocations.inputWait import InteractionOwner, SavedWait
+from app.dataModel.engine.dag.invocations.policy import IDENTITY_REQUIRED_BY_DEFAULT
 from app.dataModel.engine.dag.identity import WaitId
 from app.dataModel.engine.dag.records import DependencyRead, DomainReadEvidence
 from app.dataModel.fields.checkedPath import CheckedPath
@@ -82,7 +83,7 @@ class InvocationRecord(BaseModel):
     plan_instance_id: PlanInstanceIdValue
     caller_invocation_id: InvocationId | None = None
     caller_step: int | None = Field(default=None, ge=0)
-    call_key: CallKey | None = None
+    call_key: CallKeyValue | None = None
     contract_id: ContractIdValue
     version: ContractVersionValue
     input: str | None = None
@@ -148,7 +149,7 @@ class RegisteredContract(BaseModel):
 class InvocationGraph(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     execution_id: ExecutionIdValue
-    identity_required: bool = False
+    identity_required: bool = IDENTITY_REQUIRED_BY_DEFAULT
     revision: PlanRevisionValue
     root: InvocationId
     initial_task: str | None = None
@@ -162,6 +163,24 @@ class InvocationGraph(BaseModel):
     pass_number: int = Field(default=0, ge=0)
     registry: tuple[RegisteredContract, ...]
     records: dict[InvocationId, InvocationRecord]
+
+    def owns(self, record: InvocationRecord) -> bool:
+        return self.records.get(record.invocation_id) is record
+
+    def invalidated(self, instance: PlanInstanceIdValue, reusable: set[InvocationId]) -> set[InvocationId]:
+        local = tuple(r for r in self.records.values() if r.plan_instance_id == instance)
+        pending = {r.invocation_id for r in local if r.invocation_id not in reusable}
+        while True:
+            affected = {r.invocation_id for r in local if any(
+                read.result and read.result.invocation_id in pending for read in r.reads
+            )}
+            if affected.issubset(pending):
+                return pending
+            pending.update(affected)
+
+    def require_capacity(self, limit: int, *, additional: int = 0) -> None:
+        if len(self.records) + additional > limit:
+            raise ValueError("invocation limit exceeded")
 
     def checkpoint_status(self) -> ExecutionCheckpointStatus:
         if self.cancellation is not None:
@@ -181,9 +200,17 @@ class InvocationGraph(BaseModel):
         if self.join_complete(self.records[child.caller_invocation_id]):
             self.waiting_for_input = False
 
+    def accepted_wait(self, record: InvocationRecord) -> SavedWait | None:
+        return next((wait for wait in self.waits.values() if wait.invocation_id == record.invocation_id
+                     and wait.step_index + 1 == record.step_index and wait.accepted is not None), None)
+
+    def call_children(self, caller: InvocationRecord, step: int) -> tuple[InvocationRecord, ...]:
+        return tuple(child for child in self.records.values()
+                     if child.caller_invocation_id == caller.invocation_id and child.caller_step == step)
+
+    def group_complete(self, caller: InvocationRecord, step: int) -> bool:
+        children = self.call_children(caller, step)
+        return bool(children) and all(child.status.is_terminal for child in children)
+
     def join_complete(self, caller: InvocationRecord) -> bool:
-        return caller.status == InvocationStatus.WAITING_CALLS and all(
-            child.status.is_terminal
-            for child in self.records.values()
-            if child.caller_invocation_id == caller.invocation_id and child.caller_step == caller.step_index
-        )
+        return caller.status == InvocationStatus.WAITING_CALLS and self.group_complete(caller, caller.step_index)

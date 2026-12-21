@@ -2452,6 +2452,13 @@ sequenceDiagram
 | ID | Проблема | Целевое решение |
 |---|---|---|
 | **DEBT-1** | patch PK `(x,y,z)` vs multi-`layer_kind` overlay на write | merge-on-upsert по полям (read ✅); PK policy — backlog |
+| **DEBT-10** | `DELETE /worlds/{uid}` — FK fail → HTTP 500; delete не atomic (half-deleted world после partial purge) | ordered purge / CASCADE + transaction; 409 с blockers; см. [`tz_generator_technical_debt.md`](./tz_generator_technical_debt.md) § **WP-DELETE-1** |
+
+<details>
+<summary>Закрыто · WP-FIX-DEBT-2–9</summary>
+
+| ID | Проблема | Целевое решение |
+|---|---|---|
 | **DEBT-2** | `dataModel` → `db.models.MapCell` в `mapCellPatchLayerKind` | ✅ `patchCellContribution.py` |
 | **DEBT-3** | `source_layer` в field-wise merge вводит в заблуждение | ✅ `field_sources` |
 | **DEBT-4** | `has_pack()` не учитывал `worlds.terrain_pack_path` | ✅ `packPresence` + `WorldPackPaths.for_world` (REVIEW-1) |
@@ -2460,7 +2467,8 @@ sequenceDiagram
 | **DEBT-7** | PLAYER_PATH corridor только +X | ✅ `pathHeading.py`; intent/history; без heading — no prefetch |
 | **DEBT-8** | debug routes / `export` мимо facade | ✅ MERGE-9 |
 | **DEBT-9** | pack orchestrators → `api.schemas.ImportResult` | ✅ `PersistResult` |
-| **DEBT-10** | `DELETE /worlds/{uid}` — FK fail → HTTP 500; delete не atomic (half-deleted world после partial purge) | ordered purge / CASCADE + transaction; 409 с blockers; см. [`tz_generator_technical_debt.md`](./tz_generator_technical_debt.md) § **WP-DELETE-1** |
+
+</details>
 
 ---
 

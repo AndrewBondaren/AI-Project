@@ -1,7 +1,7 @@
 """Payload-free execution diagnostics. SoT: tz_engine_node_context §10."""
 
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -51,6 +51,7 @@ class CancellationReason(StrEnum):
 
 type Timestamp = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
 type Index = Annotated[int, Field(strict=True, ge=0)]
+FIRST_LEVEL: Final[Index] = 0
 type OutputRequirement = tuple[NodeIdValue, ContractIdValue, ContractVersionValue, bool]
 
 

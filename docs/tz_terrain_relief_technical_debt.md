@@ -21,17 +21,25 @@ metadata:
 
 | # | ID | Что | Status |
 |---|---|---|---|
-| 1 | **RELIEF-TD-1** | Dump/read на `slots[8]`; persist-путь без `rays[]` | **done** 2026-08-27 |
-| 2 | **RELIEF-TD-2** | Старый валидатор R44 не звать с generate; не закрывать слот из z | **done** 2026-08-27 |
-| 3 | **RELIEF-TD-3** | Порог leftover SHEER 80° и L=1 — именованные SoT-константы, не рядом с envelope 45° | **done** 2026-08-27 |
 | 4 | **RELIEF-TD-4** | Срез leftover-pack / pretty `rays[]` с persist; leftover-хелперы — пока locked-тесты | **partial** 2026-08-27 — pretty `GradeRaySidecar` / Writer-Reader `rays[]` **done**; `downhill` / halo / R44 остаются для locked |
-| 5 | **RELIEF-TD-5** | Pack persist vs T-3c catalog emit — не один бог | **done** 2026-08-27 (`finish` = pack files; emit = runner; SQL upsert = оркестраторы) |
 | 6 | **RELIEF-TD-6** | `WorldMapPackRenderer` сплит raster/pins/omit-grade; `packBakeLog` god-модуль | **partial** — renderer **done** 2026-08-27; `packBakeLog` open |
 | 7 | **RELIEF-TD-7** | `SurfaceSupportCapture` — membership-проверка только для `templates`; остальные registry без world_uid-привязки | **open** ⚠️ требует тщательной проверки 2026-10-29 — см. § RELIEF-TD-7 |
 | 8 | **RELIEF-TD-8** | `SurfaceSupportInput` — `model_copy` не прогоняет after-валидаторы; нет защиты от неканонического copy | **open** ⚠️ требует тщательной проверки 2026-10-29 — см. § RELIEF-TD-8 |
 | 9 | **RELIEF-TD-9** | `hills_authored` — load-bearing зависимость от `model_fields_set` источника; known limitation при canonical round-trip | **open** ⚠️ требует тщательной проверки 2026-10-29 — см. § RELIEF-TD-9 |
 
 ---
+
+<details>
+<summary>Архив · RELIEF-TD-1, 2, 3 и 5</summary>
+
+| # | ID | Что | Status |
+|---|---|---|---|
+| 1 | **RELIEF-TD-1** | Dump/read на `slots[8]`; persist-путь без `rays[]` | **done** 2026-08-27 |
+| 2 | **RELIEF-TD-2** | Старый валидатор R44 не звать с generate; не закрывать слот из z | **done** 2026-08-27 |
+| 3 | **RELIEF-TD-3** | Порог leftover SHEER 80° и L=1 — именованные SoT-константы, не рядом с envelope 45° | **done** 2026-08-27 |
+| 5 | **RELIEF-TD-5** | Pack persist vs T-3c catalog emit — не один бог | **done** 2026-08-27 (`finish` = pack files; emit = runner; SQL upsert = оркестраторы) |
+
+</details>
 
 ## God-object
 
@@ -63,6 +71,9 @@ metadata:
 
 ## Смешивание ответственности
 
+<details>
+<summary>История перехода на slots и разделения ответственности</summary>
+
 ### RELIEF-TD-1 — два контракта pack
 
 | Слой | Старый `GradeRimRay` / `rays[]` | Новый `slots[8]` |
@@ -84,10 +95,16 @@ Bake и dump — `slots[8]`. Старый sidecar без `SCH-GRADE-CELL-SLOTS` 
 | `FineRefineResult.rim_rays` врало | **done** — `mill_rim_rays` |
 | `gradeSlot.py` merge + decode + assert дельт | **done** дельты из `GRID_OUTWARD_DELTA`; decode по членам enum; merge остаётся как у `GradeRimRay` |
 | правила пары в `pack/refine` | **done** — `dataModel` `gradeLeftoverPair`; pack только обход occupancy |
+| `gradeRaySidecar` `indent=2` | **done** — файл и Writer/Reader `rays[]` удалены |
+
+</details>
 
 ---
 
 ## Хардкоды
+
+<details>
+<summary>Исправленные хардкоды</summary>
 
 ### Writer / угол leftover (RELIEF-TD-3) — done
 
@@ -105,15 +122,19 @@ Sidecar heartbeat: `n_cells`. Location flush: `LOCATION_TERRAIN_CHUNK_CX/CY`.
 
 `EXECUTEMANY_BATCH_SIZE` на heartbeat валидатора — общий размер пачки, не второй литерал 5000.
 
+</details>
+
 ### Старый стек (RELIEF-TD-4 partial)
 
 | | |
 |---|---|
 | `gradeRimRay._downhill_leftover_kind` → `slope_outcome` / plains envelope | запрещён для leftover L=1 (нужен `leftover_pair_is_sheer`) |
-| `gradeRaySidecar` `indent=2` | **done** — файл и Writer/Reader `rays[]` удалены |
 | R44 `_slot_closed`: нет соседа в z → слот закрыт | invent шва — **не** generate/persist; живёт для locked (**TD-4**) |
 
 ---
+
+<details>
+<summary>Закрыто · RELIEF-TD-2</summary>
 
 ## RELIEF-TD-2 — R44 не на generate (done 2026-08-27)
 
@@ -125,6 +146,8 @@ Mill [`gradeRimRays.py`](../backend/app/application/worldData/pack/refine/gradeR
 
 R44 invent-from-z (`_slot_closed`) остаётся в `gradeCellRays` до полной срезки leftover-стека (**RELIEF-TD-4** residual).
 
+</details>
+
 ## RELIEF-TD-4 — leftover-pack / pretty `rays[]` (partial 2026-08-27)
 
 **Persist I/O (done):** нет `gradeRaySidecar.py`, нет `GradeRaySidecar`, нет `merge_grade_rays_*` / `read_grade_rays_*`. Bake пишет только `SCH-GRADE-CELL-SLOTS`. Loader без этого `schema_id` → пустой dump (не dual-read `rays[]`).
@@ -133,6 +156,9 @@ R44 invent-from-z (`_slot_closed`) остаётся в `gradeCellRays` до по
 
 Полный срез этих символов — **после** явной правки `test_relief_r41_t25_locked_cases.py` (и `test_grade_rim_pack_and_validate` / `test_grade_ray_dump`).
 
+<details>
+<summary>Закрыто · RELIEF-TD-5</summary>
+
 ## RELIEF-TD-5 — pack persist vs catalog emit (done 2026-08-27)
 
 `FineChunkPersist.finish` — pack files only: location `terrain.zst`, sidecar слотов, manifest. Возвращает unmerged `grade_instances` и `vertex_seams` (следы T-3c).
@@ -140,6 +166,8 @@ R44 invent-from-z (`_slot_closed`) остаётся в `gradeCellRays` до по
 T-3c in-memory emit — [`emit_fine_grade_catalog`](../backend/app/application/worldData/pack/refine/fineGradeCatalog.py) после `finish` в `FineChunkRunner.refine_rects` (`merge_grade_instances` + `emit_relief_grade_systems` + bake log). Контракт оркестраторов `result.grade_systems` тот же.
 
 SQL upsert **не** был в `finish`: `persist_relief_grades` на `PackDetailedBakeOrchestrator` / `FineTerrainRefineOrchestrator` / light pack.
+
+</details>
 
 ## RELIEF-TD-6 — `WorldMapPackRenderer` (>400)
 

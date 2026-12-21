@@ -12,6 +12,7 @@ from app.application.engine.diagnostics.dagLog import emit as emit_diagnostic
 from app.application.engine.diagnostics.executionEvents import ExecutionEvents
 from app.application.engine.contracts.invocation.executionStore import Claim, ExecutionStore, OwnershipConflict, RestoreFailure
 from app.application.engine.contracts.invocation.executionOptions import InvocationOptions
+from app.dataModel.engine.dag.invocations.policy import DEFAULT_LEASE_SECONDS, IDENTITY_REQUIRED_BY_DEFAULT
 from app.application.engine.contracts.invocation.nodeStep import Complete
 from app.application.engine.nodeTypes.resumablePythonNode import ResumablePythonNode
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
@@ -36,7 +37,8 @@ from app.application.engine.runtime.dag.llm.groupCoordinator import LLMGroupCoor
 from app.application.engine.runtime.execution.llmAggregateExecutor import LLMAggregateExecutor
 from app.application.engine.runtime.execution.llm.llmRequest import LLMExecutionOptions, LLMRequest
 from app.dataModel.engine.dag.diagnostics import (
-    CancellationReason, CancellationRequest, CancellationSource, ExecutionDiagnostic, ExecutionEventCode, ExecutionSeverity, Index,
+    CancellationReason, CancellationRequest, CancellationSource, ExecutionDiagnostic, ExecutionEventCode,
+    ExecutionSeverity, FIRST_LEVEL, Index,
 )
 from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.dataModel.engine.dag.executionPhase import ExecutionPhase, PythonExecutionPhase, validate_python_phase
@@ -54,7 +56,7 @@ class _OwnedAggregate(LLMAggregateExecutor):
     async def execute(
         self, plan: ExecutionPlan, group: LLMGroup, identities: tuple[ExecutionIdentity, ...],
         views: Mapping[NodeId, PublishedDAGReadView], request: LLMRequest, *,
-        options: LLMExecutionOptions, pass_number: int = 0, level: int = 0,
+        options: LLMExecutionOptions, pass_number: int = 0, level: int = FIRST_LEVEL,
     ) -> tuple[NodeOutcome[BaseModel, NodeError], ...]:
         await self.owned.save()
         return await self.delegate.execute(plan, group, identities, views, request, options=options,
@@ -81,13 +83,12 @@ class DAGExecutor:
     async def run_invocation(
         self, plan: ExecutionPlan, execution_id: ExecutionId, root: NodeId, revision: PlanRevision,
         store: ExecutionStore, *, owner: str, workers: int, invocation_limit: int,
-        input: BaseModel | None = None, lease_seconds: int = 300,
+        input: BaseModel | None = None, lease_seconds: int = DEFAULT_LEASE_SECONDS,
         prior_outputs: tuple[OutputRecord[BaseModel], ...] = (),
-        identity_required: bool = False,
+        identity_required: bool = IDENTITY_REQUIRED_BY_DEFAULT,
         _coordinator_out: list[tuple[InvocationCoordinator, Claim]] | None = None,
     ) -> InvocationRecord:
-        if workers < 1:
-            raise ValueError("workers must be positive")
+        InvocationOptions(store, workers, invocation_limit, lease_seconds, identity_required=identity_required)
         # Direct callers supply a separate root. Check it before create or claim.
         plan.require_standard(root)
         initial: InvocationCoordinator | None = None
@@ -105,7 +106,7 @@ class DAGExecutor:
             saved = await store.load(execution_id)
             if saved.stop_intent is not None:
                 raise OwnershipConflict("execution is stopping")
-            graph = await CheckpointCodec.restore(saved.blob, plan)
+            graph = await CheckpointCodec.restore(saved.blob, plan, invocation_limit=invocation_limit)
             if graph.identity_required != identity_required:
                 raise RestoreFailure("identity policy differs from checkpoint")
             if identity_required and initial is None and not graph.records[graph.root].status.is_terminal:
@@ -144,7 +145,7 @@ class DAGExecutor:
         active: dict[asyncio.Task[StepEffect], ExecutionIdentity] = {}
         try:
             while not root.status.is_terminal or active:
-                ready = coordinator.ready()[:workers - len(active)]
+                ready = coordinator.ready(clock=self._clock)[:workers - len(active)]
                 if ready:
                     for record in ready:
                         coordinator.begin(record)
@@ -168,7 +169,7 @@ class DAGExecutor:
                 for task in finished:
                     identity = active.pop(task)
                     coordinator.finish(graph.records[identity.invocation_id], identity, task.result())
-                    coordinator.ready()
+                    coordinator.ready(clock=self._clock)
                     await owned.save()
         finally:
             for task in active:
@@ -189,6 +190,7 @@ class DAGExecutor:
         node = plan.nodes[record.node_id].node
         reg = plan.registrations[record.node_id]
         contract = reg.contract
+        level = plan.invocation_levels[record.node_id]
         view = coordinator.view(record)
         prepared = coordinator.payload(record, InvocationSlot.INPUT, contract.input_type) if record.input is not None else None
         admitted: list[BaseModel] = []
@@ -199,7 +201,7 @@ class DAGExecutor:
             admitted.append(value)
 
         if isinstance(node, PythonNode) and reg.executor_cls is not None:
-            outcome = await self._run_node(plan, view, record.identity(), coordinator.graph.pass_number, 0,
+            outcome = await self._run_node(plan, view, record.identity(), coordinator.graph.pass_number, level,
                                            explicit_input=prepared, on_prepared=on_prepared,
                                            apply_error_policy=record.invocation_id == coordinator.graph.root)
             return StepEffect(step=Complete(outcome.output) if outcome.output is not None else None,
@@ -214,6 +216,7 @@ class DAGExecutor:
                      if state is not None else None)
             return await self._runner.run_resumable(resumable, view, record.identity(), reg, prepared, state, event,
                                                     coordinator.graph.pass_number, record.invocation_id == coordinator.graph.root,
+                                                    level=level,
                                                     on_prepared=on_prepared if coordinator.protected is not None else None)
         raise TypeError("unsupported invocation binding")
 
@@ -266,7 +269,7 @@ class DAGExecutor:
             if invalidate_reuse:
                 state.catalog.invalidate_for_reuse(confirmed_domain_revisions or {})
             state.begin_level(())
-            for level, node_ids in enumerate(levels):
+            for level, node_ids in enumerate(levels, FIRST_LEVEL):
                 snapshot = await self._run_level(plan, state, phase, plan_revision, pass_number, level, node_ids, rerun, cancellation, durable)
                 if snapshot.decision != LevelDecision.CONTINUE:
                     return snapshot.decision
@@ -316,7 +319,7 @@ class DAGExecutor:
             if graph.waiting_for_input:
                 return LevelDecision.WAIT_INPUT
             prior = {item.invocation_id: item for item in state.catalog.current_outputs}
-            for level, nodes in enumerate(levels):
+            for level, nodes in enumerate(levels, FIRST_LEVEL):
                 traces: list[ExecutionTrace] = []
                 published: list[ExecutionIdentity] = []
                 reused: list[ExecutionIdentity] = []

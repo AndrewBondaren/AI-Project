@@ -32,7 +32,7 @@ from app.application.engine.runtime.validation.transactionStepIssue import (
 from app.application.engine.validation.validationStatus import ValidationResult
 from app.dataModel.engine.dag.diagnostics import (
     CancellationReason, CancellationSource, ExecutionDiagnostic, ExecutionEventCode,
-    ExecutionSeverity, Index,
+    ExecutionSeverity, FIRST_LEVEL, Index,
 )
 from app.dataModel.engine.dag.executionPhase import ExecutionPhase
 from app.dataModel.engine.dag.identity import ExecutionIdentity
@@ -83,8 +83,9 @@ class NodeRunner:
         identity: ExecutionIdentity, registration: NodeRegistration[BaseModel, BaseModel, NodeError],
         prepared: BaseModel | None, state: BaseModel | None, event: ResumeEvent | None,
         pass_number: int, apply_error_policy: bool,
-        *, on_prepared: Callable[[BaseModel], None] | None = None,
+        *, level: Index = FIRST_LEVEL, on_prepared: Callable[[BaseModel], None] | None = None,
     ) -> StepEffect:
+        TypeAdapter[int](Index).validate_python(level)
         contract = registration.contract
         try:
             registration.require_standard()
@@ -125,7 +126,7 @@ class NodeRunner:
                                       reads=view.dependency_reads, domain_reads=view.domain_reads)
             now = self._clock()
             diagnostic = ExecutionDiagnostic(
-                identity=identity, phase=node.phase, pass_number=pass_number, level=0, timestamp=now,
+                identity=identity, phase=node.phase, pass_number=pass_number, level=level, timestamp=now,
                 completed_at=now, status=NodeStatus.FAILED, code=ExecutionEventCode.NODE_FINISHED,
                 severity=ExecutionSeverity.ERROR, message=failure_type, reads=view.dependency_reads,
             )
@@ -133,7 +134,7 @@ class NodeRunner:
 
     async def run[I: BaseModel, O: BaseModel, E: NodeError](
         self, node: PythonNode[I, O, E], view: PublishedDAGReadView, identity: ExecutionIdentity,
-        registration: NodeRegistration[I, O, E], executor: PythonExecutor, *, pass_number: Index = 0, level: Index = 0,
+        registration: NodeRegistration[I, O, E], executor: PythonExecutor, *, pass_number: Index = 0, level: Index = FIRST_LEVEL,
         explicit_input: I | None = None, apply_error_policy: bool = True,
         on_prepared: Callable[[I], None] | None = None,
     ) -> NodeOutcome[O, E]:

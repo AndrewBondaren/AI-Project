@@ -165,6 +165,9 @@ reuse, сохранение error semantics, runtime/wire, адресные эк
 Production Pack nodes, public lifecycle binding, batch JSON, Source materialized
 read, all-read policy, generator/Physics не проверялись и этим долгом не закрываются.
 
+<details>
+<summary>Закрыто · DAG-TYPING-ERROR-01 и DAG-TYPING-LIVE-01, приёмка Engine F2</summary>
+
 ## DAG-TYPING-ERROR-01 — потеря owning error type в payload helper (P2, CLOSED, 2026-12-13)
 
 Независимая приёмка PASS, см. Engine F2 ниже. Далее описано исходное состояние 2026-12-12.
@@ -290,6 +293,8 @@ checkpoint, контракты нод, существующие модели о�
 Исключены подавления диагностик, обходы через Any или cast, изменения
 Pack, Source, UUID и конфигурации анализатора.
 
+</details>
+
 ## DAG-SNAPSHOT-01 — публичная цепочка apply (OPEN, 2026-12-06)
 
 Зафиксировано по поручению пользователя отдельно от ближайшей миграции generic bounds.
@@ -333,6 +338,9 @@ concrete schema/JSON, binding и terminal persistence/replay.
 OUT: новые public ports из таблицы, новые ноды/workflows, Source/Pack/Cache
 реализация, Stage2/recovery, Engine transport/lifecycle, activation/N5.
 
+<details>
+<summary>Закрыто · DAG-TX-VALUES-01 и DAG-TX-VALUES-02</summary>
+
 ## DAG-TX-VALUES-01
 
 **CLOSED · P1 · Engine. Подмена исхода CALL без терминального POJO.** [План исправления TX-VALUES](../.cursor/plans/dag-engine-value-preservation.md#план-исправления-tx-values) · [обсуждение и повторное ревью](codex://threads/01a293a7-5700-7842-8d8a-6ca8805f56b6).
@@ -354,3 +362,79 @@ OUT: новые public ports из таблицы, новые ноды/workflows,
 **Критерий закрытия.** Повтор принятого dispatch сохраняет первый экземпляр состояния и входов детей до конца живой передачи. Это вывод из [правила повторного dispatch](../.cursor/plans/dag-invocations-bake-admission.md#L32) и [различия живой передачи и восстановления](../.cursor/plans/dag-engine-value-preservation.md#L30). Сохранение Python-идентичности после перезапуска не требуется.
 
 **Проверено локально · независимое ревью PASS.** [Повтор группы](../backend/app/application/engine/runtime/invocations/calls/dispatch.py#L88) проходит сверку и завершается без перезаписи состояния или входов. [Регрессии](../backend/tests/dag_typing/invocations/test_protected_transitions.py#L118) проверяют отклонение чужой ревизии, неизменность checkpoint при конфликте и передачу первого экземпляра в `resume`.
+
+</details>
+
+## DAG-TX-VALUES-03
+
+**OPEN · P1 · Engine. Обычный resume получает результаты незавершённой группы.**
+
+Записи 03–08 основаны на независимом ревью рабочего дерева относительно `75d0bf46`. Пробы выполнены в памяти. Регрессия выявлена в 05, остальные дефекты существовали до правок. Записи 01–02 остаются закрытыми в ранее проверенных границах. Физический режим B, атомарное хранение свидетельств и общая приёмка G0 в этот срез не входят.
+
+По [ТЗ Engine §6.1](tz_engine_node_context.md#L103) родитель получает результаты после завершения всей группы. В checkpoint [Group](../backend/tests/dag_typing/invocations/test_world_calls.py#L155) с тремя запущенными детьми перевели родителя в `READY` и увеличили `step_index` на один. Без `ProtectedValues` [decode](../backend/app/application/engine/runtime/invocations/checkpointCodec.py#L85) пропустил такое состояние. При одном worker [event](../backend/app/application/engine/runtime/invocations/calls/returns.py#L66) выдал три `CallRuntimeFailure`. Тестовый обработчик `resume` вернул `Complete`, и в checkpoint остались родитель `SUCCEEDED` и три ребёнка `READY`.
+
+**Критерий закрытия.** Для родителя в `READY` и `RUNNING` восстановление отклоняет преждевременный переход через `RestoreFailure` до вызова `resume`. Проверить обычный и [защищённый](../backend/app/application/engine/runtime/invocations/protectedValues.py#L172) пути, а также успешное возобновление после последнего настоящего RETURN.
+
+## DAG-TX-VALUES-04
+
+**OPEN · P1 · Engine. Проверка лимита при восстановлении зависит от стадии исполнения.**
+
+Проверка [лимита числа invocation](../.cursor/plans/dag-invocations-bake-admission.md#L49) для уже выделенных записей выполняется при [создании координатора](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L52). [ActiveCheckpoint.resume](../backend/app/application/engine/runtime/invocations/recovery/activeCheckpoint.py#L42) может передать управление в [PassExecution.run](../backend/app/application/engine/runtime/dag/lifecycle/passExecution.py#L55) до этой проверки.
+
+В `MemoryExecutionStore` сохранили четыре записи группы и возобновили исполнение на новом Engine с `invocation_limit=3`. В `WAITING_CALLS` до отказа revision выросла с 3 до 4. На стадии `EFFECTS` [apply_effects](../backend/app/application/engine/runtime/dag/lifecycle/passExecution.py#L125) вызван один раз, revision выросла с 15 до 18, возвращён успех. Отдельно при [прямом run_invocation](../backend/app/application/engine/runtime/dag/dagExecutor.py#L109) для завершённого графа `validate_restored` вызван один раз до отказа по лимиту.
+
+**Критерий закрытия.** При превышении лимита отклонять рабочее восстановление до вызова lifecycle, изменения checkpoint и предметных эффектов. На обеих стадиях и прямом входе проверить неизменность blob и revision, отсутствие вызовов при лимите 3 и штатный проход при лимите 4. Сохранить отдельные правила повторной выдачи готового ответа.
+
+## DAG-TX-VALUES-05
+
+**OPEN · P2 · Engine. Регрессия агрегации ошибок ключа, состояния и входа CALL.**
+
+В [submit](../backend/app/application/engine/runtime/invocations/calls/dispatch.py#L86) отказ [validate_requests](../backend/app/application/engine/contracts/invocation/nodeStep.py#L68) прерывает проверку до [admit_call](../backend/app/application/engine/runtime/invocations/protectedValues.py#L133). В защищённый `finish` передали подкласс `Call` с пропущенным `__post_init__`, объявленной целью `COUNT`, входом `Text` вместо точного `Payload` и неполным `PipelineState`. С ключом `count` получены `STATE/schema_mismatch` и `INPUT/schema_mismatch`. С пустым ключом осталась только ошибка Pydantic `string_too_short`. Дети в обоих случаях не опубликованы.
+
+**Критерий закрытия.** По [правилу агрегации](../.agents/skills/implement-plan/SKILL.md#агрегация-ошибок-валидации) сохранить ошибку ключа и обе независимые типизированные диагностики в стабильном порядке. Проверить коды, адреса и отсутствие публикации для одиночного CALL и группы, включая ошибки разных запросов.
+
+## DAG-TX-VALUES-06
+
+**OPEN · P2 · Engine. Прямой accept пропускает обязательные переходы попытки.**
+
+В обоих режимах [accept](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L279) сразу после `create` без `begin` опубликовал [группу](../backend/app/application/engine/runtime/invocations/calls/dispatch.py#L95). Родитель перешёл в `WAITING_CALLS` с `attempt_counter=0`, три ребёнка доступны через `ready()`, восстановление прошло успешно. В отдельной пробе после штатного dispatch прямой `accept(Complete(...))` завершил ожидающего родителя. Обычный граф восстановился, защищённый обнаружил противоречие лишь после изменения записи. Штатный scheduler вызывает `finish`.
+
+**Критерий закрытия.** Соблюдать [переходы попытки и правила повтора](../.cursor/plans/dag-invocations-bake-admission.md#L30). Оба недопустимых исхода отклонять до изменения графа, свидетельств и живых ссылок. Сохранить идемпотентность повтора уже принятого dispatch.
+
+## DAG-TX-VALUES-07
+
+**OPEN · P2 · Engine. Отделённая запись позволяет изменить свидетельство или получить живой объект.**
+
+После `begin(root)` вызов [encode_slot](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L86) с `root.model_copy()` и `Text(text="foreign")` записал [свидетельство TERMINAL](../backend/app/application/engine/runtime/invocations/protectedValues.py#L239). Настоящий `finish` с `Text(text="correct")` получил `conflicting protected replay`, затем `ready()` получил `missing protected slot`. В отдельной пробе без защиты при `identity_required=True` [payload](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L99) через [LivePayloads.require](../backend/app/application/engine/runtime/invocations/calls/livePayloads.py#L53) вернул исходный объект по копии записи с чужим `execution_id`. Воспроизведено прямыми вызовами координатора. Путь через штатный scheduler не установлен.
+
+**Критерий закрытия.** Проверить [принадлежность и адрес производителя](../.cursor/plans/dag-engine-value-preservation.md#L34) до изменения свидетельств и выдачи живой ссылки. После отклонения чужой записи настоящая попытка завершается с исходными данными. Сохранить штатную проверку временных копий при подготовке группы и записи объявленной ошибки.
+
+## DAG-TX-VALUES-08
+
+**OPEN · P3 · Engine. Нехватка мест для корня и зависимостей делает ProtectedValues непригодным для повтора.**
+
+В [create](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L66) вызов [ProtectedValues.start](../backend/app/application/engine/runtime/invocations/protectedValues.py#L112) предшествует [выделению замыкания зависимостей](../backend/app/application/engine/runtime/invocations/calls/dispatch.py#L33). Для `Transform` с ромбом зависимостей нужны пять записей. При лимите 4 создание завершилось ошибкой `invocation limit exceeded`. Повтор с тем же объектом свидетельств и лимитом 5 получил `protected values require a fresh execution`, хотя первое исполнение не было опубликовано.
+
+**Критерий закрытия.** После отказа из-за недостаточной вместимости повторное создание с тем же объектом свидетельств и точным лимитом проходит успешно. Проверить пять уникальных записей, отсутствие следов частичной регистрации и сохранение запрета повторного старта уже принятого исполнения.
+
+## DAG-TX-VALUES-09
+
+**OPEN · P1 · Engine. Владелец переходов при join и отказе зависимости.** [Правило единственного writer](../.cursor/plans/dag-invocations-bake-admission.md#L55) · [границы оркестратора](../.cursor/rules/class-size-limit.mdc).
+
+[Архитектурное ревью](codex://threads/01a2991a-bcb9-7691-9506-11be25656aec) по [запросу Engine](codex://threads/01a293a7-5700-7842-8d8a-6ca8805f56b6) подтвердило [03](#dag-tx-values-03) на одиночном CALL, [04](#dag-tx-values-04) на прямом входе до отказа по лимиту, [06](#dag-tx-values-06) при первом dispatch и [07](#dag-tx-values-07) на двух execution с одинаковыми локальными адресами и wire. Для 07 проверить также [повторное декодирование в workflow](../backend/app/application/engine/runtime/dag/dagExecutor.py#L303) при отключённой идентичности. Записи 09–10 фиксируют отдельные нарушения границ ответственности в том же рабочем дереве.
+
+[returns.ready](../backend/app/application/engine/runtime/invocations/calls/returns.py#L27) ищет готовые записи, распространяет отказы зависимостей, меняет шаг, попытку и статус, переносит живые ссылки и создаёт диагностику по системным часам. В текущем изменении сюда перенесён переход из `InvocationCoordinator._advance`. Правила изменения адреса теперь разделены с [begin](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L198).
+
+**Критерий закрытия.** Обход графа определяет готовность и причину отказа. Координатор владеет применением перехода вместе с переносом живых ссылок. Формирование диагностики отделено от обхода и использует переданный источник времени. Проверить однократное продвижение шага, сброс `step_attempts`, адрес технической ошибки при отказе зависимости, уровень диагностики и сохранение исходных входов по `is`. Общий инвариант завершения группы CALL из [03](#dag-tx-values-03) проверяется независимо от наличия свидетельств. ProtectedValues подтверждает исходные адреса и варианты RETURN.
+
+**Смежный прежний долг.** [next_pass](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L158) совмещает расчёт транзитивной инвалидации со сбросом записей. [DAGExecutor._run_workflow_phase](../backend/app/application/engine/runtime/dag/dagExecutor.py#L280) совмещает запуск workflow с восстановлением попыток каталога, преобразованием статусов и публикацией O/E. При разделении этих обязанностей проверить неизменность состава повторно используемых результатов, идентичности попыток и порядка публикации.
+
+## DAG-TX-VALUES-10
+
+**OPEN · P1 · Engine. Допуск и публикация CALL распределены между dispatch и координатором.** [Порядок переходов и фиксации](../.cursor/plans/dag-invocations-bake-admission.md#L53).
+
+[submit](../backend/app/application/engine/runtime/invocations/calls/dispatch.py#L77) проверяет декларации и повтор, копирует координатор с общим LivePayloads, вызывает [record_effect](../backend/app/application/engine/runtime/invocations/invocationCoordinator.py#L269) с `retain=False`, вручную переносит семь полей родителя и публикует ссылки. В текущем изменении эта схема распространена на обычный режим. Проверенные отказы посередине группы сохраняют исходный граф.
+
+Связанные проверки допуска приведены в [06](#dag-tx-values-06) и [05](#dag-tx-values-05). На группе с обходом проверок конструктора, неверным состоянием и двумя неверными входами [admit_call](../backend/app/application/engine/runtime/invocations/protectedValues.py#L133) вернул три TransactionStepIssue в порядке STATE, INPUT, INPUT. Два отказа INPUT не различают запросы. При дополнительном пустом ключе новая проверка [validate_requests](../backend/app/application/engine/contracts/invocation/nodeStep.py#L68) в [submit](../backend/app/application/engine/runtime/invocations/calls/dispatch.py#L86) оставила только первую ValidationError. В обоих случаях checkpoint не изменился. При проверке группы различать отказы по типизированному адресу запроса даже при пустом или повторном ключе.
+
+**Критерий закрытия.** Первый dispatch возможен только из действующей попытки. Повтор принятой группы при WAITING_CALLS сохраняет исходные ссылки. Подготовка группы и проверка повтора отделены от единого применения эффекта координатором. При отказе на любом запросе неизменны родитель, дети, диагностика, чтения, свидетельства и живые ссылки. Проверить CALL и CallGroup в обоих режимах при обоих значениях `identity_required`.

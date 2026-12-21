@@ -7,6 +7,9 @@
 проверенная текущая версия исправления идентифицирована в повторном ревью ниже.
 Фиксация техдолга не означает приёмку B или разрешение C/D, 4D2, production wiring.
 
+<details>
+<summary>Закрыто · 4C3-B-REV-1, исправление и повторное ревью</summary>
+
 ## 4C3-B-REV-1 — P2: неполная проверка destinations до holder append
 
 Место: [SqliteArtifactHolders.handoff](../../backend/app/db/repositories/sqlite/artifacts/holderStore.py),
@@ -139,3 +142,5 @@ suite в этом повторном ревью не перезапускалс�
 Код/тесты в этом ревью не менялись; изменены только owning/review-debt документы.
 Сохранена оговорка: IO/cancellation после начала записи требуют rollback внешним
 owner. **B предъявлен на повторную приёмку; C/D, 4D2 и production wiring не начаты.**
+
+</details>

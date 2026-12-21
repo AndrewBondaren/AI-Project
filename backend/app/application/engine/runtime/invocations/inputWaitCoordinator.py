@@ -83,11 +83,11 @@ class InputWaitCoordinator:
 
     @classmethod
     def event(cls, graph: InvocationGraph, plan: ExecutionPlan, record: InvocationRecord) -> InputReceived[BaseModel] | None:
-        for wait in graph.waits.values():
-            if wait.invocation_id == record.invocation_id and wait.step_index + 1 == record.step_index and wait.accepted:
-                contract = cls.contract(graph, plan, wait)
-                return InputReceived(contract, contract.input_type.model_validate_json(wait.accepted.payload))
-        return None
+        wait = graph.accepted_wait(record)
+        if wait is None or wait.accepted is None:
+            return None
+        contract = cls.contract(graph, plan, wait)
+        return InputReceived(contract, contract.input_type.model_validate_json(wait.accepted.payload))
 
     @classmethod
     def validate(cls, graph: InvocationGraph, plan: ExecutionPlan) -> None:

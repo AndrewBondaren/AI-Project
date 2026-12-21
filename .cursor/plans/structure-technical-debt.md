@@ -8,21 +8,9 @@
 
 | # | Проблема | Источник | Размер |
 |---|---|---|---|
-| A1 | **Реализован 2026-10-02:** layout проверяет наружную стену обоих входов, ищет смещения вдоль края, защищает уже размещённые входы; runtime fallback с WARNING, отсутствие периметра → GenerationError | entry-point-pojo §4 п.4 | сдан в working tree |
-| A2 | **Реализован 2026-10-01:** WARNING при явном `perimeter_required: false` + entry_point/back_entry_point; форсинг True сохранён | ТЗ §286, roomFactory | сдан в working tree |
 | A3 | **«no space» варнинги mode_a/mode_b — WARNING**: геометрический fit, не authored-ссылка — оставлены WARNING осознанно; если мастер решит иначе — политика уровней для fit-пропусков | §6.8 scope | вопрос |
 | A4 | **`attach_wall` группы берётся от `group[0]`**: комнаты в одной attach-группе (общий `attach_to`) с разными `attach_wall` — используется значение первой. Легально или нет — решить: либо ERROR на разнобой, либо задокументировать | ревизия §6.6 | вопрос |
 | A5 | **Z-посадка — единый сдвиг**: здание садится на террейн одним `dz` (`map_z`/`ground_z` + `translate_layout(...,0,0,dz)`; clamp только по уклону подхода `clamp_near_z_to_45`). `foundation_depth` униформен по периметру — на склоне внутри footprint здание висит/утопает; conformance к террейну есть только у street-approach, не у самого здания. Нет: per-column подгонки, подпорных стен/цоколя перепада, мульти-якоря по углам footprint | `structureAreaAssembler` (255–285), `foundationBuilder` | средний |
-
-## B. Лестницы / шахты
-
-| # | Проблема | Источник | Размер |
-|---|---|---|---|
-| B1 | **Реализован 2026-10-02:** верхний embedded stop-host сохраняет XY предыдущего stop, вмещает шахту без clip/переноса; нарушение → ERROR с лестницей/from/to/геометрией/причиной + target skip | решение мастера, staircase §2/§11 | сдан в working tree |
-| B2 | **Реализован 2026-10-02:** u_shape facing определяется по max-score наружных floor-ячеек на z_top, до расчёта ширины арок; score=0 сохраняет fallback | staircase §2 сверка S0 | сдан в working tree |
-| B3 | **Реализован 2026-10-02:** building_uid обязателен в make_shaft_placer и вызывающем _place_level_shafts; silent default удалён | §6.11 review | сдан в working tree |
-| B4 | **Реализован 2026-10-02:** has_walls управляет внутренними перегородками маршевых шахт; внешняя оболочка здания сохраняется, открытый периметр получает host-floor без автоматических арок; XY/путь/B1 не меняются. straight/spiral получают общий режим стен, их builders маршей остаются заглушками | cellBuilder, shaftFactory, passage builder | сдан в working tree |
-| B5 | **Реализован 2026-10-03:** единый проход Orientation поворачивает runtime entry_point.wall/back_entry_point.wall, shaft facing/embedded_entry и кардинальный attach_wall в мировой фрейм; frozen EntryPoint копируется, BOTH/ANY и None сохраняются, authored шаблон не мутируется | `structureOrientation.py:45`, ТЗ §9, `orientation-runtime-facing-done.md` | сдан в working tree |
 
 ## C. Проёмы / wall_openings (v2-оси)
 
@@ -33,7 +21,6 @@
 | C3 | **OQ-13/14/15/16**: TopWallZAdjuster (парапет), `display_facing`, `cell_states`, arc-length для круглых | ТЗ §3.10 | v2 |
 | C4 | **Несколько записей `wall_openings`** — v1: `spec[0]` + ERROR «ignored»; семантика распределения по сторонам не определена | §6.7 | вопрос |
 | C5 | **Authored `glass_material` на не-glass элементе** (`arrow_slit`): сейчас применяется как есть — оставить «мастер знает лучше» или substitution+ERROR | §6.7 review | вопрос |
-| C6 | **Реализован 2026-10-02:** геометрия и проверка window_z используют единую доступную высоту min(room.z_height, profile.z_height) | §6.7 review | сдан в working tree |
 
 ## D. Прочее
 
@@ -47,6 +34,25 @@
 - A3/A4 — политика уровней логов для geometric-fit и групповой attach_wall.
 - C4/C5 — семантика multi-spec и authored-glass на не-glass элементах.
 - D1 — унификация или документированная разница формул проёмов.
+
+<details>
+<summary>Архив · A1, A2, B1–B5 и C6</summary>
+
+| # | Проблема | Источник | Размер |
+|---|---|---|---|
+| A1 | **Реализован 2026-10-02:** layout проверяет наружную стену обоих входов, ищет смещения вдоль края, защищает уже размещённые входы; runtime fallback с WARNING, отсутствие периметра → GenerationError | entry-point-pojo §4 п.4 | сдан в working tree |
+| A2 | **Реализован 2026-10-01:** WARNING при явном `perimeter_required: false` + entry_point/back_entry_point; форсинг True сохранён | ТЗ §286, roomFactory | сдан в working tree |
+| B1 | **Реализован 2026-10-02:** верхний embedded stop-host сохраняет XY предыдущего stop, вмещает шахту без clip/переноса; нарушение → ERROR с лестницей/from/to/геометрией/причиной + target skip | решение мастера, staircase §2/§11 | сдан в working tree |
+| B2 | **Реализован 2026-10-02:** u_shape facing определяется по max-score наружных floor-ячеек на z_top, до расчёта ширины арок; score=0 сохраняет fallback | staircase §2 сверка S0 | сдан в working tree |
+| B3 | **Реализован 2026-10-02:** building_uid обязателен в make_shaft_placer и вызывающем _place_level_shafts; silent default удалён | §6.11 review | сдан в working tree |
+| B4 | **Реализован 2026-10-02:** has_walls управляет внутренними перегородками маршевых шахт; внешняя оболочка здания сохраняется, открытый периметр получает host-floor без автоматических арок; XY/путь/B1 не меняются. straight/spiral получают общий режим стен, их builders маршей остаются заглушками | cellBuilder, shaftFactory, passage builder | сдан в working tree |
+| B5 | **Реализован 2026-10-03:** единый проход Orientation поворачивает runtime entry_point.wall/back_entry_point.wall, shaft facing/embedded_entry и кардинальный attach_wall в мировой фрейм; frozen EntryPoint копируется, BOTH/ANY и None сохраняются, authored шаблон не мутируется | `structureOrientation.py:45`, ТЗ §9, `orientation-runtime-facing-done.md` | сдан в working tree |
+| C6 | **Реализован 2026-10-02:** геометрия и проверка window_z используют единую доступную высоту min(room.z_height, profile.z_height) | §6.7 review | сдан в working tree |
+
+</details>
+
+<details>
+<summary>Реализация и проверки закрытых пунктов</summary>
 
 ## Итерация A2 — 2026-10-01
 
@@ -216,3 +222,5 @@ Fingerprint содержит cells/passages без заданного facing; ru
 проверены тестами. Артефакты: `.local/orientation_facing_{before,after}.json`,
 `.local/orientation_facing_tests.log`, `.local/orientation_facing_suite.log`.
 Backend не запускался, коммит не создавался.
+
+</details>

@@ -225,7 +225,7 @@ API. Незавершённые contracts явно отмечены в §6.13 и
 
 ## 2. Проверенное исходное состояние
 
-- [Долг GEO-1](../../docs/tz_generator_technical_debt.md:504): lowest-component
+- [Долг GEO-1](../../docs/tz_generator_technical_debt.md#fat-methods--modules-fm): lowest-component
   synthesis отвергнут; размещение океанского дна принадлежит terrain.
 - [Текущий caller](../../backend/app/application/worldData/generators/terrain/passes/surfaceTerrainContext.py:93):
   base surface → pre-1.4 relief snapshot → water placement → relief → hydro.

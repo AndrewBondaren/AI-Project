@@ -3856,6 +3856,9 @@ Runtime tests не запускались; выполнены read-only hash/sha
 Чужие изменения Time/API-1 сохранены. После согласования source14/storage16
 продолжить только P1-A по прежнему allowlist, не P1-B.
 
+<details>
+<summary>Архив SP-P1-A · SP-P1-DEBT-1 и REV-1–3 закрыты (§15.29)</summary>
+
 ### 15.22. SP-P1-DEBT-1 — смешение source/storage alias closure
 
 Дата: 2026-11-02. Статус: **FIX VERIFIED (§15.23); предъявлен на пользовательскую приёмку**. Исторический implementation blocker P1-A устранён в scope поправки alias attribution.
@@ -4031,6 +4034,8 @@ cutover и P1-B не начинались. Time/API-1 и чужие измене
 При входе в require_source_diagnostics_v1 исходные message и schema_id при значении, отличном от None проверяются на точный тип str. Для path требуется tuple с элементами точного типа str или int. Проверки выполняются до canonical encode и возврата управления вызывающему коду для вычисления fingerprint.
 
 Регрессия test_diagnostic_rejects_enum_in_plain_scalar_fields поочерёдно подставляет PlanDiagnosticDisposition.NOTICE в message, schema_id и path[0] исходного WATER_LEVEL_SPILL / FALLBACK. До исправления все три случая завершились FAIL из-за пропущенного отказа. После исправления каждый вызывает CanonicalEncodingError и сохраняет исходный объект issue и значение поля. Адресный прогон из §15.27 дал **42 теста OK**, включая golden dry/wet. Исправление REV-3 и P1-A предъявлены на пользовательскую приёмку.
+
+</details>
 
 ### 15.29. Пользовательская приёмка SP-P1-A (2026-11-03)
 

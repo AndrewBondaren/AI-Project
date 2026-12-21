@@ -8,7 +8,7 @@
 
 ## Контекст
 
-| Область | Код сейчас | ТЗ |
+| Область | Исходное состояние на июнь 2026 | ТЗ |
 |---|---|---|
 | Climate eager (pole/tier) | ✅ | [`docs/tz_climate.md`](../docs/tz_climate.md) |
 | Surface hydrology | ⬜ 0% | [`docs/tz_terrain_hydrology.md`](../docs/tz_terrain_hydrology.md) |
@@ -108,7 +108,7 @@ P1 surface pass
 | Задача | Выход |
 |---|---|
 | **5a–5c** river planner + procedural | second world with autoresolve ON |
-| **6a–6c** liquidOverlay hydrology mask | no global `z<=0`; HY-1 debt closed |
+| **6a–6c** liquidOverlay hydrology mask | HY-1 закрыт. `liquidOverlayPass` проверяет `liquid_candidate` и температуру верхней клетки. |
 | **7a–7d** full pipeline in `terrainGeneratorService` + `map.py` | smoke checklist |
 
 **Gate:** полный smoke из [hydrology-pre-dag.md § Smoke](./hydrology-pre-dag.md).
@@ -224,7 +224,6 @@ backend/app/application/worldData/generators/assemblers/climateAssembler/passes/
 
 | ID | Фаза |
 |---|---|
-| HY-1 (liquid `z<=0`) | P1 HY-6 |
 | CL-7 | P2 |
 | CL-17 (field cache in blob) | P4 или defer recompute |
 | CL-18 | P5 |

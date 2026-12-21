@@ -76,9 +76,9 @@ flowchart LR
 
 ---
 
-## D HY-1 — foundation ✅ (закрыть HY-1 debt)
+## D HY-1 — foundation ✅
 
-**Deliverable:** `HydrologyGeneratorService` stub + loaders.
+Долг HY-1 закрыт. `HydrologyGeneratorService.apply` собирает водоёмы и реки, а `liquidOverlayPass` использует данные гидрологии. Ниже сохранён исходный план этапа D HY-1.
 
 **Уже есть:**
 
@@ -88,7 +88,7 @@ flowchart LR
 - `dataModel/hydrology/*` — seas, lakes, rivers policies
 - `tests/hydrology/test_hydrology_hy1.py`
 
-**Осталось для «closed»:**
+**Исходный чеклист этапа D HY-1:**
 
 - [ ] `SeaLevelPolicy` — `resolve_z_sea(world) -> 0` v1 (`seaLevelPolicy.py`)
 - [ ] Расширить `HydrologyResult`: mutated `SurfaceHeightmap`, `dirty_bbox`, optional emitted connection DTO lists
@@ -283,7 +283,6 @@ backend/app/application/worldData/generators/terrain/hydrology/
 | LLM geography naming U13 | DAG only |
 | Cave hydrology U12 | Phase B caves |
 | Import validator U22 `type_classify` | JV + HY-4 |
-| Close HY-1 in tech debt | когда `apply` не stub |
 
 ---
 

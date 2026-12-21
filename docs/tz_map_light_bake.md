@@ -1427,15 +1427,22 @@ Climate contributor пишет только `climate_zone_id` — вход дл�
 
 ### Tech debt
 
-- ~~Interim LightLandcoverPolicy / mountain-from-z~~ — удалено.  
-- **Open (blocker):** ~~нет shared MaskDomain materialize~~ — **shipped** (`MaskFootprint` / `run_mask_domain` / Spec→apply) — § **MaskDomain materialize**.  
 - **Mountain plugin:** core ✅ — § **Реализовано vs target**. PassBuilder / topology SoT — [`tz_mountain_architecture.md`](./tz_mountain_architecture.md). Paint follow-ups: ridge noise; kind summit; cap `t`; ущелья / cliff.  
-- ~~**INTERIM Q3-B / Q12 corridor**~~ — closed (FormRaster+SideFill; Range sides).  
-- **Deferred:** ~~forest Spec~~ → § Регионы покрытия (план wilderness); flora gate B для autoresolve; ~~farmland `MaskDomainId`~~ — снято, внутри `LANDCOVER`; settlement Spec pipeline (сейчас pin disk в contributor); **ravine** / standalone **cliff** builders.  
+- **Deferred:** flora gate B для autoresolve, settlement Spec pipeline (сейчас pin disk в contributor), **ravine** / standalone **cliff** builders.
 - **Open (2026-07-17):** coarse **relief_objects_z до hydrology** — § Coarse planning ↔ light compose; без этого procedural lakes/rivers на flat z.  
-- ~~Debt: landcover `tundra` as terrain~~ — **fixed** (cold = climate_zone_id; landcover forest|plains).  
 - **Stub:** flora type refs / FloraGenerator — [`tz_flora.md`](./tz_flora.md).  
 - **Edge:** мир без `locations` → bake fail-closed — § Edge case (не silent empty pack).
+
+<details>
+<summary>Закрытые задачи Light Bake</summary>
+
+- ~~Interim LightLandcoverPolicy / mountain-from-z~~ — удалено.
+- ~~нет shared MaskDomain materialize~~ — **shipped** (`MaskFootprint` / `run_mask_domain` / Spec→apply) — § **MaskDomain materialize**.
+- ~~**INTERIM Q3-B / Q12 corridor**~~ — closed (FormRaster+SideFill; Range sides).
+- Forest Spec перенесён в раздел о регионах покрытия. Для farmland используется `LANDCOVER` без отдельного `MaskDomainId`.
+- ~~Debt: landcover `tundra` as terrain~~ — **fixed** (cold = climate_zone_id; landcover forest|plains).
+
+</details>
 
 ### Hybrid C — MaskDomainId + merge SoT + contributor registry (утверждено 2026-07-17)
 

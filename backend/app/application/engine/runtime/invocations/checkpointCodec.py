@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from app.dataModel.engine.dag.identity import CallKey, InvocationId, invocation_id
 
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
+from app.application.engine.runtime.invocations.calls.join import check_joins
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
 from app.application.engine.runtime.invocations.protectedValues import ProtectedValues, error_variant
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
@@ -31,8 +32,11 @@ class CheckpointCodec:
         return graph.model_dump_json().encode()
 
     @classmethod
-    async def restore(cls, blob: bytes, plan: ExecutionPlan, *, protected: ProtectedValues | None = None) -> InvocationGraph:
+    async def restore(cls, blob: bytes, plan: ExecutionPlan, *, protected: ProtectedValues | None = None,
+                      invocation_limit: int | None = None) -> InvocationGraph:
         graph = cls.decode(blob, plan, protected=protected)
+        if invocation_limit is not None:
+            graph.require_capacity(invocation_limit)
         for record in graph.records.values():
             contract = plan.registrations[record.node_id].contract
             if record.status == InvocationStatus.SUCCEEDED and contract.lifecycle is not None:
@@ -53,6 +57,8 @@ class CheckpointCodec:
                 raise ValueError("missing root invocation")
             if protected is not None:
                 protected.check_graph(graph, restoring=True)
+            else:
+                check_joins(graph)
             dispatches: set[tuple[InvocationId, int, CallKey]] = set()
             for key, record in graph.records.items():
                 try:
@@ -94,11 +100,6 @@ class CheckpointCodec:
                         raise ValueError("undeclared persisted CALL")
                 elif record.call_key is not None or record.caller_step is not None:
                     raise ValueError("partial caller binding")
-                if record.status == InvocationStatus.WAITING_CALLS and not any(
-                    child.caller_invocation_id == key and child.caller_step == record.step_index
-                    for child in graph.records.values()
-                ):
-                    raise ValueError("empty persisted join")
                 dependencies = tuple(graph.records[k] for k in record.dependency_bindings)
                 if not record.accepts_reads(record.reads):
                     raise ValueError("foreign dependency read")

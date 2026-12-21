@@ -1,24 +1,29 @@
 import asyncio
 import unittest
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from typing import cast
 from unittest.mock import AsyncMock, patch
 
 from app.application.engine.contracts.executionBindings import ResolveResult
+from app.application.engine.contracts.invocation.executionOptions import InvocationOptions
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
-from app.application.engine.contracts.invocation.nodeStep import Call, Complete
+from app.application.engine.contracts.invocation.nodeStep import Call, CallGroup, Complete, Dispatch
 from app.application.engine.contracts.invocation.resumeEvent import CallCancelled, CallRuntimeFailure, CallSuccess
 from app.application.engine.runtime.execution.pythonNodeError import PythonNodeError
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
+from app.application.engine.runtime.invocations.memoryExecutionStore import MemoryExecutionStore
 from app.application.engine.runtime.invocations.protectedResponse import ProtectedResponse
 from app.application.engine.runtime.invocations.protectedValues import ProtectedValues
 from app.application.engine.runtime.invocations.stepEffect import StepEffect
-from app.dataModel.engine.dag.identity import CallKey, PlanRevision
+from app.dataModel.engine.dag.identity import CallKey, NodeId, PlanRevision
+from app.dataModel.engine.dag.invocations.policy import IDENTITY_REQUIRED_BY_DEFAULT
 from app.dataModel.engine.dag.invocations.record import InvocationSlot, InvocationStatus
 from tests.dag_typing.fixtures import TestNodeError
 from tests.dag_typing.invocations.test_protected_values import EXECUTION, FORMAT, REVISION, compiled, dispatched
 from tests.dag_typing.invocations.test_world_calls import (
-    TRANSFORM, Count, Group, Payload, Pipeline, Text, Transform, TransformRequest, TransformResult, runtime,
+    TRANSFORM, Count, Group, Left, Merge, Payload, Pipeline, Right, Source, Text, Transform, TransformRequest,
+    TransformResult, runtime,
 )
 
 
@@ -100,6 +105,7 @@ class ProtectedTransitionTests(unittest.IsolatedAsyncioTestCase):
         event = resumed.event(restored.records[restored.root])
         for request in step.requests:
             child = next(r for r in graph.records.values() if r.call_key == request.key)
+            self.assertEqual(child.diagnostics[-1].level, 3)
             self.assertEqual(event.get(request.key, TRANSFORM), CallRuntimeFailure(child.identity()))
 
     async def test_ordinary_call_keeps_checkpoint_on_state_codec_failure(self):
@@ -310,32 +316,223 @@ class ProtectedContinuationTests(unittest.IsolatedAsyncioTestCase):
         coordinator.finish(record, record.identity(), effect)
         self.assertEqual(coordinator.payload(record, InvocationSlot.TERMINAL, TestNodeError), error)
 
-    async def test_direct_group_limit_failure_leaves_no_partial_dispatch(self):
+
+class DispatchBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_prerequisite_retains_each_original_input(self):
+        built = runtime(entry=Group, diamond=True)
+        assert isinstance(built, tuple)
+        _, plan = built
+        for proof in (None, ProtectedValues(EXECUTION, FORMAT)):
+            coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 20, Payload(),
+                                                       True, protected=proof)
+            graph = coordinator.graph
+            parent = graph.records[graph.root]
+            coordinator.begin(parent)
+            step = await Group().start(Payload())
+            coordinator.accept(parent, step)
+            for record in coordinator.ready():
+                coordinator.begin(record)
+                coordinator.finish(record, record.identity(), StepEffect(cancelled=True))
+            self.assertEqual(coordinator.ready(), (parent,))
+            for request in step.requests:
+                child = next(r for r in graph.records.values() if r.call_key == request.key)
+                self.assertIs(child.status, InvocationStatus.FAILED)
+                self.assertIs(coordinator.payload(child, InvocationSlot.INPUT, TransformRequest), request.input)
+
+    def test_detached_record_cannot_move_a_live_address(self):
+        _, plan = compiled()
+        for proof in (None, ProtectedValues(EXECUTION, FORMAT)):
+            original = Payload()
+            coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Pipeline.id, 10, original,
+                                                       True, protected=proof)
+            graph = coordinator.graph
+            root = graph.records[graph.root]
+            with self.assertRaises(RestoreFailure):
+                coordinator.begin(root.model_copy())
+            coordinator.begin(root)
+            with self.assertRaises(RestoreFailure):
+                coordinator.finish(root.model_copy(), root.identity(), StepEffect(cancelled=True))
+            self.assertIs(coordinator.payload(root, InvocationSlot.INPUT, Payload), original)
+            coordinator.finish(root, root.identity(), StepEffect(cancelled=True))
+            self.assertIs(root.status, InvocationStatus.CANCELLED)
+
+    async def test_group_shape_is_checked_before_publication(self):
+        class UncheckedGroup(CallGroup[Payload]):
+            def __post_init__(self) -> None:
+                pass
+
+        class UncheckedRequest(Dispatch):
+            def __post_init__(self) -> None:
+                pass
+
         _, plan = compiled(Group)
-        evidence = ProtectedValues(EXECUTION, FORMAT)
-        coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 2, Payload(),
-                                                   protected=evidence)
+        step = await Group().start(Payload())
+        request = step.requests[0]
+        for evidence in (None, ProtectedValues(EXECUTION, FORMAT)):
+            coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 4, Payload(), protected=evidence)
+            graph = coordinator.graph
+            parent = graph.records[graph.root]
+            coordinator.begin(parent)
+            before = CheckpointCodec.encode(graph)
+            for requests in ((), (request, request)):
+                with self.assertRaisesRegex(ValueError, "distinct keys"):
+                    coordinator.accept(parent, UncheckedGroup(requests, step.state))
+                self.assertEqual(CheckpointCodec.encode(graph), before)
+                self.assertFalse(coordinator.ready())
+            invalid = UncheckedRequest(CallKey(""), request.target, request.input)
+            with self.assertRaises(ValueError):
+                coordinator.accept(parent, UncheckedGroup((invalid,), step.state))
+            self.assertEqual(CheckpointCodec.encode(graph), before)
+            coordinator.accept(parent, step)
+            await CheckpointCodec.restore(CheckpointCodec.encode(graph), plan, protected=evidence)
+
+    async def test_limit_accounts_for_invocations_already_in_checkpoint(self):
+        executor, plan = compiled(Group)
+        coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 4, Payload())
         graph = coordinator.graph
         parent = graph.records[graph.root]
         coordinator.begin(parent)
-        step = await Group().start(Payload())
-        before = CheckpointCodec.encode(graph)
+        coordinator.accept(parent, await Group().start(Payload()))
+        used = len(graph.records)
         with self.assertRaisesRegex(ValueError, "limit"):
-            coordinator.accept(parent, step)
+            coordinator.limit = used - 1
+        self.assertEqual(coordinator.limit, used)
+        store = MemoryExecutionStore()
+        before = CheckpointCodec.encode(graph)
+        await store.create(EXECUTION, before)
+        with patch.object(executor, "_invocation_step", side_effect=AssertionError("unexpected start")) as run:
+            with self.assertRaisesRegex(ValueError, "limit"):
+                await executor.run_invocation(plan, EXECUTION, Group.id, REVISION, store,
+                                              owner="small", workers=1, invocation_limit=used - 1)
+            run.assert_not_called()
+        self.assertEqual((await store.load(EXECUTION)).blob, before)
+        result = await executor.run_invocation(plan, EXECUTION, Group.id, REVISION, store,
+                                               owner="exact", workers=1, invocation_limit=used)
+        self.assertIs(result.status, InvocationStatus.SUCCEEDED)
+
+    async def test_invalid_limit_precedes_claim_and_does_not_consume_proof(self):
+        executor, plan = compiled()
+        store = MemoryExecutionStore()
+        existing = InvocationCoordinator.create(plan, EXECUTION, REVISION, Pipeline.id, 10, Payload())
+        self.assertIs(existing.graph.identity_required, IDENTITY_REQUIRED_BY_DEFAULT)
+        self.assertIs(InvocationOptions(store, 1, 10).identity_required, existing.graph.identity_required)
+        await store.create(EXECUTION, CheckpointCodec.encode(existing.graph))
+        for invalid in (True, False, 0, -1, 1.0, 1.5, float("nan"), float("inf"), "2"):
+            with self.subTest(invalid=invalid), patch.object(store, "load") as load, patch.object(store, "claim") as claim:
+                limit = cast(int, invalid)
+                evidence = ProtectedValues(EXECUTION, FORMAT)
+                with self.assertRaises(ValueError):
+                    InvocationOptions(store, 1, limit)
+                with self.assertRaises(ValueError):
+                    InvocationCoordinator.create(plan, EXECUTION, REVISION, Pipeline.id, limit, None, protected=evidence)
+                with self.assertRaises(ValueError):
+                    InvocationCoordinator(plan, existing.graph, limit)
+                with self.assertRaises(ValueError):
+                    existing.limit = limit
+                self.assertEqual(existing.limit, 10)
+                with self.assertRaises(ValueError):
+                    await executor.run_invocation(plan, EXECUTION, Pipeline.id, REVISION, store,
+                                                  owner="test", workers=1, invocation_limit=limit)
+                load.assert_not_called()
+                claim.assert_not_called()
+                InvocationCoordinator.create(plan, EXECUTION, REVISION, Pipeline.id, 10, None, protected=evidence)
+
+    def test_stale_live_address_rejected_before_attempt(self):
+        _, plan = compiled()
+        original = Payload()
+        coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Pipeline.id, 10, original, True)
+        graph = coordinator.graph
+        root = graph.records[graph.root]
+        root.plan_revision = PlanRevision("other")
+        before = CheckpointCodec.encode(graph)
+        with self.assertRaises(RestoreFailure):
+            coordinator.begin(root)
         self.assertEqual(CheckpointCodec.encode(graph), before)
-        evidence.check_graph(graph)
-        coordinator.limit = 4
-        coordinator.accept(parent, step)
-        accepted = CheckpointCodec.encode(graph)
-        coordinator.accept(parent, step)
-        self.assertEqual(CheckpointCodec.encode(graph), accepted)
-        self.assertEqual(len(coordinator.ready()), 3)
+        root.plan_revision = REVISION
+        coordinator.begin(root)
+        self.assertIs(coordinator.payload(root, InvocationSlot.INPUT, Payload), original)
+
+    async def test_invocation_diagnostics_follow_dependency_levels(self):
+        @dataclass(frozen=True, kw_only=True)
+        class DependentPipeline(Pipeline):
+            deps: tuple[NodeId, ...] = (Merge.id,)
+
+        for entry in (Group, DependentPipeline):
+            built = runtime(entry=entry, diamond=True)
+            assert isinstance(built, tuple)
+            executor, plan = built
+            coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, entry.id, 20, None)
+            graph = coordinator.graph
+            root = graph.records[graph.root]
+            if entry is Group:
+                coordinator.begin(root)
+                coordinator.accept(root, await Group().start(Payload()))
+            else:
+                self.assertEqual(plan.pre_llm_levels[-1], (entry.id,))
+            expected = {Source.id: 0, Left.id: 1, Right.id: 1, Merge.id: 2,
+                        Transform.id if entry is Group else entry.id: 3}
+            seen: set[NodeId] = set()
+            with patch.object(DependentPipeline, "prepare_input", AsyncMock(side_effect=ValueError("refused"))):
+                while ready := coordinator.ready():
+                    for record in ready:
+                        if record is root and entry is Group:
+                            continue
+                        coordinator.begin(record)
+                        effect = await executor._invocation_step(coordinator, record)
+                        diagnostic, = effect.diagnostics
+                        self.assertEqual(diagnostic.level, expected[record.node_id])
+                        seen.add(record.node_id)
+                        coordinator.finish(record, record.identity(), effect)
+                    if root in ready:
+                        break
+            self.assertEqual(seen, set(expected))
+
+    async def test_unfinished_group_cannot_advance_the_caller(self):
+        for status in (InvocationStatus.READY, InvocationStatus.RUNNING):
+            with self.subTest(status=status):
+                coordinator, proof, parent, child, _ = dispatched()
+                self.assertIs(child.status, InvocationStatus.RUNNING)
+                parent.status = status
+                parent.step_index += 1
+                before = CheckpointCodec.encode(coordinator.graph)
+                with self.assertRaises(RestoreFailure):
+                    await CheckpointCodec.restore(before, coordinator.plan, protected=proof)
+                with self.assertRaises(RestoreFailure):
+                    coordinator.ready()
+                with self.assertRaises(RestoreFailure):
+                    coordinator.begin(parent)
+                self.assertEqual(CheckpointCodec.encode(coordinator.graph), before)
+
+    async def test_direct_group_limit_failure_leaves_no_partial_dispatch(self):
+        _, plan = compiled(Group)
+        for live in (False, True):
+            for evidence in (None, ProtectedValues(EXECUTION, FORMAT)):
+                with self.subTest(live=live, protected=evidence is not None):
+                    original = Payload()
+                    coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 2, original,
+                                                               live, protected=evidence)
+                    graph = coordinator.graph
+                    parent = graph.records[graph.root]
+                    coordinator.begin(parent)
+                    step = await Group().start(original)
+                    before = CheckpointCodec.encode(graph)
+                    with self.assertRaisesRegex(ValueError, "limit"):
+                        coordinator.accept(parent, step)
+                    self.assertEqual(CheckpointCodec.encode(graph), before)
+                    self.assertFalse(coordinator.ready())
+                    coordinator.limit = 4
+                    coordinator.accept(parent, step)
+                    accepted = CheckpointCodec.encode(graph)
+                    coordinator.accept(parent, step)
+                    self.assertEqual(CheckpointCodec.encode(graph), accepted)
+                    self.assertEqual(len(coordinator.ready()), 3)
+                    if live:
+                        self.assertIs(coordinator.payload(parent, InvocationSlot.INPUT, Payload), original)
 
     async def test_failed_group_never_publishes_partial_state_and_can_be_retried(self):
         _, plan = compiled(Group)
         for live in (False, True):
-            with self.subTest(live=live):
-                evidence = ProtectedValues(EXECUTION, FORMAT)
+            for evidence in (None, ProtectedValues(EXECUTION, FORMAT)):
                 coordinator = InvocationCoordinator.create(plan, EXECUTION, REVISION, Group.id, 10, None,
                                                            live, protected=evidence)
                 graph = coordinator.graph
@@ -349,15 +546,16 @@ class ProtectedContinuationTests(unittest.IsolatedAsyncioTestCase):
 
                 def lossy(value: TransformRequest, *, round_trip: bool) -> str:
                     observed.append(CheckpointCodec.encode(graph))
+                    if evidence is None and len(observed) == 2:
+                        raise ValueError("codec refused")
                     return encode(value, round_trip=round_trip).replace("cancelled", "changed")
 
                 with patch.object(TransformRequest, "model_dump_json", lossy):
-                    with self.assertRaisesRegex(ValueError, "codec changed"):
+                    with self.assertRaisesRegex(ValueError, "codec refused" if evidence is None else "codec changed"):
                         coordinator.finish(parent, parent.identity(), effect)
                 self.assertEqual(observed, [before, before])
                 self.assertEqual(CheckpointCodec.encode(graph), before)
                 self.assertFalse(coordinator.ready())
-                evidence.check_graph(graph)
                 coordinator.finish(parent, parent.identity(), effect)
                 self.assertIs(parent.status, InvocationStatus.WAITING_CALLS)
                 if live:
