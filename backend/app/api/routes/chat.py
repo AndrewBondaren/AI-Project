@@ -1,27 +1,19 @@
 from typing import Any
-import asyncio
-import json
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.application.chat.chatService import ChatService
-from app.application.chat.session import Session
-from app.application.engine.errors import UserInputError
+from app.api.deps import get_container
+from app.application.cancellation.cancellationRegistry import cancellation_registry
 from app.application.engine.repair.repairMode import RepairMode
+from app.application.events.sseEvents import ErrorEvent
 from app.application.llm.language import Language
 from app.core.appSettings import app_settings
-from app.api.deps import get_container
-from app.application.events.eventBus import init_bus, emit, close_bus
-from app.application.events.sseEvents import ResultEvent, ErrorEvent, CancelledEvent
-from app.application.cancellation.cancellationToken import CancellationToken
-from app.application.cancellation.cancellationRegistry import cancellation_registry
-from app.application.cancellation.snapshotStore import snapshot_store
-from app.application.cancellation.sessionSnapshot import SessionSnapshot
 
 
 router = APIRouter()
+_CHAT_UNAVAILABLE = "Чат временно недоступен."
 
 
 class ChatSettings(BaseModel):
@@ -40,7 +32,8 @@ class ChatRequest(BaseModel):
     message: str
     request_id: str
     resume: bool = False
-    task_type: str | None = None  # если задан — минует INTENT_DETECTION
+    task_type: str | None = None
+
 
 class ChatResponse(BaseModel):
     ok: bool = True
@@ -48,16 +41,15 @@ class ChatResponse(BaseModel):
     error: str | None = None
 
 
-def get_chat_service(container = Depends(get_container)):
-    return container.chat_service()
-
-def get_message_repository(container = Depends(get_container)):
+def get_message_repository(container=Depends(get_container)):
     return container.message_repository()
 
-def get_session_repository(container = Depends(get_container)):
+
+def get_session_repository(container=Depends(get_container)):
     return container.session_repository()
 
-def get_pending_repository(container = Depends(get_container)):
+
+def get_pending_repository(container=Depends(get_container)):
     return container.pending_repository()
 
 
@@ -116,124 +108,23 @@ async def cancel_stream(request_id: str):
 
 
 @router.post("/chat", response_model=ChatResponse)
-async def chat(
-    data: ChatRequest,
-    service: ChatService = Depends(get_chat_service),
-    session_repo=Depends(get_session_repository),
-):
-    game_session = await session_repo.get_by_id(data.session_id)
-    if game_session is None:
+async def chat(data: ChatRequest, session_repo=Depends(get_session_repository)) -> ChatResponse:
+    if await session_repo.get_by_id(data.session_id) is None:
         return ChatResponse(ok=False, error=f"Session '{data.session_id}' not found")
-
-    session = Session(
-        llm_provider=data.llm_provider,
-        model=data.model,
-        session_id=data.session_id,
-        meta={
-            **data.meta,
-            "world_uid": game_session.world_uid,
-            "character_id": game_session.player_character_id,
-        },
-    )
-    try:
-        result = await service.handle_message(session=session, message=data.message, task_type=data.task_type)
-    except UserInputError as e:
-        return ChatResponse(ok=False, error=e.message)
-
-    await session_repo.touch(data.session_id)
-
-    if isinstance(result, dict) and result.get("ok") is False:
-        return ChatResponse(ok=False, error=result.get("error"), response=result)
-
-    return ChatResponse(ok=True, response=result)
+    return ChatResponse(ok=False, error=_CHAT_UNAVAILABLE)
 
 
 @router.post("/chat/stream")
-async def chat_stream(
-    data: ChatRequest,
-    service: ChatService = Depends(get_chat_service),
-    session_repo=Depends(get_session_repository),
-    pending_repo=Depends(get_pending_repository),
-):
-    game_session = await session_repo.get_by_id(data.session_id)
-    if game_session is None:
-        async def _error_gen():
-            yield f"data: {ErrorEvent(message=f'Session {data.session_id!r} not found').model_dump_json()}\n\n"
-        return StreamingResponse(
-            _error_gen(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+async def chat_stream(data: ChatRequest, session_repo=Depends(get_session_repository)):
+    message = _CHAT_UNAVAILABLE
+    if await session_repo.get_by_id(data.session_id) is None:
+        message = f"Session {data.session_id!r} not found"
 
-    session = Session(
-        llm_provider=data.llm_provider,
-        model=data.model,
-        session_id=data.session_id,
-        meta={
-            **data.meta,
-            "world_uid": game_session.world_uid,
-            "character_id": game_session.player_character_id,
-        },
-    )
-
-    # Resolve snapshot for resume / clear for new request
-    if data.resume:
-        snapshot = snapshot_store.load(data.session_id)
-        if snapshot is None:
-            pending = await pending_repo.get(data.session_id)
-            if pending and pending.snapshot:
-                snapshot = SessionSnapshot(**json.loads(pending.snapshot))
-        # no snapshot found → run fresh, not an error
-    else:
-        snapshot_store.delete(data.session_id)
-        snapshot = None
-
-    token = CancellationToken(request_id=data.request_id)
-    cancellation_registry.register(token)
-
-    queue = init_bus()
-
-    async def run_pipeline():
-        try:
-            result = await service.handle_message(
-                session=session,
-                message=data.message,
-                cancel_token=token,
-                snapshot=snapshot,
-                task_type=data.task_type,
-            )
-            if isinstance(result, dict) and result.get("ok") is False:
-                await emit(ErrorEvent(message=result.get("error", "Unknown error")))
-            else:
-                snapshot_store.delete(data.session_id)
-                await session_repo.touch(data.session_id)
-                await emit(ResultEvent(response=result))
-        except asyncio.CancelledError:
-            await emit(CancelledEvent(session_id=data.session_id, request_id=data.request_id))
-        except UserInputError as e:
-            await emit(ErrorEvent(message=e.message))
-        except Exception as e:
-            await emit(ErrorEvent(message=str(e)))
-        finally:
-            cancellation_registry.remove(data.request_id)
-            await close_bus()
-
-    async def event_generator():
-        task = asyncio.create_task(run_pipeline())
-        try:
-            while True:
-                event = await queue.get()
-                if event is None:  # sentinel — pipeline finished
-                    break
-                yield f"data: {event.model_dump_json()}\n\n"
-        finally:
-            await task  # surface any unhandled exceptions
+    async def error_event():
+        yield f"data: {ErrorEvent(message=message).model_dump_json()}\n\n"
 
     return StreamingResponse(
-        event_generator(),
+        error_event(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

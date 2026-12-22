@@ -19,7 +19,7 @@
 
 | Путь | Что установлено |
 |---|---|
-| Текущее подключение приложения | [Контейнер](../../backend/app/core/container/engine.py#L204) создаёт LLMExecutionEngine. Его [порядок исполнения](../../docs/tz_engine_flow.md#L31) отличается от типизированного runtime. |
+| Текущее подключение приложения | Старые `LLMExecutionEngine` и `DAGExecutor` [удалены](dag-legacy-inventory.md#L5). Типизированное исполнение чата пока не подключено. |
 | Типизированный runtime | [DAGEngine](../../backend/app/application/engine/runtime/dagEngine.py#L36) связывает admission, pass, recovery и interaction. [DAGExecutor.run_python_phase](../../backend/app/application/engine/runtime/dag/dagExecutor.py#L227) разделяет обычные уровни и маршрут с invocation_root. Предмет G0 — маршрут вызовов. |
 | Принятые операции | [Time](../../backend/app/composition/snapshotTime/nodeBinding.py#L20) уже объявляет цели CALL. [WorldSnapshotService.apply](../../backend/app/application/worldSnapshot/service/worldSnapshotService.py#L60) удерживает физическую запись внутри одной операции. Эти маршруты сохраняются. |
 

@@ -286,7 +286,7 @@ character_custom_fields (
 
 Прежний эскиз с `@register_node` и `NodeContextRegistry` снят.
 Такого реестра в backend нет. Пустое поле `context_fields` удалено из
-[деклараций и регистрации старого чата](../.cursor/plans/dag-legacy-inventory.md#L92).
+[деклараций и регистрации старого чата](../.cursor/plans/dag-legacy-inventory.md#L77).
 
 [Сборщик чата](../backend/app/application/engine/prompt/llmGroupPayloadBuilder.py#L41)
 читает готовые результаты зависимостей по `node.deps`.
@@ -1053,9 +1053,9 @@ scene_participants (
 
 ## Архитектура нод пайплайна
 
-### Выбор задачи в действующем чате
+### Выбор задачи в прежнем чате
 
-[ChatService.handle_message](../backend/app/application/chat/chatService.py#L25) принимает явный `task_type`. По умолчанию он выбирает `INTENT_DETECTION`. У [IntentDetectionNode](../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L27) объявлена зависимость `context_snap_gatherer`. Обе ноды попадают в один запрос LLM, поэтому порядок уровней сам по себе не даёт готового результата первой ноды для второй.
+`ChatService.handle_message` удалён. Ранее он выбирал явный `task_type` или `INTENT_DETECTION`. У [IntentDetectionNode](../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L27) осталась зависимость `context_snap_gatherer`. Сейчас [чат](../backend/app/api/routes/chat.py#L111) не запускает эти ноды.
 
 **Исторический эскиз контекста.** Схема ниже описывает ранний вариант. Определений `LocalSceneShortContextNode` и `CombatContextNode` в backend нет. Для разработки сверяться с [картой ролей GEN](../.cursor/plans/gen-dag-node-dependency.md) и [правилами LLM-групп](tz_engine_node_context.md#L259).
 
@@ -1071,7 +1071,7 @@ IntentDetectionNode (deps: [])
 
 В эскизе контекст сцены опционален. При холодном старте достаточно сообщения пользователя.
 
-**Действующий путь** разобран в [реестре legacy](../.cursor/plans/dag-legacy-inventory.md#L349).
+**Статус отключения** приведён в [реестре legacy](../.cursor/plans/dag-legacy-inventory.md#L5).
 **Далее до раздела «Ключевые правила» приведены сценарии эскиза.**
 
 **Создание персонажа:** пользователь указывает семантически ("хочу создать персонажа") → `IntentDetectionNode` детектирует intent и запускает соответствующий pipeline. Отдельный режим не нужен. Пошаговый creation wizard — TODO.

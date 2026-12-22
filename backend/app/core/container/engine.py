@@ -1,12 +1,8 @@
-"""Engine wiring: rules, graphs, prompt, validation/repair, execution."""
+"""Rules and DSL services. Legacy factories below no longer execute chat requests."""
 
-from app.application.engine.dag.dagExecutor import DAGExecutor
-from app.application.engine.llmExecutionEngine import LLMExecutionEngine
 from app.application.engine.responseResolver import ResponseResolver
-from app.application.engine.graphs.graphCompiler import GraphCompiler
 from app.application.engine.execution.pythonNodeExecutor import PythonNodeExecutor
 from app.application.engine.execution.llmAggregateExecutor import LLMAggregateExecutor
-from app.application.engine.execution.nodeRunner import NodeRunner
 from app.application.engine.prompt.dslRegistry import DSLRegistry
 from app.application.engine.prompt.dslResolver import DSLResolver
 from app.application.engine.prompt.llmGroupPayloadBuilder import LLMGroupPayloadBuilder
@@ -25,22 +21,17 @@ from app.application.engine.rules.taskRuleHandler import TaskRuleHandler
 # Импорт нод = их регистрация в NODE_REGISTRY
 import app.application.engine.nodes  # noqa: F401
 
-from app.application.cancellation.snapshotStore import snapshot_store
-
 
 class EngineWiring:
-    """DSL/LLM execution engine wiring: rules → graph → executors."""
+    """Shared dependencies and remaining legacy factories."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._rule_handler_registry = None
         self._rule_compiler = None
         self._rule_engine = None
-        self._graph_compiler = None
-        self._node_runner = None
         self._python_node_executor = None
         self._llm_aggregate_executor = None
-        self._dag_executor = None
         self._dsl_registry = None
         self._dsl_resolver = None
         self._payload_builder = None
@@ -48,7 +39,6 @@ class EngineWiring:
         self._llm_validator = None
         self._repair_orchestrator = None
         self._repair_patch_applier = None
-        self._llm_engine = None
         self._response_resolver = None
 
     # =====================================================
@@ -75,21 +65,6 @@ class EngineWiring:
         return self._rule_engine
 
     # =====================================================
-    # GRAPH
-    # =====================================================
-
-    # LEGACY [чат] llm_engine → GraphCompiler.precompile по глобальному NODE_REGISTRY.
-    def graph_compiler(self):
-        if self._graph_compiler is None:
-            compiler = GraphCompiler(
-                rule_engine=self.rule_engine(),
-                rule_compiler=self.rule_compiler()
-            )
-            compiler.precompile()
-            self._graph_compiler = compiler
-        return self._graph_compiler
-
-    # =====================================================
     # PROMPT
     # =====================================================
 
@@ -105,7 +80,7 @@ class EngineWiring:
             )
         return self._dsl_resolver
 
-    # LEGACY [чат] llm_aggregate_executor и repair_orchestrator → LLMGroupPayloadBuilder.
+    # LEGACY [вне чата] llm_aggregate_executor и repair_orchestrator → LLMGroupPayloadBuilder.
     def payload_builder(self):
         if self._payload_builder is None:
             self._payload_builder = LLMGroupPayloadBuilder(
@@ -117,13 +92,13 @@ class EngineWiring:
     # VALIDATION
     # =====================================================
 
-    # LEGACY [чат] node_runner и llm_validator → NodeValidator с доступом к старому state.
+    # LEGACY [вне чата] llm_validator → NodeValidator с доступом к старому state.
     def node_validator(self):
         if self._node_validator is None:
             self._node_validator = NodeValidator()
         return self._node_validator
 
-    # LEGACY [чат] llm_aggregate_executor и repair_orchestrator → LLMValidator.
+    # LEGACY [вне чата] llm_aggregate_executor и repair_orchestrator → LLMValidator.
     def llm_validator(self):
         if self._llm_validator is None:
             self._llm_validator = LLMValidator(
@@ -136,13 +111,13 @@ class EngineWiring:
     # REPAIR
     # =====================================================
 
-    # LEGACY [чат] llm_engine → RepairPatchApplier для pending_patches.
+    # LEGACY [вне чата] RepairPatchApplier для pending_patches.
     def repair_patch_applier(self):
         if self._repair_patch_applier is None:
             self._repair_patch_applier = RepairPatchApplier()
         return self._repair_patch_applier
 
-    # LEGACY [чат] llm_aggregate_executor → RepairOrchestrator с RepairBuilder и DSLFailureProjector.
+    # LEGACY [вне чата] llm_aggregate_executor → RepairOrchestrator с RepairBuilder и DSLFailureProjector.
     def repair_orchestrator(self):
         if self._repair_orchestrator is None:
             self._repair_orchestrator = RepairOrchestrator(
@@ -159,13 +134,13 @@ class EngineWiring:
     # EXECUTION
     # =====================================================
 
-    # LEGACY [чат] executors → PythonNodeExecutor для старых декораторов.
+    # LEGACY [вне чата] executors → PythonNodeExecutor для старых декораторов.
     def python_node_executor(self):
         if self._python_node_executor is None:
             self._python_node_executor = PythonNodeExecutor()
         return self._python_node_executor
 
-    # LEGACY [чат] dag_executor → LLMAggregateExecutor для LLMGroup.
+    # LEGACY [вне чата] LLMAggregateExecutor для LLMGroup.
     def llm_aggregate_executor(self):
         if self._llm_aggregate_executor is None:
             self._llm_aggregate_executor = LLMAggregateExecutor(
@@ -178,24 +153,7 @@ class EngineWiring:
             )
         return self._llm_aggregate_executor
 
-    # LEGACY [чат] dag_executor → NodeRunner с глобальным NODE_REGISTRY.
-    def node_runner(self):
-        if self._node_runner is None:
-            self._node_runner = NodeRunner(
-                node_validator=self.node_validator()
-            )
-        return self._node_runner
-
-    # LEGACY [чат] llm_engine → engine.dag.dagExecutor.DAGExecutor для старого плана.
-    def dag_executor(self):
-        if self._dag_executor is None:
-            self._dag_executor = DAGExecutor(
-                node_runner=self.node_runner(),
-                llm_aggregate_executor=self.llm_aggregate_executor()
-            )
-        return self._dag_executor
-
-    # LEGACY [чат] llm_engine → LLMExecutionEngine._build_context → NodeRunner.run.
+    # LEGACY [вне чата] Реестр исполнителей Python для прежних деклараций.
     def executors(self) -> dict:
         return {
             PythonNodeExecutor: self.python_node_executor(),
@@ -205,33 +163,8 @@ class EngineWiring:
     # ENGINE
     # =====================================================
 
-    # LEGACY [чат] llm_engine → ResponseResolver с таблицей _OUTPUT_NODE.
+    # LEGACY [вне чата] ResponseResolver с таблицей _OUTPUT_NODE.
     def response_resolver(self):
         if self._response_resolver is None:
             self._response_resolver = ResponseResolver()
         return self._response_resolver
-
-    # LEGACY [чат] SessionWiring.chat_service → LLMExecutionEngine для POST /chat и /chat/stream.
-    def llm_engine(self):
-        if self._llm_engine is None:
-            self._llm_engine = LLMExecutionEngine(
-                dag_executor=self.dag_executor(),
-                graph_compiler=self.graph_compiler(),
-                repair_patch_applier=self.repair_patch_applier(),
-                executors=self.executors(),
-                snapshot_store=snapshot_store,
-                response_resolver=self.response_resolver(),
-                repositories={
-                    "scene_repo":                  self.scene_repository(),
-                    "location_repo":               self.location_repository(),
-                    "player_repo":                 self.player_repository(),
-                    "npc_repo":                    self.npc_repository(),
-                    "world_repo":                  self.world_repository(),
-                    "state_repo":                  self.state_repository(),
-                    "map_cell_repo":               self.map_cell_repository(),
-                    "map_cell_service":            self.map_cell_service(),
-                    "connection_persist_service":  self.connection_persist_service(),
-                    "settlement_persist_service":  self.settlement_persist_service(),
-                },
-            )
-        return self._llm_engine

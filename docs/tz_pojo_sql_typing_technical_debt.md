@@ -1037,9 +1037,9 @@ LLMTaskType динамически строится как нетехничес�
 | INV-0748 | [NodeContract.retry_policy](</E:/AI Project/backend/app/application/engine/contracts/nodeContract.py:72>) | Callable[[E, int], bool] \| None | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
 | INV-0749 | [NodeContract.error_policy](</E:/AI Project/backend/app/application/engine/contracts/nodeContract.py:73>) | Callable[[E], 'GateSignal \| None'] \| None | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
 | INV-0750 | [OutputRef.output_type](</E:/AI Project/backend/app/application/engine/contracts/outputRef.py:21>) | type[O] | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
-| INV-0751 | [ExecutionLevelSnapshot.phase](</E:/AI Project/backend/app/application/engine/dag/executionLevelSnapshot.py:12>) | str | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
-| INV-0752 | [ExecutionLevelSnapshot.node_status](</E:/AI Project/backend/app/application/engine/dag/executionLevelSnapshot.py:16>) | dict[str, str] | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
-| INV-0753 | [ExecutionTrace.status](</E:/AI Project/backend/app/application/engine/dag/executionTrace.py:17>) | str | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
+| INV-0751 | `ExecutionLevelSnapshot.phase` | str | REMOVED | Удалено вместе со старым модулем B2-L14 |
+| INV-0752 | `ExecutionLevelSnapshot.node_status` | dict[str, str] | REMOVED | Удалено вместе со старым модулем B2-L14 |
+| INV-0753 | `ExecutionTrace.status` | str | REMOVED | Удалено вместе со старым модулем B2-L13 |
 | INV-0754 | [ReplanDiagnostic.next_task_type](</E:/AI Project/backend/app/application/engine/diagnostics/events.py:13>) | TaskType | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
 | INV-0755 | [ReplanDiagnostic.replan_reason](</E:/AI Project/backend/app/application/engine/diagnostics/events.py:14>) | str \| None | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
 | INV-0756 | [LifecycleDiagnostic.severity](</E:/AI Project/backend/app/application/engine/diagnostics/events.py:29>) | ExecutionSeverity | OPEN | Индивидуальная semantic producer/consumer trace не завершена |

@@ -76,25 +76,25 @@
 | [DAGContext](../backend/app/application/engine/runtime/dag/context/dagContext.py) и [InvocationGraph](../backend/app/dataModel/engine/dag/invocations/record.py) | Каталог актуальных результатов и состояние вызовов. RT-01 касается согласованности решения о повторном использовании. |
 | [Барьер планировщика](../backend/app/application/engine/runtime/dag/workflow/scheduling/barrier.py) и [решение уровня](../backend/app/application/engine/runtime/dag/executionLevelSnapshot.py#L22) | Допуск задач и итог уровня уже используют общее правило `decide_python_level`. |
 
-## Legacy — подключённый маршрут чата
+## Legacy — старый проход чата удалён
 
-[Контейнер приложения](../backend/app/core/container/engine.py#L180) собирает старый `DAGExecutor` и `LLMExecutionEngine` для [ChatService](../backend/app/application/chat/chatService.py#L28). Сценарии ниже относятся к этому маршруту и его реестру нод. [Описание legacy flow](tz_engine_flow.md#L10) фиксирует историческое поведение.
+`ChatService`, `LLMExecutionEngine` и прежний `DAGExecutor` удалены. [Состояние маршрутов](../.cursor/plans/dag-legacy-inventory.md#L5) проверяется отдельно. LEG-01 и LEG-02 описывают снятый путь. LEG-03 относится к сохранившимся декларациям.
 
 ### LEG-01
 
-**OPEN · P1 · Статус ноды и событие SSE расходятся**
+**ИСТОРИЯ · P1 · Статус ноды и событие SSE расходятся**
 
-[NodeRunner.run](../backend/app/application/engine/execution/nodeRunner.py#L153) записывает `failed` и возвращает `None` при обработанной ошибке. [DAGExecutor._run_level](../backend/app/application/engine/dag/dagExecutor.py#L106) считает признаком ошибки только `isinstance(result, Exception)` после `gather(return_exceptions=True)`. И `None`, и `asyncio.CancelledError` попадают в ветвь `done`.
+Удалённый `NodeRunner.run` записывал `failed` и возвращал `None` при обработанной ошибке. Удалённый `DAGExecutor._run_level` считал признаком ошибки только `isinstance(result, Exception)` после `gather(return_exceptions=True)`. И `None`, и `asyncio.CancelledError` попадали в ветвь `done`.
 
-**Воспроизведение.** Вызвать старый исполнитель с реальным `NodeRunner`, очередью событий и подставным Python-исполнителем для `check_scene`. Успех дал `success / done`, исключение `RuntimeError` — `failed / done`. При отмене дочерней задачи получено `running / done`, затем запустилась нода следующего уровня.
+**Воспроизведение до удаления.** Проверили старый исполнитель с реальным `NodeRunner`, очередью событий и подставным Python-исполнителем для `check_scene`. Успех дал `success / done`, исключение `RuntimeError` — `failed / done`. При отмене дочерней задачи получено `running / done`, затем запустилась нода следующего уровня.
 
 **Критерий закрытия.** Статус, событие и решение о продолжении согласованы. Ошибка не выдаётся за успех. Отмена доходит до владельца исполнения и исключает запуск следующего уровня.
 
 ### LEG-02
 
-**OPEN · P2 · Двойная запись результата LLM**
+**ИСТОРИЯ · P2 · Двойная запись результата LLM**
 
-[LLMAggregateExecutor](../backend/app/application/engine/execution/llmAggregateExecutor.py#L146) обновляет `node_results` и `node_status`, затем тот же результат остаётся в `pending_patches`. [После проходов](../backend/app/application/engine/llmExecutionEngine.py#L56) [RepairPatchApplier](../backend/app/application/engine/repair/repairPatchApplier.py#L35) повторяет обе записи, очищает ошибки и дополняет порядок исполнения. Повтор подтверждён чтением кода. Потеря данных не установлена.
+[LLMAggregateExecutor](../backend/app/application/engine/execution/llmAggregateExecutor.py#L146) обновляет `node_results` и `node_status`, затем тот же результат остаётся в `pending_patches`. До удаления `LLMExecutionEngine.run` после проходов [RepairPatchApplier](../backend/app/application/engine/repair/repairPatchApplier.py#L35) повторял обе записи, очищал ошибки и дополнял порядок исполнения. Повтор подтверждён чтением кода. Потеря данных не установлена.
 
 **Критерий закрытия.** Для одного успешного результата остаётся одна публикация. Проверить доступность результата следующим нодам, очистку ошибок и порядок исполнения с repair и без него.
 
@@ -108,4 +108,4 @@
 
 ### Параллельные модули на время миграции
 
-В `engine/dag` и `engine/runtime/dag` существуют одноимённые `executionPlan.py`, `dagExecutor.py`, `executionState.py`, `executionTrace.py` и `executionLevelSnapshot.py`. Их замены перечислены в [B2-L10…B2-L14](../.cursor/plans/dag-typing-1.md#L242). Остальные пары, включая компилятор, реестры и исполнители, учитываются в том же реестре B2. Вывод старой ветки зависит от переключения потребителей и проверки оставшихся обращений. Эти пары не входят в число пяти проблем выше.
+Старые модули `engine/dag`, компилятор и `NodeRunner` удалены. Их типизированные реализации в `engine/runtime` сохранены. Оставшиеся пары, включая реестры и исполнители, перечислены в [реестре B2](../.cursor/plans/dag-typing-1.md#L229). Эти пары не входят в число пяти проблем выше.

@@ -201,6 +201,15 @@ print(json.dumps([name for name in sys.modules if name == 'app.application.engin
 """)
         self.assertEqual(loaded, [])
 
+    def test_container_no_longer_exposes_legacy_graph_execution(self):
+        factories = self.subprocess_json("""
+import json
+from app.core.container import Container
+retired = ("graph_compiler", "node_runner", "dag_executor", "llm_engine", "chat_service")
+print(json.dumps([name for name in retired if hasattr(Container, name)]))
+""")
+        self.assertEqual(factories, [])
+
     def test_production_bootstrap_preserves_baseline_registration_ids(self):
         ids = self.subprocess_json("""
 import json

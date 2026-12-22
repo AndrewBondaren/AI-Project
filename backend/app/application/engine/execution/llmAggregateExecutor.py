@@ -18,7 +18,7 @@ from app.application.engine.validation.nodeValidationError import NodeValidation
 from app.application.engine.validation.validationStatus import ValidationResult
 
 
-# LEGACY [чат, вне DAGEngine] EngineWiring.llm_aggregate_executor → DAGExecutor.execute для температурной группы.
+# LEGACY [вне чата] Фабрика EngineWiring.llm_aggregate_executor сохранена. Вызов из L11 удалён.
 class LLMAggregateExecutor:
     """
     Выполняет одну LLM temperature-группу как единый агрегированный вызов.
@@ -40,7 +40,7 @@ class LLMAggregateExecutor:
         self.repair_orchestrator = repair_orchestrator
         self.router = router
 
-    # LEGACY [чат] DAGExecutor.execute → client.chat → проверка группы → node_results и pending_patches.
+    # LEGACY [вне чата] При прямом вызове → client.chat → проверка группы → node_results и pending_patches.
     async def execute(self, llm_group, plan, state, context):
 
         node_ids = [nid for level in llm_group.levels for nid in level]

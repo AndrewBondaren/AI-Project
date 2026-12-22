@@ -46,7 +46,6 @@ ROUTES: tuple[LogRoute, ...] = (
     _route(LogConsumer.RELIEF_RAYS, LogSink.RELIEF_RAYS, generation=True),
     _route(LogConsumer.RUNTIME_ENGINE, LogSink.CORE_RUNTIME, generation=False),
     _route(LogConsumer.RUNTIME_LLM_AGGREGATE_EXECUTOR, LogSink.CORE_RUNTIME, generation=False),
-    _route(LogConsumer.RUNTIME_NODE_RUNNER, LogSink.CORE_RUNTIME, generation=False),
     _route(LogConsumer.RUNTIME_GENERATE_CLIMATE_NODE, LogSink.CORE_RUNTIME, generation=False),
     _route(LogConsumer.RUNTIME_RECALCULATE_CLIMATE_NODE, LogSink.CORE_RUNTIME, generation=False),
     _route(LogConsumer.RUNTIME_RESOLVE_WEATHER_NODE, LogSink.CORE_RUNTIME, generation=False),

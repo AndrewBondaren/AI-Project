@@ -12,19 +12,19 @@ alwaysApply: false
 
 Перед написанием каждой target-ноды или заранее согласованной группы агент обязан **вместе с мастером** нарисовать и исправить Mermaid-граф связей и параллельных веток, трассировать реальные nested public operations, объяснить, какие domain pipelines остаются атомарными и почему, и определить exact typed Input/Output/Error POJO, `deps`, Required/OptionalOutput, domain reads, effects/Snapshot. **Явная приёмка мастером графа и каждой карточки до кода**, затем согласованная совместная реализация, review diff/вложенной цепочки и per-node acceptance до следующей ноды. Любой change to graph/deps/contracts/pipeline boundary возвращает на review. См. [GEN-DAG-1: GEN-NODE-JOINT-REVIEW](../plans/gen-dag-1-post-geo-ws.md).
 
-**Разделы ниже про старые decorators, `shared_context`, repos и response map описывают AS-IS/legacy до cutover**, не разрешение использовать их в новых типизированных нодах.
+**Старый проход чата удалён.** `ChatService`, `LLMExecutionEngine` и все исходники старого `engine/dag` сняты вместе с прежними `GraphCompiler` и `NodeRunner`. Для новых зависимостей использовать `engine/runtime`. HTTP и SSE сообщают о недоступности исполнения. В оставшемся коде метки `LEGACY [чат]` и разделы ниже описывают прежние зависимости. Не восстанавливать их для новых нод. См. [реестр](../plans/dag-legacy-inventory.md#L5).
 
 ## Как распознать регистрацию старой ноды (legacy AS-IS)
 
 1. Старые классы наследуют `PythonNode` или `LLMNode` из `nodes/pojo` и задают `id`.
 2. [Импорт пакета](../../backend/app/application/engine/nodes/__init__.py#L5) запускает [декораторы старого реестра](../../backend/app/application/engine/nodes/nodeRegistry.py#L112). Не добавлять туда новые ноды.
-3. В [декларации intent](../../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L19) есть `dsl`, `contract_json`, `validator` и `dsl_patches`. Доступность [файлов исправления](../plans/dag-legacy-inventory.md#L358) проверяется отдельно.
-4. [PythonNodeExecutor.execute](../../backend/app/application/engine/execution/pythonNodeExecutor.py#L12) вызывает `node.execute(state, context)`.
+3. В [декларации intent](../../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L19) есть `dsl`, `contract_json`, `validator` и `dsl_patches`. Доступность [файлов исправления](../plans/dag-legacy-inventory.md#L330) проверяется отдельно.
+4. [PythonNodeExecutor.execute](../../backend/app/application/engine/execution/pythonNodeExecutor.py#L15) вызывает `node.execute(state, context)`.
 
 ## Фазы и replan (legacy AS-IS)
 
-- После `pre_llm` [DAGExecutor](../../backend/app/application/engine/dag/dagExecutor.py#L29) проверяет `requires_replan` и при переходе пропускает LLM и `post_llm`.
-- В обеих Python-фазах [NodeRunner](../../backend/app/application/engine/execution/nodeRunner.py#L70) проверяет результат. [RepairPatchApplier](../../backend/app/application/engine/repair/repairPatchApplier.py#L33) обновляет состояние исполнения в памяти. Записи в БД нужно прослеживать отдельно по вызовам нод.
+- Удалённый исполнитель проверял `requires_replan` после `pre_llm` и мог пропустить следующие фазы.
+- [RepairPatchApplier](../../backend/app/application/engine/repair/repairPatchApplier.py#L33) обновляет состояние исполнения в памяти. Записи в БД нужно прослеживать отдельно по вызовам нод.
 - Replan: `state.next_task_type` (Python) или intent из `intent_detection` (LLM)
 
 ## Контракты и контекст между нодами
@@ -40,11 +40,11 @@ alwaysApply: false
 
 ## Repos в нодах (legacy AS-IS)
 
-Словарь репозиториев старого чата собирает [EngineWiring.llm_engine](../../backend/app/core/container/engine.py#L224). По нему можно проследить обращения к `context["scene_repo"]`, `location_repo`, `map_cell_repo`, `world_repo`, `player_repo`, `npc_repo` и `state_repo`.
+Словарь репозиториев через `EngineWiring.llm_engine` снят. Доступ к `context["scene_repo"]` и другим репозиториям в оставшихся нодах относится к прежней схеме.
 
 ## Repair (legacy AS-IS)
 
-`LLMAggregateExecutor` вызывает `RepairOrchestrator` при ошибке проверки. [Результат группы](../../backend/app/application/engine/execution/llmAggregateExecutor.py#L143) сразу попадает в `node_results` и `pending_patches`. [После цикла](../../backend/app/application/engine/llmExecutionEngine.py#L60) `RepairPatchApplier` повторно записывает результат в память.
+`LLMAggregateExecutor` вызывает `RepairOrchestrator` при ошибке проверки. [Результат группы](../../backend/app/application/engine/execution/llmAggregateExecutor.py#L143) сразу попадает в `node_results` и `pending_patches`. Повторный вызов `RepairPatchApplier` из старого цикла удалён.
 
 ## Output пользователю (legacy AS-IS)
 

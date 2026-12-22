@@ -9,8 +9,8 @@ if TYPE_CHECKING:
     from app.application.engine.taskType import TaskType
 
 
-# LEGACY [чат, вне DAGEngine] Ошибки из nodes.pojo.python → NodeRunner.run → проверка
-# possible_errors и решение о replan.
+# LEGACY [вне чата] Тип ошибок старых деклараций nodes.pojo.python.
+# Их обработка через possible_errors и replan снята вместе с прежним NodeRunner.
 class PythonNodeError(Exception):
     """
     Объявленная ошибка Python-ноды.

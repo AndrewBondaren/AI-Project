@@ -1756,7 +1756,7 @@ session_scenes (
 4. OK → `state.shared_context["scene"] = scene` (полный объект `SessionScene`); возвращает `NodeResult(data={ "location": display_name, "description": scene.description, "actors": scene.actors })`
 
 `skip_on_replan = False` — нода перезапускается на каждом pass (читает из БД).
-В старом графе это путь через replan. [ChatService](../backend/app/application/chat/chatService.py#L25) также принимает явную задачу. В [плане GEN](../.cursor/plans/gen-dag-node-dependency.md#L224) первый вход проверяет `check_world_entry`, а `check_scene` сообщает факты сцены. В wilderness допустимо отсутствие `NamedLocation`. [Выбор через POST /chat/stream](../.cursor/plans/gen-dag-node-dependency.md#L539) планируется адресовать прямо `select_start_location`.
+Старый вход через `ChatService` удалён. [Маршрут отправки](../backend/app/api/routes/chat.py#L111) пока возвращает ошибку. В [плане GEN](../.cursor/plans/gen-dag-node-dependency.md#L224) первый вход проверяет `check_world_entry`, а `check_scene` сообщает факты сцены. В wilderness допустимо отсутствие `NamedLocation`. [Выбор через POST /chat/stream](../.cursor/plans/gen-dag-node-dependency.md#L539) планируется адресовать прямо `select_start_location`.
 
 ### Таск `SCENE_INIT` → `SceneInitNode`
 
@@ -1839,7 +1839,7 @@ can_start(location, player):
 
 **Транзитная локация** (`is_transit=true`): существует в БД (ячейки, объекты, описание), но движок никогда не создаёт `SessionScene` на ней. LLM описывает её как часть перехода ("поднимаетесь по ступеням и входите в..."), не как отдельную сцену.
 
-### Фрагмент [EngineWiring.llm_engine](../backend/app/core/container/engine.py#L224) в старом чате
+### Исторический словарь репозиториев удалённого `EngineWiring.llm_engine`
 ```python
 repositories = {
     "scene_repo":    SqliteSceneRepository,

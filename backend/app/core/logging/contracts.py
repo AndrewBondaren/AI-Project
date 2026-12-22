@@ -42,7 +42,6 @@ class LogConsumer(StrEnum):
     RELIEF_RAYS = "app.relief.rays"
     RUNTIME_ENGINE = "app.application.canonicalLibrary.engine"
     RUNTIME_LLM_AGGREGATE_EXECUTOR = "app.application.engine.execution.llmAggregateExecutor"
-    RUNTIME_NODE_RUNNER = "app.application.engine.execution.nodeRunner"
     RUNTIME_GENERATE_CLIMATE_NODE = "app.application.engine.nodes.pojo.python.climate.generateClimateNode"
     RUNTIME_RECALCULATE_CLIMATE_NODE = "app.application.engine.nodes.pojo.python.climate.recalculateClimateNode"
     RUNTIME_RESOLVE_WEATHER_NODE = "app.application.engine.nodes.pojo.python.climate.resolveWeatherNode"

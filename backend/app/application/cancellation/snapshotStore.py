@@ -5,25 +5,25 @@
 from app.application.cancellation.sessionSnapshot import SessionSnapshot
 
 
-# LEGACY [чат, вне DAGEngine] Общий экземпляр для LLMExecutionEngine, ChatService и маршрутов chat и sessions.
+# LEGACY [вне чата] Прежнее хранилище по session_id. Используется при удалении сессии.
 class SnapshotStore:
 
     # LEGACY [чат] Создание snapshot_store при импорте модуля.
     def __init__(self):
         self._snapshots: dict[str, SessionSnapshot] = {}
 
-    # LEGACY [чат] LLMExecutionEngine.run при CancelledError сохраняет снимок по session_id.
+    # LEGACY [вне чата] Сохранение из старого цикла при отмене удалено с L30.
     def save(self, snapshot: SessionSnapshot) -> None:
         self._snapshots[snapshot.session_id] = snapshot
 
-    # LEGACY [чат] ChatService.handle_message читает после отмены, chat_stream при resume.
+    # LEGACY [вне чата] Чтение снимка из чата при отмене и resume снято.
     def load(self, session_id: str) -> SessionSnapshot | None:
         return self._snapshots.get(session_id)
 
-    # LEGACY [чат] chat_stream очищает при новом запросе и успехе, delete_session при удалении сессии.
+    # LEGACY [вне чата] delete_session удаляет снимок при удалении сессии.
     def delete(self, session_id: str) -> None:
         self._snapshots.pop(session_id, None)
 
 
-# LEGACY [чат, вне DAGEngine] EngineWiring.llm_engine, api.routes.chat и api.routes.sessions используют один экземпляр.
+# LEGACY [вне чата] api.routes.sessions очищает запись при удалении сессии.
 snapshot_store = SnapshotStore()

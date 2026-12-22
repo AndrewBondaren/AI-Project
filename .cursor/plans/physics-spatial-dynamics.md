@@ -367,7 +367,7 @@ Callers properties подтверждены поиском по полям: prec
 
 **Reuse candidates:** PatchSet / WorldPublicationRef, section contract/registry, Snapshot storage contracts. **OPEN:** concrete domain sections/handlers Materials/Hydrology/Geometry/Gas/W/L, expected revisions, receipts, CAS, operation retry/idempotency, atomic grouped effects, accepted overlay visibility. Не создавать generic physics writer вместо доменных operations.
 
-[PatchStoreService.upsert_patch](../../backend/app/application/worldData/mapCells/patchStoreService.py) и [MapCellService.save_pass/save_generated/save_settlement_surface](../../backend/app/application/worldData/mapCells/mapCellService.py) — существующие прямые repo writes. **Retain as-is вне PH-0; replacement candidates для соответствующего Snapshot cutover**, не путь записи новых Physics effects. [RepairPatchApplier.apply](../../backend/app/application/engine/repair/repairPatchApplier.py) меняет только pending node outputs/status; caller [LLMExecutionEngine.run](../../backend/app/application/engine/llmExecutionEngine.py). **Retain engine bookkeeping**, не world transaction и не legacy Physics, не заменять на Snapshot.
+[PatchStoreService.upsert_patch](../../backend/app/application/worldData/mapCells/patchStoreService.py) и [MapCellService.save_pass/save_generated/save_settlement_surface](../../backend/app/application/worldData/mapCells/mapCellService.py) — существующие прямые repo writes. **Retain as-is вне PH-0; replacement candidates для соответствующего Snapshot cutover**, не путь записи новых Physics effects. [RepairPatchApplier.apply](../../backend/app/application/engine/repair/repairPatchApplier.py) меняет только pending node outputs/status; вызывавший `LLMExecutionEngine.run` удалён. **Retain engine bookkeeping**, не world transaction и не legacy Physics, не заменять на Snapshot.
 
 ### 0.6 Передача в PH-ARCH / PH-ORCH (всё ниже OPEN)
 
@@ -418,7 +418,7 @@ Callers properties подтверждены поиском по полям: prec
 - [Engine effect callback protocol](../../backend/app/application/engine/contracts/executionBindings.py#L73) — `executionBindings.py:73`.
 - [Engine effect callback caller](../../backend/app/application/engine/runtime/dagEngine.py#L149) — `dagEngine.py:149`.
 - [Repair DAG bookkeeping](../../backend/app/application/engine/repair/repairPatchApplier.py#L10) — `repairPatchApplier.py:10`.
-- [Repair actual caller](../../backend/app/application/engine/llmExecutionEngine.py#L56) — `llmExecutionEngine.py:56`.
+- Вызов `RepairPatchApplier` через `LLMExecutionEngine.run` снят вместе с [прежним проходом чата](dag-legacy-inventory.md#L5).
 
 **Повторяемые поиски:** `rg -n` по `resolve_water_levels|materialize_water|assemble_water_bodies|order_river_requests|drains_to_basin`, `HydrologyGeneratorService|effective_degradation_rate`, `load_grade_membership|list_instances_by_uids|list_instances_for_world`, `persist_refine_grade_instances|persist_relief_grades`, `IWorldSnapshotApply|SnapshotApplyResult|DomainSectionHandler|SectionRegistry\(`, `apply_effects|repair_patch_applier.apply` в backend/app; отдельно callers/fixtures в backend/tests. Ignore-case physics/pressure/buoyancy/diffusion/viscosity/combustion/excavation поиск дополнен разбором найденных kernels и свойств. Материальные defaults/schema и переходы сверены с MaterialRegistryEntry/WorldMaterialRegistry и Physics TZ, а не с draft DAG. Проверены локальные link targets; #L evidence закрепляет текущие source lines, не обещает стабильность после изменения кода.
 
