@@ -2,7 +2,10 @@ from asyncio import Lock
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Never
 
-from app.application.engine.contracts.invocation.executionStore import Claim, ExecutionStore, OwnershipConflict
+from app.application.engine import invocationTransitions
+from app.application.engine.contracts.invocation.executionStore import (
+    Claim, ExecutionStore, OwnershipConflict, RestoreFailure, require_call_bindings,
+)
 from app.application.engine.contracts.invocation.inputWait import InputConflict
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
 from app.dataModel.engine.dag.invocations.record import ExecutionStopIntent, InvocationGraph, InvocationStatus, StopOutcome
@@ -42,6 +45,7 @@ class OwnedExecution:
     async def _checkpoint(self) -> None:
         retried_revision: int | None = None
         while True:
+            require_call_bindings(self.graph)
             blob = CheckpointCodec.encode(self.graph)
             status = self.graph.checkpoint_status()
             await self.store.renew(self.claim, self.lease_seconds)
@@ -54,6 +58,9 @@ class OwnedExecution:
                 saved = await self.store.load(self.claim.execution_id)
                 if saved.stop_intent is not None:
                     raise
+                latest = saved.checked_graph()
+                if latest.execution_id != self.claim.execution_id:
+                    raise RestoreFailure("foreign cancellation checkpoint")
                 # A slow SQLite commit of renew can consume a short working lease.
                 # Retry once at this revision. Renew still checks owner and fence.
                 if saved.revision == self.revision and retried_revision != self.revision:
@@ -63,7 +70,6 @@ class OwnedExecution:
                     raise
                 # Only a child cancellation can advance the revision while we still own this fence.
                 await self.store.renew(self.claim, self.lease_seconds)
-                latest = InvocationGraph.model_validate_json(saved.blob)
                 cancelled = [wait for wait in latest.waits.values() if wait.accepted is None
                              and latest.records[wait.invocation_id].status == InvocationStatus.CANCELLED
                              and self.graph.records[wait.invocation_id].status != InvocationStatus.CANCELLED]
@@ -72,5 +78,5 @@ class OwnedExecution:
                 for wait in cancelled:
                     if self.graph.waits[wait.wait_id].accepted is not None:
                         raise InputConflict("child wait was cancelled") from None
-                    self.graph.cancel_wait(self.graph.records[wait.invocation_id])
+                    invocationTransitions.cancel_wait(self.graph, self.graph.records[wait.invocation_id])
                 self.revision = saved.revision

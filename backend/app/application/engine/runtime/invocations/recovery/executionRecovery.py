@@ -6,20 +6,21 @@ from pydantic import BaseModel
 
 from app.application.engine.contracts.executionBindings import ExecutionResult, LifecycleBinding
 from app.application.engine.contracts.invocation.executionOptions import InvocationOptions
-from app.application.engine.contracts.invocation.executionStore import Claim, OwnershipConflict, PackCloser, RestoreFailure
+from app.application.engine.contracts.invocation.executionStore import (
+    CheckpointChanged, Claim, OwnershipConflict, PackCloser, RestoreFailure,
+)
 from app.application.engine.contracts.invocation.inputWait import Failed
 from app.application.engine.runtime.execution.llm.llmRequest import LLMExecutionOptions
 from app.application.engine.runtime.invocations.interaction.executionInteraction import ExecutionInteraction
 from app.application.engine.runtime.invocations.ownedExecution import ExecutionStopping
 from app.application.engine.runtime.invocations.protectedResponse import response_codec
-from app.application.engine.runtime.invocations.recovery.activeCheckpoint import ActiveCheckpoint
+from app.application.engine.runtime.invocations.recovery.activeCheckpoint import ActiveCheckpoint, AdmittedCheckpoint
 from app.application.engine.runtime.invocations.recovery.checkpointHeader import read_header
 from app.application.engine.runtime.invocations.recovery.closeConfirmation import confirm_closed
 from app.application.engine.runtime.invocations.recovery.terminalReplay import terminal_result
 from app.application.engine.taskType import TaskType
 from app.dataModel.engine.dag.diagnostics import CancellationRequest
 from app.dataModel.engine.dag.identity import DomainRevision, ExecutionId
-from app.dataModel.engine.dag.invocations.record import InvocationGraph
 
 
 class ExecutionRecovery[O: BaseModel, S: BaseModel]:
@@ -38,29 +39,32 @@ class ExecutionRecovery[O: BaseModel, S: BaseModel]:
         confirmed: Mapping[str, DomainRevision] | None, cancellation: CancellationRequest | None,
         requested_task: TaskType | None = None,
     ) -> ExecutionResult[O]:
-        before = await settings.store.load(execution_id)
-        header = InvocationGraph.model_validate_json(before.blob)
-        if header.identity_required != settings.identity_required:
-            raise RestoreFailure("identity policy differs from checkpoint")
-        if before.final_revision is not None:
-            read_header(before, execution_id, settings, max_passes, requested_task)
-            return terminal_result(before, execution_id, self._binding.response_type)
-        if header.identity_required:
-            if header.response is not None:
-                read_header(before, execution_id, settings, max_passes, requested_task)
-                return response_codec(self._binding.response_type).validate_json(header.response)
-            raise RestoreFailure("identity-required invocation cannot resume from checkpoint")
-        try:
-            claim = await settings.store.claim(execution_id, runtime_uid(), settings.lease_seconds)
-        except OwnershipConflict:
-            winner = await settings.store.load(execution_id)
-            if winner.final_revision is None:
-                raise
-            read_header(winner, execution_id, settings, max_passes, requested_task)
-            return terminal_result(winner, execution_id, self._binding.response_type)
+        while True:
+            before = await settings.store.load(execution_id)
+            header, frame = read_header(before, execution_id, settings, max_passes, requested_task)
+            if header.identity_required != settings.identity_required:
+                raise RestoreFailure("identity policy differs from checkpoint")
+            if before.final_revision is not None:
+                return terminal_result(before, execution_id, self._binding.response_type)
+            if header.identity_required:
+                if header.response is not None:
+                    return response_codec(self._binding.response_type).validate_json(header.response)
+                raise RestoreFailure("identity-required invocation cannot resume from checkpoint")
+            admitted = None if before.stop_intent else self._active.admit(before, header, frame, settings)
+            try:
+                claim = await settings.store.claim(execution_id, runtime_uid(), settings.lease_seconds, expected=before)
+                break
+            except CheckpointChanged:
+                continue
+            except OwnershipConflict:
+                winner = await settings.store.load(execution_id)
+                if winner.final_revision is None:
+                    raise
+                read_header(winner, execution_id, settings, max_passes, requested_task)
+                return terminal_result(winner, execution_id, self._binding.response_type)
 
         task = asyncio.create_task(self._resume_claimed(
-            execution_id, claim, settings, max_passes, options, confirmed, cancellation, requested_task,
+            execution_id, claim, settings, max_passes, options, confirmed, cancellation, requested_task, admitted,
         ))
         heartbeat = settings.lease_seconds / 3
         if settings.interaction is not None:
@@ -111,11 +115,14 @@ class ExecutionRecovery[O: BaseModel, S: BaseModel]:
         self, execution_id: ExecutionId, claim: Claim, settings: InvocationOptions, max_passes: int,
         options: LLMExecutionOptions, confirmed: Mapping[str, DomainRevision] | None,
         cancellation: CancellationRequest | None, requested_task: TaskType | None,
+        admitted: AdmittedCheckpoint | None,
     ) -> ExecutionResult[O]:
-        saved = await settings.store.load(execution_id)
+        saved = await settings.store.load_claimed(claim)
         try:
             try:
                 header, frame = read_header(saved, execution_id, settings, max_passes, requested_task)
+                if header.identity_required != settings.identity_required:
+                    raise RestoreFailure("identity policy differs from checkpoint")
                 if saved.final_revision is not None:
                     return terminal_result(saved, execution_id, self._binding.response_type)
                 if saved.stop_intent is not None:
@@ -127,7 +134,9 @@ class ExecutionRecovery[O: BaseModel, S: BaseModel]:
                     raise ExecutionStopping(recovered)
             except (ValueError, KeyError, TypeError) as exc:
                 raise RestoreFailure("incompatible durable execution") from exc
-            return await self._active.resume(saved, header, frame, claim, settings, max_passes, options, confirmed, cancellation)
+            if admitted is None or saved != admitted.source:
+                admitted = self._active.admit(saved, header, frame, settings)
+            return await self._active.resume(admitted, claim, settings, max_passes, options, confirmed, cancellation)
         except ExecutionStopping as stopped:
             if self._pack_closer is None:
                 raise

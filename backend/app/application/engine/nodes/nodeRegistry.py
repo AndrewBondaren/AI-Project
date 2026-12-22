@@ -10,11 +10,14 @@ from app.application.engine.nodes.pojo.llmNode import LLMNode
 from app.application.engine.nodes.pojo.pythonNode import PythonNode
 
 
+# LEGACY [чат, вне DAGEngine] Глобальный реестр декораторов для GraphCompiler и NodeRunner старого чата.
 class NodeRegistry:
 
+    # LEGACY [чат] Экземпляр создаётся ниже при импорте модуля как NODE_REGISTRY.
     def __init__(self):
         self._nodes: dict[str, NodeRegistration] = {}
 
+    # LEGACY [чат] Декоратор register_python → регистрация класса ноды и её executor_cls.
     def register_python(self, node_cls: Type, executor_cls: Type) -> Type:
         return self._register(
             node_cls,
@@ -22,6 +25,7 @@ class NodeRegistry:
             executor_cls=executor_cls,
         )
 
+    # LEGACY [чат] Декоратор register_llm → регистрация декларации для LLMAggregateExecutor.
     def register_llm(self, node_cls: Type) -> Type:
         return self._register(
             node_cls,
@@ -29,6 +33,7 @@ class NodeRegistry:
             executor_cls=None,
         )
 
+    # LEGACY [чат] Общий путь register_python и register_llm до записи в _nodes.
     def _register(
         self,
         node_cls: Type,
@@ -89,14 +94,17 @@ class NodeRegistry:
 
         return node_cls
 
+    # LEGACY [чат] NodeRunner.run получает executor_cls по node.id.
     def get(self, node_id: str) -> NodeRegistration:
         if node_id not in self._nodes:
             raise KeyError(f"Node '{node_id}' not registered")
         return self._nodes[node_id]
 
+    # LEGACY [чат] GraphCompiler.precompile читает весь реестр перед компиляцией.
     def all(self) -> dict[str, NodeRegistration]:
         return self._nodes
 
+    # LEGACY [нет вызовов] Вызовов context_fields_union в backend не найдено.
     def context_fields_union(self, node_ids: list[str]) -> set[str]:
         result: set[str] = set()
         for node_id in node_ids:
@@ -106,9 +114,11 @@ class NodeRegistry:
         return result
 
 
+# LEGACY [чат, вне DAGEngine] Импорт nodes/__init__.py активирует декораторы, в том числе при загрузке новых семейств.
 NODE_REGISTRY = NodeRegistry()
 
 
+# LEGACY [чат, вне DAGEngine] Импорт Python-нод из nodes/__init__.py → декоратор → NODE_REGISTRY.register_python.
 def register_python(executor_cls: Type):
     def decorator(node_cls: Type):
         return NODE_REGISTRY.register_python(node_cls, executor_cls=executor_cls)
@@ -116,6 +126,7 @@ def register_python(executor_cls: Type):
     return decorator
 
 
+# LEGACY [чат, вне DAGEngine] Импорт nodes.pojo.llm → декоратор → NODE_REGISTRY.register_llm.
 def register_llm():
     def decorator(node_cls: Type):
         return NODE_REGISTRY.register_llm(node_cls)
@@ -124,4 +135,5 @@ def register_llm():
 
 
 # обратная совместимость
+# LEGACY [нет ссылок] Использований псевдонима register в backend не найдено.
 register = register_python

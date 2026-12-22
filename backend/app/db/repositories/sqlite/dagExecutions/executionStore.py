@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 from hashlib import sha256
 
 from app.application.engine.contracts.invocation.executionStore import (
-    Checkpoint, Claim, CloseReceipt, OwnershipConflict, RestoreFailure,
+    Checkpoint, CheckpointChanged, CheckpointVersion as Version, Claim, CloseReceipt, OwnershipConflict, RestoreFailure,
 )
 from app.dataModel.engine.dag.identity import ExecutionId, WaitId
 from app.dataModel.engine.dag.invocations.record import ExecutionCheckpointStatus, ExecutionStopIntent, InvocationStatus, StopOutcome
@@ -45,41 +45,65 @@ class SQLiteExecutionStore:
         with self._transaction():
             self.db.execute(
                 "INSERT INTO dag_executions(execution_id,schema_version,revision,fence,status,checkpoint_blob,checksum)"
-                " VALUES (?,2,0,0,?,?,?) ON CONFLICT(execution_id) DO NOTHING",
-                (execution_id, InvocationStatus.READY, blob, sha256(blob).hexdigest()),
+                " VALUES (?,?,0,0,?,?,?) ON CONFLICT(execution_id) DO NOTHING",
+                (execution_id, Version.ACTIVE, InvocationStatus.READY, blob, sha256(blob).hexdigest()),
             )
 
     async def load(self, execution_id: ExecutionId) -> Checkpoint:
+        return self._read(execution_id)
+
+    async def load_claimed(self, claim: Claim) -> Checkpoint:
+        return self._read(claim.execution_id, claim)
+
+    def _read(self, execution_id: ExecutionId, claim: Claim | None = None) -> Checkpoint:
         row = self.db.execute(
-            "SELECT schema_version,revision,status,checkpoint_blob,checksum FROM dag_executions WHERE execution_id=?",
+            "SELECT schema_version,revision,status,checkpoint_blob,checksum,owner_id,fence,lease_until>unixepoch('subsec') "
+            "FROM dag_executions WHERE execution_id=?",
             (execution_id,),
         ).fetchone()
         if row is None:
             raise KeyError(execution_id)
-        version, revision, status, blob, checksum = row
-        if version not in (2, 3, 4) or sha256(blob).hexdigest() != checksum:
+        raw_version, revision, status, blob, checksum, owner, fence, live = row
+        if claim is not None and ((owner, fence) != (claim.owner_id, claim.fence) or not live):
+            raise OwnershipConflict(execution_id)
+        try:
+            version = Version(raw_version)
+            checked_status = _checkpoint_status.validate_python(status)
+        except ValueError as exc:
+            raise RestoreFailure("unsupported execution checkpoint") from exc
+        if not isinstance(blob, bytes) or sha256(blob).hexdigest() != checksum:
             raise RestoreFailure("unsupported or corrupt execution checkpoint")
-        if version in (3, 4):
+        if version not in (Version.LEGACY, Version.ACTIVE):
+            final = version in (Version.LEGACY_FINAL, Version.FINAL)
             try:
                 stopped = _StoppedCheckpoint.model_validate_json(blob)
             except ValidationError as exc:
                 raise RestoreFailure("invalid stopped checkpoint") from exc
-            if stopped.intent.execution_id != execution_id or stopped.intent.stop_revision + (version == 4) != revision:
+            if stopped.intent.execution_id != execution_id or stopped.intent.stop_revision + final != revision:
                 raise RestoreFailure("stop intent revision mismatch")
             identity = self.db.execute("SELECT store_id FROM dag_store_identity WHERE singleton=1").fetchone()
             if identity is None or identity[0] != str(stopped.intent.store_id):
                 raise RestoreFailure("stop intent identity mismatch")
-            return Checkpoint(revision, _checkpoint_status.validate_python(status), stopped.graph_blob, stopped.intent,
-                              revision if version == 4 else None)
-        return Checkpoint(revision, _checkpoint_status.validate_python(status), blob)
+            return Checkpoint(revision, checked_status, stopped.graph_blob, stopped.intent,
+                              revision if final else None, version=version, envelope_checksum=checksum)
+        return Checkpoint(revision, checked_status, blob, version=version, envelope_checksum=checksum)
 
-    async def claim(self, execution_id: ExecutionId, owner_id: str, seconds: int) -> Claim:
+    async def claim(self, execution_id: ExecutionId, owner_id: str, seconds: int, *,
+                    expected: Checkpoint | None = None) -> Claim:
         if seconds <= 0 or not owner_id:
             raise ValueError("claim requires an owner and positive duration")
+        if expected is None:
+            expected = await self.load(execution_id)
         with self._transaction():
+            self.db.execute("BEGIN IMMEDIATE")
+            current = self._read(execution_id)
+            if current != expected:
+                raise CheckpointChanged(execution_id)
+            if current.final_revision is not None:
+                raise OwnershipConflict(execution_id)
             row = self.db.execute(
                 "UPDATE dag_executions SET owner_id=?,fence=fence+1,lease_until=unixepoch('subsec')+? "
-                "WHERE schema_version IN (2,3) AND execution_id=? AND (owner_id IS NULL OR lease_until<=unixepoch('subsec')) RETURNING fence",
+                "WHERE execution_id=? AND (owner_id IS NULL OR lease_until<=unixepoch('subsec')) RETURNING fence",
                 (owner_id, seconds, execution_id),
             ).fetchone()
             if row is None:
@@ -103,8 +127,8 @@ class SQLiteExecutionStore:
                                          stop_revision=revision + 1, outcome=outcome)
             blob = _StoppedCheckpoint(graph_blob=saved.blob, intent=intent).model_dump_json().encode()
             updated = self.db.execute(
-                f"UPDATE dag_executions SET schema_version=3, revision=revision+1, checkpoint_blob=?, checksum=? "
-                f"WHERE {owned} AND revision=?", (blob, sha256(blob).hexdigest(), *ownership, revision),
+                f"UPDATE dag_executions SET schema_version=?, revision=revision+1, checkpoint_blob=?, checksum=? "
+                f"WHERE {owned} AND revision=?", (Version.STOPPING, blob, sha256(blob).hexdigest(), *ownership, revision),
             )
             if updated.rowcount != 1:
                 raise OwnershipConflict(claim.execution_id)
@@ -115,21 +139,24 @@ class SQLiteExecutionStore:
             self.db.execute("BEGIN IMMEDIATE")
             saved = await self.load(claim.execution_id)
             intent = saved.confirm_closed(revision, closed)
+            target = Version.LEGACY_FINAL if saved.version == Version.LEGACY_STOPPING else Version.FINAL
             updated = self.db.execute(
-                "UPDATE dag_executions SET schema_version=4,revision=revision+1 WHERE schema_version=3 "
+                "UPDATE dag_executions SET schema_version=?,revision=revision+1 WHERE schema_version IN (?,?) "
                 "AND execution_id=? AND owner_id=? AND fence=? AND revision=? AND lease_until>unixepoch('subsec')",
-                (claim.execution_id, claim.owner_id, claim.fence, revision),
+                (target, Version.LEGACY_STOPPING, Version.STOPPING, claim.execution_id, claim.owner_id, claim.fence, revision),
             )
             if updated.rowcount != 1:
                 raise OwnershipConflict(claim.execution_id)
-            return Checkpoint(revision + 1, saved.status, saved.blob, intent, revision + 1)
+            return Checkpoint(revision + 1, saved.status, saved.blob, intent, revision + 1,
+                              version=target, envelope_checksum=saved.envelope_checksum)
 
     async def checkpoint(self, claim: Claim, revision: int, status: ExecutionCheckpointStatus, blob: bytes) -> int:
         with self._transaction():
             cursor = self.db.execute(
-                "UPDATE dag_executions SET revision=revision+1,status=?,checkpoint_blob=?,checksum=? "
-                "WHERE schema_version=2 AND execution_id=? AND owner_id=? AND fence=? AND revision=? AND lease_until>unixepoch('subsec')",
-                (status, blob, sha256(blob).hexdigest(), claim.execution_id, claim.owner_id, claim.fence, revision),
+                "UPDATE dag_executions SET schema_version=?,revision=revision+1,status=?,checkpoint_blob=?,checksum=? "
+                "WHERE schema_version IN (?,?) AND execution_id=? AND owner_id=? AND fence=? AND revision=? AND lease_until>unixepoch('subsec')",
+                (Version.ACTIVE, status, blob, sha256(blob).hexdigest(), Version.LEGACY, Version.ACTIVE,
+                 claim.execution_id, claim.owner_id, claim.fence, revision),
             )
             if cursor.rowcount != 1:
                 raise OwnershipConflict(claim.execution_id)
@@ -142,18 +169,20 @@ class SQLiteExecutionStore:
                 return False
             updated = saved.with_cancelled_child(wait_id)
             cursor = self.db.execute(
-                "UPDATE dag_executions SET revision=revision+1,status=?,checkpoint_blob=?,checksum=? "
-                "WHERE schema_version=2 AND execution_id=? AND revision=?",
-                (updated.status, updated.blob, sha256(updated.blob).hexdigest(), execution_id, revision),
+                "UPDATE dag_executions SET schema_version=?,revision=revision+1,status=?,checkpoint_blob=?,checksum=? "
+                "WHERE schema_version=? AND execution_id=? AND revision=? AND checkpoint_blob=? AND checksum=?",
+                (Version.ACTIVE, updated.status, updated.blob, sha256(updated.blob).hexdigest(),
+                 saved.version, execution_id, revision, saved.blob, saved.envelope_checksum),
             )
             return cursor.rowcount == 1
 
     async def cancel(self, execution_id: ExecutionId, revision: int, blob: bytes) -> bool:
         with self._transaction():
             cursor = self.db.execute(
-                "UPDATE dag_executions SET revision=revision+1,status=?,checkpoint_blob=?,checksum=?,"
-                "fence=fence+1,owner_id=NULL,lease_until=NULL WHERE schema_version=2 AND execution_id=? AND revision=?",
-                (InvocationStatus.CANCELLED, blob, sha256(blob).hexdigest(), execution_id, revision),
+                "UPDATE dag_executions SET schema_version=?,revision=revision+1,status=?,checkpoint_blob=?,checksum=?,"
+                "fence=fence+1,owner_id=NULL,lease_until=NULL WHERE schema_version IN (?,?) AND execution_id=? AND revision=?",
+                (Version.ACTIVE, InvocationStatus.CANCELLED, blob, sha256(blob).hexdigest(),
+                 Version.LEGACY, Version.ACTIVE, execution_id, revision),
             )
             return cursor.rowcount == 1
 
@@ -163,7 +192,8 @@ class SQLiteExecutionStore:
         with self._transaction():
             cursor = self.db.execute(
                 "UPDATE dag_executions SET lease_until=unixepoch('subsec')+? WHERE execution_id=? AND owner_id=? "
-                "AND fence=? AND (schema_version=2 OR lease_until>unixepoch('subsec'))", (seconds, claim.execution_id, claim.owner_id, claim.fence),
+                "AND fence=? AND (schema_version IN (?,?) OR lease_until>unixepoch('subsec'))",
+                (seconds, claim.execution_id, claim.owner_id, claim.fence, Version.LEGACY, Version.ACTIVE),
             )
             if cursor.rowcount != 1:
                 raise OwnershipConflict(claim.execution_id)

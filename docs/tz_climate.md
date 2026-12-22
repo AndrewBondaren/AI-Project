@@ -189,9 +189,9 @@ class WeatherSnapshot:
 
 `RecalcTrigger` — deprecated alias для `ClimateChangeEvent` (не передавать в generator).
 
-### Routing в ноде `recalculate_climate` (спека, impl ⬜)
+### Пересчёт климата и старый `recalculate_climate`
 
-Нода: `post_llm` · загружает world/locations/heightmap из repos · строит `ClimateRecalcRequest` · вызывает `recalculate` · `pending_patches` upsert cells.
+[RecalculateClimateNode.execute](../backend/app/application/engine/nodes/pojo/python/climate/recalculateClimateNode.py#L38) создаёт `ClimateRecalcRequest()` и при наличии результата вызывает `upsert_climate_fields` напрямую. Нода зарегистрирована с пустым `supported_tasks`. Таблица ниже содержит рекомендации по событиям, маршрутизация по ним в этой ноде отсутствует.
 
 | `ClimateChangeEvent.kind` | `ClimateRecalcRequest` (рекомендация) |
 |---|---|
@@ -221,38 +221,38 @@ Partial return: generator может пересчитать широко, но *
 
 **Caller contract:** тот же `MaterializationContext(free_cores)` что и `generate_surface`; `ParallelPolicy.resolve_climate_workers` + optional `world.climate_parallel_workers`.
 
-**DAG:** `generate_climate` node читает `context["materialization_ctx"]` — **не** probe CPU самостоятельно. См. [`tz_world_generation_dag.md`](./tz_world_generation_dag.md) § MaterializationContext.
+**DAG.** В ранней схеме `generate_climate` получал `context["materialization_ctx"]` от вызывающей стороны. Требование передавать бюджет CPU сохраняется. Передачу через словарь не переносить в новый граф. См. [проект перехода Climate](../.cursor/plans/climate-dag-transition.md#L31).
 
 | ID | Задача | Статус |
 |---|---|---|
 | CL-PAR-1 | `ClimateBatchOrchestrator` + pool | ✅ |
 | CL-PAR-PACK-1 | Pack climate row batches + DEBUG cpu | ✅ |
-| CL-PAR-DAG-1 | `GenerateClimateNode` → `apply_climate_batch(..., ctx)` | ⬜ |
+| CL-PAR-DAG-1 | Подключение batch с общим `ctx`. Привязка к старому `GenerateClimateNode` историческая | ⬜ |
 
-### Нода `generate_climate` (спека)
+### `generate_climate` в прежнем проекте DAG
 
 | Поле | Значение |
 |---|---|
 | id | `generate_climate` |
 | phase | `post_llm` |
-| deps | `generate_surface` (или shared gate materialization) |
-| reads | `context["materialization_ctx"]` — **shared** с surface |
-| calls (target) | `ClimateBatchOrchestrator.apply_climate_batch(..., ctx)` |
-| calls (interim) | `ClimateOrchestratorService.apply_climate_pass` — без parallel `ctx` |
-| writes | bulk upsert climate fields + liquid overlay |
-| status | ⬜ migrate to batch orchestrator + shared `ctx` (CL-PAR-DAG-1) |
+| deps | В проекте предполагался `generate_surface`. В [старой ноде](../backend/app/application/engine/nodes/pojo/python/climate/generateClimateNode.py#L40) списки `deps` и `supported_tasks` пусты |
+| reads | Старый код читает мир, локации и ячейки через репозитории |
+| calls (CL-PAR-DAG-1) | `ClimateBatchOrchestrator.apply_climate_batch(..., ctx)` |
+| calls (legacy) | [Вызов apply_climate_pass](../backend/app/application/engine/nodes/pojo/python/climate/generateClimateNode.py#L57) без parallel `ctx` |
+| writes (legacy) | `map_cell_repo.upsert_climate_fields` |
+| status | `generate_climate` и `recalculate_climate` не входят ни в один из 29 планов чата |
 
 Debug: `POST …/map/generate-climate` + `materialize-stack` — `ClimateBatchOrchestrator` + query `free_cores` / stub `5`. Legacy `full_surface` — regen / tests only.
 
-### Нода `resolve_weather` (спека, impl ⬜)
+### `resolve_weather` в старом чате
 
 | Поле | Значение |
 |---|---|
 | id | `resolve_weather` |
 | phase | `pre_llm` |
-| reads | `temperature_base`, `rainfall` из scene/cells + `season` |
+| reads | [ResolveWeatherNode.execute](../backend/app/application/engine/nodes/pojo/python/climate/resolveWeatherNode.py#L60) читает `temperature_base` и `rainfall` из ячеек `terrain_context`, передаёт `season=None` |
 | calls | `ClimateRuntimeAssembler.resolve_weather` |
-| writes | `state.shared_context["weather"]` или downstream `location_weather` (tick — позже) |
+| writes | `state.shared_context["weather"]` в старом чате. Запись в `location_weather` при tick остаётся отдельной задачей |
 
 Pick: `weather_type_registry` по `priority` / `check_order` ASC — см. § Runtime weather.
 
@@ -1263,7 +1263,7 @@ python scripts/initialize_world.py --fixture ../fixtures/world_terrain_test.json
 - [`tz_materials.md`](./tz_materials.md) — §7.1 precipitation liquid
 - [`project_data_storage_tz.md`](./project_data_storage_tz.md)
 - [`tz_world_generation_dag.md`](./tz_world_generation_dag.md) — generators ↔ engine DAG (library pattern, node map)
-- [`tz_engine_flow.md`](./tz_engine_flow.md) — engine phases (pass loop, patches)
+- [Фазы старого чата](tz_engine_flow.md#L10) и [контракты типизированного движка](tz_engine_node_context.md#L85)
 - [`tz_generator_technical_debt.md`](./tz_generator_technical_debt.md) — CL-* registry
 - [`tz_world_pack_storage.md`](./tz_world_pack_storage.md) — pack climate blobs, merge fine→coarse, WP-18 / WP-PERF-32
 - [`tz_logging.md`](./tz_logging.md) — sink `climate/climateLog`

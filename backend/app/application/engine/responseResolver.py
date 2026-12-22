@@ -11,6 +11,7 @@ from app.application.engine.taskType import TaskType
 logger = logging.getLogger(__name__)
 
 
+# LEGACY [чат, вне DAGEngine] ResponseResolver.resolve → LLMExecutionEngine.run читает ok, data и error.
 @dataclass
 class ResolveResult:
     ok: bool
@@ -18,6 +19,7 @@ class ResolveResult:
     error: str | None = None    # user-facing сообщение — когда ok=False
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.response_resolver → LLMExecutionEngine после последнего прохода.
 class ResponseResolver:
     """
     Извлекает user-facing ответ из state.node_results по итоговому task_type.
@@ -42,6 +44,7 @@ class ResponseResolver:
         TaskType.LOCAL_REGION_ANALYSIS:     "local_region_analysis",
     }
 
+    # LEGACY [чат] LLMExecutionEngine.run после RepairPatchApplier.apply выбирает выход через _OUTPUT_NODE.
     def resolve(self, state) -> ResolveResult:
         node_id = self._OUTPUT_NODE.get(state.task_type)
 

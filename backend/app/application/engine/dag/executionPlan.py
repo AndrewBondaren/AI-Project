@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from app.application.engine.nodes.pojo.compiledNode import CompiledNode
 
 
+# LEGACY [чат, вне DAGEngine] GraphCompiler._build_llm_groups → DAGExecutor.execute → LLMAggregateExecutor.execute.
 @dataclass
 class LLMGroup:
     """
@@ -16,6 +17,7 @@ class LLMGroup:
     levels: list[list[str]]          # топологические уровни внутри группы
 
 
+# LEGACY [чат, вне DAGEngine] GraphCompiler.compile → LLMExecutionEngine.run → DAGExecutor.execute.
 @dataclass
 class ExecutionPlan:
     """

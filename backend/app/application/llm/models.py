@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, List
 
 from pydantic import BaseModel, Field
 
@@ -18,13 +18,6 @@ def normalize_messages(messages: list[Any]) -> list[ChatMessage]:
         else:
             normalized.append(ChatMessage(role=message.role, content=message.content))
     return normalized
-
-
-class LLMResponse(BaseModel):
-
-    text: str
-    data: Dict[str, Any] = Field(default_factory=dict)
-    raw: str = ""
 
 
 class ValidationError(BaseModel):

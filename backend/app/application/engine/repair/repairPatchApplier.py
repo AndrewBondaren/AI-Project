@@ -1,3 +1,4 @@
+# LEGACY [чат, вне DAGEngine] EngineWiring.repair_patch_applier → LLMExecutionEngine.run после проходов.
 class RepairPatchApplier:
     """
     Applies queued LLM node outputs to DAG execution state after all passes.
@@ -7,6 +8,7 @@ class RepairPatchApplier:
     the executor already exposes outputs before this final bookkeeping step.
     """
 
+    # LEGACY [чат] LLMExecutionEngine.run перед ResponseResolver.resolve передаёт накопленные pending_patches.
     def apply(self, state) -> None:
 
         patches = state.pending_patches
@@ -27,6 +29,7 @@ class RepairPatchApplier:
 
         state.pending_patches.clear()
 
+    # LEGACY [чат] apply повторно записывает результат LLM в state.node_results.
     def _apply_patch(self, state, patch: dict) -> None:
 
         node_id = patch["node_id"]

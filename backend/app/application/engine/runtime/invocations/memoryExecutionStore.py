@@ -3,7 +3,9 @@ from time import monotonic
 from uuid import UUID
 from app.ids import runtime_uid
 
-from app.application.engine.contracts.invocation.executionStore import Checkpoint, Claim, CloseReceipt, OwnershipConflict
+from app.application.engine.contracts.invocation.executionStore import (
+    Checkpoint, CheckpointChanged, CheckpointVersion, Claim, CloseReceipt, OwnershipConflict,
+)
 from app.dataModel.engine.dag.identity import ExecutionId, WaitId
 from app.dataModel.engine.dag.invocations.record import ExecutionCheckpointStatus, ExecutionStopIntent, InvocationStatus, StopOutcome
 
@@ -30,10 +32,15 @@ class MemoryExecutionStore:
     async def load(self, execution_id: ExecutionId) -> Checkpoint:
         return self._entries[execution_id].snapshot
 
-    async def claim(self, execution_id: ExecutionId, owner_id: str, seconds: int) -> Claim:
+    async def claim(self, execution_id: ExecutionId, owner_id: str, seconds: int, *,
+                    expected: Checkpoint | None = None) -> Claim:
+        if expected is None:
+            expected = await self.load(execution_id)
         entry = self._entries[execution_id]
         if not owner_id or seconds <= 0:
             raise ValueError("claim requires an owner and positive duration")
+        if entry.snapshot != expected:
+            raise CheckpointChanged(execution_id)
         if entry.snapshot.final_revision is not None or (entry.owner is not None and entry.lease_until > monotonic()):
             raise OwnershipConflict(execution_id)
         entry.owner = owner_id
@@ -47,6 +54,12 @@ class MemoryExecutionStore:
             raise OwnershipConflict(claim.execution_id)
         return entry
 
+    async def load_claimed(self, claim: Claim) -> Checkpoint:
+        entry = self._owned(claim)
+        if entry.lease_until <= monotonic():
+            raise OwnershipConflict(claim.execution_id)
+        return entry.snapshot
+
     async def record_stop_intent(self, claim: Claim, revision: int, outcome: StopOutcome) -> ExecutionStopIntent:
         entry = self._owned(claim)
         saved = entry.snapshot
@@ -58,7 +71,7 @@ class MemoryExecutionStore:
             raise OwnershipConflict(claim.execution_id)
         intent = ExecutionStopIntent(store_id=self._store_id, execution_id=claim.execution_id,
                                      stop_revision=revision + 1, outcome=outcome)
-        entry.snapshot = Checkpoint(revision + 1, saved.status, saved.blob, intent)
+        entry.snapshot = Checkpoint(revision + 1, saved.status, saved.blob, intent, version=CheckpointVersion.STOPPING)
         return intent
 
     async def finalize(self, claim: Claim, revision: int, closed: CloseReceipt) -> Checkpoint:
@@ -67,7 +80,8 @@ class MemoryExecutionStore:
         intent = saved.confirm_closed(revision, closed)
         if entry.lease_until <= monotonic():
             raise OwnershipConflict(claim.execution_id)
-        entry.snapshot = Checkpoint(revision + 1, saved.status, saved.blob, intent, revision + 1)
+        entry.snapshot = Checkpoint(revision + 1, saved.status, saved.blob, intent, revision + 1,
+                                    version=CheckpointVersion.FINAL)
         return entry.snapshot
 
     async def checkpoint(self, claim: Claim, revision: int, status: ExecutionCheckpointStatus, blob: bytes) -> int:

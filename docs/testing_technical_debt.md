@@ -11,12 +11,10 @@
 - [`test_database_bootstrap_conn.py`](../backend/tests/mapCells/test_database_bootstrap_conn.py:23)
 - [`test_map_cell_persist_perf.py`](../backend/tests/mapCells/test_map_cell_persist_perf.py:28)
 
-Копии разошлись с контрактом: в них отсутствует `system_grade_uid`,
-который есть в [`MapCell`](../backend/app/db/models/mapCell.py:33)
-и [`0001_initial.sql`](../backend/app/db/migrations/0001_initial.sql:743).
-Репозиторий формирует INSERT из полей объекта, поэтому восемь тестов
-падают с `table map_cell_patches has no column named system_grade_uid`.
-Подтверждение: [полный прогон P1](../.local/nl-payload-p1-tests.log).
+В [прогоне P1](../.local/nl-payload-p1-tests.log) восемь тестов падали из-за
+отсутствия `system_grade_uid` в копиях схемы. Колонку добавили во все три
+копии. При повторной проверке прошли 13 тестов этих модулей. Риск повторного
+расхождения с основной схемой сохраняется до удаления ручных DDL.
 
 **Решение:** создавать временные тестовые БД из основной
 `backend/app/db/migrations/0001_initial.sql` через общий test helper;
@@ -28,6 +26,5 @@ parent/world fixtures для ограничений основной схемы.
 ручных `_map_cell_patches_ddl()` в этих модулях нет. Добавление только
 недостающей колонки в копии не закрывает этот техдолг.
 
-Ошибка `test_save_pass_insert_only` про запрещённый wilderness terrain
-persist — другая причина и в TEST-DB-1 не входит. Эта задача также не
-входит в текущий план каскада и typed payload.
+`test_save_pass_insert_only` проходит и проверяет ожидаемый `ValueError`
+при запрещённой записи wilderness terrain. Эта проверка не входит в TEST-DB-1.

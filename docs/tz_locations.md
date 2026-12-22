@@ -1746,9 +1746,9 @@ session_scenes (
 
 ## Engine flow
 
-### Guard: `CheckSceneNode`
+### Guard `CheckSceneNode` и сценарии старого чата
 
-Запускается при: `INTENT_DETECTION`, `SCENE_NARRATION`, `SCENE_COMBAT`, `SCENE_CHANGE_LOCATION`, `LOCAL_SCENE_ANALYSIS`, `LOCAL_REGION_ANALYSIS`.
+Ниже до раздела «Фронтенд» описан legacy. [CheckSceneNode](../backend/app/application/engine/nodes/pojo/python/scene/checkSceneNode.py#L61) включается для `INTENT_DETECTION`, `SCENE_NARRATION`, `SCENE_COMBAT`, `SCENE_CHANGE_LOCATION`, `LOCAL_SCENE_ANALYSIS`, `LOCAL_REGION_ANALYSIS`.
 
 1. `session_scene` не существует → `SceneNotFoundError` → replan → `SCENE_INIT`
 2. `session_scene.location_uid = None` (draft) → `SceneLocationSelectPendingError` → replan → `SCENE_START_LOCATION_SELECT`
@@ -1756,7 +1756,7 @@ session_scenes (
 4. OK → `state.shared_context["scene"] = scene` (полный объект `SessionScene`); возвращает `NodeResult(data={ "location": display_name, "description": scene.description, "actors": scene.actors })`
 
 `skip_on_replan = False` — нода перезапускается на каждом pass (читает из БД).
-Единственная точка входа в `SCENE_INIT` и `SCENE_START_LOCATION_SELECT`.
+В старом графе это путь через replan. [ChatService](../backend/app/application/chat/chatService.py#L25) также принимает явную задачу. В [плане GEN](../.cursor/plans/gen-dag-node-dependency.md#L224) первый вход проверяет `check_world_entry`, а `check_scene` сообщает факты сцены. В wilderness допустимо отсутствие `NamedLocation`. [Выбор через POST /chat/stream](../.cursor/plans/gen-dag-node-dependency.md#L539) планируется адресовать прямо `select_start_location`.
 
 ### Таск `SCENE_INIT` → `SceneInitNode`
 
@@ -1839,7 +1839,7 @@ can_start(location, player):
 
 **Транзитная локация** (`is_transit=true`): существует в БД (ячейки, объекты, описание), но движок никогда не создаёт `SessionScene` на ней. LLM описывает её как часть перехода ("поднимаетесь по ступеням и входите в..."), не как отдельную сцену.
 
-### Context engine (container.py)
+### Фрагмент [EngineWiring.llm_engine](../backend/app/core/container/engine.py#L224) в старом чате
 ```python
 repositories = {
     "scene_repo":    SqliteSceneRepository,
@@ -1853,7 +1853,7 @@ repositories = {
 
 ## Фронтенд
 
-**ResponseResolver:** `SCENE_INIT → scene_init`, `SCENE_START_LOCATION_SELECT → scene_start_location_select`
+**Старый [ResponseResolver](../backend/app/application/engine/responseResolver.py#L37)** сопоставляет `SCENE_INIT → scene_init` и `SCENE_START_LOCATION_SELECT → scene_start_location_select`.
 
 **Рендеринг (`MessageList.jsx`):**
 - `type: "select_child"` → `<LocationSelectMessage>` — кнопки выбора

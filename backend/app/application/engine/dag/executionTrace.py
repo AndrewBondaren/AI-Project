@@ -7,6 +7,8 @@ from typing import Optional
 from datetime import datetime
 
 
+# LEGACY [чат, вне DAGEngine] NodeRunner.run → state.traces. Читателей списка не найдено.
+# ExecutionEvents.finished читает другой тип из runtime.dag.executionTrace.
 @dataclass
 class ExecutionTrace:
     node_id: str

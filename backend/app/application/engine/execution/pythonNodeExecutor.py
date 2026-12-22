@@ -5,7 +5,9 @@
 from app.application.engine.nodes.pojo.nodeResult import NodeResult
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.executors связывает executor_cls старых Python-нод с экземпляром.
 class PythonNodeExecutor:
 
+    # LEGACY [чат] NodeRunner.run → context["executors"][registration.executor_cls] → node.execute(state, context).
     async def execute(self, node, state, context) -> NodeResult:
         return await node.execute(state, context)

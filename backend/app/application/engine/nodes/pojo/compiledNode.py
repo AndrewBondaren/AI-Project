@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from app.application.engine.nodes.pojo.baseNode import BaseNode
 
 
+# LEGACY [чат, вне DAGEngine] GraphCompiler._compile_nodes связывает ноду с правилами
+# для фильтрации и ExecutionPlan.nodes.
 @dataclass(frozen=True)
 class CompiledNode:
 

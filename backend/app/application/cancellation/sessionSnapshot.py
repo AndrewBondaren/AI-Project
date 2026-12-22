@@ -5,6 +5,7 @@
 from dataclasses import dataclass
 
 
+# LEGACY [чат, вне DAGEngine] LLMExecutionEngine.run при отмене → chat_stream при resume из pending.snapshot.
 @dataclass
 class SessionSnapshot:
     session_id: str

@@ -10,11 +10,14 @@ from app.application.engine.prompt.schemaBuilder import build_strict_schema
 _GLOBAL_DSL_KEY = "llm_group"
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.payload_builder → LLMAggregateExecutor и RepairBuilder.
 class LLMGroupPayloadBuilder:
 
+    # LEGACY [чат] EngineWiring.payload_builder передаёт DSLResolver.
     def __init__(self, dsl_resolver: DSLResolver):
         self.dsl_resolver = dsl_resolver
 
+    # LEGACY [чат] LLMAggregateExecutor.execute и RepairBuilder.build запрашивают LLMPayload.
     def build(self, nodes: list, dsl_keys: dict, state) -> LLMPayload:
         return LLMPayload(
             player_message=state.message,
@@ -34,6 +37,7 @@ class LLMGroupPayloadBuilder:
             },
         )
 
+    # LEGACY [чат] build собирает context_data для NodeSection из результатов зависимостей.
     def _collect_deps(self, node, state) -> dict:
         return {
             dep: state.node_results[dep]

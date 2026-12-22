@@ -7,6 +7,7 @@ from typing import Optional, Type
 
 from .baseNode import BaseNode
 
+# LEGACY [чат, вне DAGEngine] GraphCompiler._split_by_phase → _build_llm_groups для двух деклараций intentDetection.
 @dataclass(frozen=True, kw_only=True)
 class LLMNode(BaseNode):
 

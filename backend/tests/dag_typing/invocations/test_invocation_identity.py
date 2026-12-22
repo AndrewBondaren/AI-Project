@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from pydantic import TypeAdapter
 
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
+from app.application.engine.contracts.invocation.nodeStep import Complete
 from app.application.engine.contracts.nodeContract import NodeContract
 from app.application.engine.registration.nodeRegistry import NodeRegistry
 from app.application.engine.runtime.dag.context.dagContext import DAGContext
@@ -52,6 +53,11 @@ class InvocationIdentityTests(unittest.TestCase):
         self.owner = InvocationCoordinator.create(self.plan, EXECUTION, REVISION, Nested.id, 12, Payload())
 
     def test_collision_rejected_without_reusing_or_creating_a_record(self):
+        for _ in range(2):
+            current, = self.owner.ready()
+            self.owner.begin(current)
+            self.owner.accept(current, Complete(Payload()))
+        completed = CheckpointCodec.encode(self.owner.graph)
         instance = PlanInstanceId("a")
         first = self.owner.allocate(Nested.id, instance)
         self.assertEqual(first.invocation_id, "a/b/c")
@@ -60,7 +66,12 @@ class InvocationIdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.owner.allocate(Short.id, PlanInstanceId("a/b"))
         self.assertEqual(CheckpointCodec.encode(self.owner.graph), before)
-        restored = CheckpointCodec.decode(before, self.plan)
+        # An allocated closure cannot run until admitted as a pass or a CALL.
+        with self.assertRaises(RestoreFailure):
+            CheckpointCodec.decode(before, self.plan)
+        admitted = InvocationCoordinator(self.plan, CheckpointCodec.decode(completed, self.plan), 12)
+        admitted.next_pass(Nested.id, REVISION, set(), instance)
+        restored = CheckpointCodec.decode(CheckpointCodec.encode(admitted.graph), self.plan)
         self.assertEqual(restored.records[first.invocation_id], first)
 
     def test_record_reuse_checks_both_components_and_execution(self):

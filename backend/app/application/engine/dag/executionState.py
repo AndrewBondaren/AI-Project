@@ -7,8 +7,11 @@ from app.application.engine.dag.executionLevelSnapshot import ExecutionLevelSnap
 from app.application.engine.dag.executionTrace import ExecutionTrace
 
 
+# LEGACY [чат, вне DAGEngine] LLMExecutionEngine.run → GraphCompiler.compile → DAGExecutor.execute.
 class ExecutionState:
 
+    # LEGACY [чат] LLMExecutionEngine.run создаёт состояние и для нового сообщения, и
+    # при восстановлении SessionSnapshot.
     def __init__(self, message: str, session):
 
         #request context (read-only после init)

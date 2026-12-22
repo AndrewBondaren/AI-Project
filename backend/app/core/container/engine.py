@@ -78,6 +78,7 @@ class EngineWiring:
     # GRAPH
     # =====================================================
 
+    # LEGACY [чат] llm_engine → GraphCompiler.precompile по глобальному NODE_REGISTRY.
     def graph_compiler(self):
         if self._graph_compiler is None:
             compiler = GraphCompiler(
@@ -104,6 +105,7 @@ class EngineWiring:
             )
         return self._dsl_resolver
 
+    # LEGACY [чат] llm_aggregate_executor и repair_orchestrator → LLMGroupPayloadBuilder.
     def payload_builder(self):
         if self._payload_builder is None:
             self._payload_builder = LLMGroupPayloadBuilder(
@@ -115,11 +117,13 @@ class EngineWiring:
     # VALIDATION
     # =====================================================
 
+    # LEGACY [чат] node_runner и llm_validator → NodeValidator с доступом к старому state.
     def node_validator(self):
         if self._node_validator is None:
             self._node_validator = NodeValidator()
         return self._node_validator
 
+    # LEGACY [чат] llm_aggregate_executor и repair_orchestrator → LLMValidator.
     def llm_validator(self):
         if self._llm_validator is None:
             self._llm_validator = LLMValidator(
@@ -132,11 +136,13 @@ class EngineWiring:
     # REPAIR
     # =====================================================
 
+    # LEGACY [чат] llm_engine → RepairPatchApplier для pending_patches.
     def repair_patch_applier(self):
         if self._repair_patch_applier is None:
             self._repair_patch_applier = RepairPatchApplier()
         return self._repair_patch_applier
 
+    # LEGACY [чат] llm_aggregate_executor → RepairOrchestrator с RepairBuilder и DSLFailureProjector.
     def repair_orchestrator(self):
         if self._repair_orchestrator is None:
             self._repair_orchestrator = RepairOrchestrator(
@@ -153,11 +159,13 @@ class EngineWiring:
     # EXECUTION
     # =====================================================
 
+    # LEGACY [чат] executors → PythonNodeExecutor для старых декораторов.
     def python_node_executor(self):
         if self._python_node_executor is None:
             self._python_node_executor = PythonNodeExecutor()
         return self._python_node_executor
 
+    # LEGACY [чат] dag_executor → LLMAggregateExecutor для LLMGroup.
     def llm_aggregate_executor(self):
         if self._llm_aggregate_executor is None:
             self._llm_aggregate_executor = LLMAggregateExecutor(
@@ -170,6 +178,7 @@ class EngineWiring:
             )
         return self._llm_aggregate_executor
 
+    # LEGACY [чат] dag_executor → NodeRunner с глобальным NODE_REGISTRY.
     def node_runner(self):
         if self._node_runner is None:
             self._node_runner = NodeRunner(
@@ -177,6 +186,7 @@ class EngineWiring:
             )
         return self._node_runner
 
+    # LEGACY [чат] llm_engine → engine.dag.dagExecutor.DAGExecutor для старого плана.
     def dag_executor(self):
         if self._dag_executor is None:
             self._dag_executor = DAGExecutor(
@@ -185,6 +195,7 @@ class EngineWiring:
             )
         return self._dag_executor
 
+    # LEGACY [чат] llm_engine → LLMExecutionEngine._build_context → NodeRunner.run.
     def executors(self) -> dict:
         return {
             PythonNodeExecutor: self.python_node_executor(),
@@ -194,11 +205,13 @@ class EngineWiring:
     # ENGINE
     # =====================================================
 
+    # LEGACY [чат] llm_engine → ResponseResolver с таблицей _OUTPUT_NODE.
     def response_resolver(self):
         if self._response_resolver is None:
             self._response_resolver = ResponseResolver()
         return self._response_resolver
 
+    # LEGACY [чат] SessionWiring.chat_service → LLMExecutionEngine для POST /chat и /chat/stream.
     def llm_engine(self):
         if self._llm_engine is None:
             self._llm_engine = LLMExecutionEngine(

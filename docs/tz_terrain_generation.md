@@ -1374,9 +1374,9 @@ async def has_column_cells(world_uid: str, x: int, y: int) -> bool:
     """Есть ли хотя бы одна cell в колонке (x,y) — materialized skeleton."""
 ```
 
-`check_terrain.has_terrain` = `has_column_cells(world, map_x, map_y)` **OR** `has_cells_for_location` (indoor / settlement tagged).
+**TR-LAZY-LOAD.** В прежней схеме предполагалась проверка `has_column_cells(world, map_x, map_y)` **OR** `has_cells_for_location` (indoor / settlement tagged). В чате [check_terrain](../backend/app/application/engine/nodes/pojo/python/terrain/checkTerrainNode.py#L78) проверяет только локацию, [eager_terrain](../backend/app/application/engine/nodes/pojo/python/terrain/eagerTerrainNode.py#L60) читает её ячейки, [lazy_terrain](../backend/app/application/engine/nodes/pojo/python/terrain/lazyTerrainNode.py#L85) сохраняет результат `generate_minimal` через `insert_bulk_ignore`. Схемы ниже иллюстрируют требования к загрузке. Имена нод, `shared_context` и способ записи из примеров не задают контракт нового движка. См. [проект перехода Terrain](../.cursor/plans/terrain-dag-transition.md#L15).
 
-#### Target flow — eager (cells уже в БД)
+#### Прежняя схема eager (cells уже в БД)
 
 ```
 check_terrain → has_terrain=True
@@ -1384,7 +1384,7 @@ eager_terrain → MapCellService.get_scene_volume(world_uid, map_x, map_y, map_z
 terrain_context → cells в shared_context
 ```
 
-#### Target flow — lazy (колонка пуста, wilderness)
+#### Прежняя схема lazy (колонка пуста, wilderness)
 
 ```
 check_terrain → has_terrain=False
@@ -1584,11 +1584,11 @@ flowchart TB
 
 ### Потом — DAG (только с мастером, после gate)
 
-> Спека и impl **только после** § Gate в [`tz_world_generation_dag.md`](./tz_world_generation_dag.md): полное тестирование генераторов (G1–G4) + **явное** снятие gate мастером. Ниже — **target**, не backlog для агента.
+> Историческая схема из [World Generation DAG](tz_world_generation_dag.md#L9). Сохраняются условия G1–G4 и явное разрешение мастера. Состав нод и зависимости сверять с [GEN](../.cursor/plans/gen-dag-node-dependency.md) и [проектом перехода Terrain](../.cursor/plans/terrain-dag-transition.md).
 
 ```mermaid
 flowchart TB
-  subgraph mat [Materialization DAG — target]
+  subgraph mat [Materialization DAG — прежний проект]
     CW[check_world_materialization]
     PR[resolve_pole_field node]
     GS["generate_surface node\nP1 → HY → gap → P2"]
@@ -1597,7 +1597,7 @@ flowchart TB
     GCl[generate_climate]
     CW --> PR --> GS --> GO --> GCv --> GCl
   end
-  subgraph play [Gameplay — уже есть, не менять без ревью]
+  subgraph play [Gameplay — старый чат]
     CT[check_terrain]
     LT[lazy_terrain]
     LS[lazy_settlement]
@@ -1802,7 +1802,7 @@ world_load / first_need
 - `lazy_terrain` → `generate_minimal` (только orphan repair)
 - HTTP `POST …/generate-z-slice` + `TerrainBatchOrchestrator.save_z_slice` — ✅ есть, gameplay **не** wired
 
-**Целевой flow:** § **TR-LAZY-LOAD** + pack entry-first — сначала service/debug; ноды — после gate.
+**Требования к загрузке** — § **TR-LAZY-LOAD** + pack entry-first. Сначала service/debug, подключение нод после gate. Ниже приведён эскиз со старыми именами нод.
 
 ```
 check_terrain → has_column_cells OR has_cells_for_location OR pack chunk present

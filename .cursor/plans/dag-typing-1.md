@@ -74,7 +74,7 @@ SoT API и поведения: `docs/tz_engine_node_context.md` §§6–12. Об
 
 - `NodeStatus` уже существует: перенести, дополнить CANCELLED/GATED, обновить все imports; второй enum не создавать. `NodeKind`, `TaskType`, `PythonNodeError`, ValidationStatus/ValidationResult, NodeValidationError/NodeErrorSeverity, ContractValidator, schemaBuilder переиспользовать.
 - Общих ExecutionIdentity/OutputRef/DAGContext в `dataModel`/`app/ids` не обнаружено. Новые технические ID — не RegistryKey доменных реестров; допустимость их строкового представления явно описана в ТЗ §6.1.
-- Реальный ExecutionPlan импортируется из `application/engine/dag/executionPlan.py`; `graphs/executionPlan.py` содержит закомментированную старую схему и не является целевым контрактом. Не переносить его и не чистить заодно.
+- Старый чат импортирует [ExecutionPlan](../../backend/app/application/engine/dag/executionPlan.py#L22) из `application/engine/dag/executionPlan.py`. Закомментированный `graphs/executionPlan.py` удалён отдельно от B2.
 - `application/contracts/contracts.py` и конкретные contracts/validators нод — инвентарь GEN-DAG-1; не копировать их в generic dataModel/engine.
 - SnapshotStore — in-memory. Новые SQL/codec/event-store не создаются. RepairPatchApplier сейчас повторно пишет node_results; его конкретная замена относится к GEN-DAG-1, а не считается готовой доменной транзакцией.
 - Из usages `shared_context` исключать одноимённое поле cascade по его смыслу, а не удалять механически по grep.
@@ -165,7 +165,7 @@ SoT API и поведения: `docs/tz_engine_node_context.md` §§6–12. Об
 | R/repair; R/repair/pojo | 0 → 3; 0 → 1 | typed repair builder/projector/orchestrator/context |
 | E/diagnostics | 0 → 3 | emitter M22, lifecycle projection M37, application control diagnostics M38 |
 | C; C/typed | 6 → 4; 0 → 2 | старые memory snapshot/store до B2; target typed версии |
-| E/graphs; E/dag; E/execution | 2 → 1; 5 → 0; 3 → 0 | predecessor реализации удаляются B2, закомментированный E/graphs/executionPlan.py вне scope |
+| E/graphs; E/dag; E/execution | 1 → 0; 5 → 0; 3 → 0 | B2 снимает старые реализации. В E/graphs после [отдельной очистки](dag-legacy-inventory.md#L16) остался только graphCompiler.py |
 | E/prompt; E/prompt/pojo | 4 → 3; 3 → 0 | сохранить DSL/schema helpers, удалить predecessor typed replacements B2 |
 | E/repair; E/repair/pojo | 5 → 2; 1 → 0 | B2 удаляет 3 predecessor runtime файла; RepairPatchApplier удаляет GEN отдельно |
 | E/validation | 6 → 2 | B2 удаляет 4 predecessor runtime файла, сохраняет общие validation errors/status |
@@ -277,7 +277,7 @@ WARN для существующих >5: E/nodes/pojo 7→0, E/validation 6→2,
 - `core/container/engine.py`, chat/cancellation HTTP callers: сохраняемые модули, которые GEN переключает точечно, а не файлы на удаление в B2.
 - `engine/taskType.py`, `engine/rules/`, `engine/prompt/{dslResolver,dslRegistry,schemaBuilder}.py`, `engine/validation/{validationStatus,nodeValidationError}.py`, `engine/repair/repairMode.py`, `engine/nodeTypes/support/{nodeKind,nodeCost}.py`: переиспользуются target, `TODO(B2/...)` на них не ставится.
 - `engine/nodes/nodeRuntimeState.py` (M29): не является активным дублирующим production execution path, replacement-класс не создавался; это сохранённый consumer единого NodeStatus и предмет отдельного usage решения. `engine/errors.py` также не включается автоматически в cleanup без самостоятельного usage решения.
-- `engine/graphs/executionPlan.py`: закомментированный исторический файл вне scope этого плана, не путать с активным `engine/dag/executionPlan.py` из B2-L10.
+- `engine/graphs/executionPlan.py` удалён вне этого плана. Активный `engine/dag/executionPlan.py` остаётся в B2-L10.
 - Уже удалённые при A1.1/A1.2 исходные NodeStatus/NodeKind/NodeCost/PythonNodeError paths не восстанавливаются ради marker.
 
 Приёмка B2: каждый B2-L01…B2-L33 удалён либо имеет явное пересогласованное решение с владельцем/причиной; нет зависимостей от удалённых символов, legacy aliases/adapters и свободных engine node_results/shared_context. Одноимённый cascade shared_context исключается по смыслу. Выполнить planned `test_cleanup.py`, ALL/TYPE и scoped DIFF. Этот реестр не объявляет B2 выполненным.

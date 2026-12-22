@@ -6,12 +6,15 @@ from app.application.engine.validation.validationStatus import ValidationResult,
 from app.application.engine.validation.nodeValidationContext import NodeValidationContext
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.llm_validator → LLMAggregateExecutor и RepairOrchestrator.
 class LLMValidator:
 
+    # LEGACY [чат] EngineWiring.llm_validator передаёт ContractValidator и NodeValidator.
     def __init__(self, contract_validator, node_validator):
         self.contract_validator = contract_validator
         self.node_validator = node_validator
 
+    # LEGACY [чат] LLMAggregateExecutor._validate_all и RepairOrchestrator._validate_failed проверяют ответ ноды.
     def validate(self, ctx: NodeValidationContext) -> ValidationResult:
 
         # 1. структура contract_json

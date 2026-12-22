@@ -14,6 +14,10 @@ _CALL_KEY = TypeAdapter[CallKey](CallKeyValue)
 RequestIndex = NewType("RequestIndex", int)
 
 
+def canonical_call_key(key: CallKey) -> CallKey:
+    return _CALL_KEY.validate_python(key)
+
+
 @dataclass(frozen=True)
 class Complete[O: BaseModel]:
     output: O
@@ -36,7 +40,7 @@ class Dispatch:
     input: BaseModel
 
     def __post_init__(self) -> None:
-        _CALL_KEY.validate_python(self.key)
+        object.__setattr__(self, "key", canonical_call_key(self.key))
         if not isinstance(self.input, self.target.input_type):
             raise TypeError("call input does not match target")
 
@@ -68,30 +72,55 @@ class CallGroup[S: BaseModel]:
         validate_requests(self.requests)
 
 
+def _dispatch(value: object) -> Dispatch | None:
+    return value if isinstance(value, Dispatch) else None
+
+
 def validate_requests(requests: tuple[Dispatch, ...], *,
-                      report: Callable[[RequestIndex | None, str, str], None] | None = None) -> None:
+                      report: Callable[[RequestIndex | None, str, str], None] | None = None,
+                      malformed: Callable[[RequestIndex | None, str], None] | None = None,
+                      ) -> tuple[tuple[RequestIndex, CallKey | None, Dispatch], ...]:
     if type(requests) is not tuple:
-        raise TypeError("requests must be an immutable tuple")
+        message = "requests must be an immutable tuple"
+        if malformed is None:
+            raise TypeError(message)
+        malformed(None, message)
+        return ()
     message = "call group requires nonempty requests with distinct keys"
     if not requests:
         if report is None:
             raise ValueError(message)
         report(None, "empty_group", message)
     keys: set[CallKey] = set()
-    for index, request in enumerate(requests):
+    indexed: list[tuple[RequestIndex, CallKey | None, Dispatch]] = []
+    for index, item in enumerate(requests):
+        request = _dispatch(item)
+        if request is None:
+            if malformed is None:
+                raise TypeError("expected a CALL request")
+            malformed(RequestIndex(index), "expected a CALL request")
+            continue
+        key: CallKey | None = None
         try:
-            key = _CALL_KEY.validate_python(request.key)
+            key = canonical_call_key(request.key)
+        except AttributeError as exc:
+            if malformed is None:
+                raise TypeError("missing CALL key") from exc
+            malformed(RequestIndex(index), "missing CALL key")
         except ValidationError as exc:
             if report is None:
                 raise
             for error in exc.errors(include_input=False):
                 report(RequestIndex(index), error["type"], error["msg"])
+        indexed.append((RequestIndex(index), key, request))
+        if key is None:
             continue
         if key in keys:
             if report is None:
                 raise ValueError(message)
             report(RequestIndex(index), "duplicate_key", message)
         keys.add(key)
+    return tuple(indexed)
 
 
 type NodeStep[O: BaseModel, S: BaseModel] = Complete[O] | SuspendedCall[S] | CallGroup[S] | WaitInput[S, BaseModel, BaseModel]

@@ -10,6 +10,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from app.application.engine.contracts.invocation.executionStore import OwnershipConflict, RestoreFailure
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
+from app.application.engine.runtime.invocations.interaction import waitValidation
 from app.application.engine.runtime.invocations.memoryExecutionStore import MemoryExecutionStore
 
 from app.application.engine.contracts.invocation.inputWait import (
@@ -225,8 +226,12 @@ class InputWaitTests(unittest.IsolatedAsyncioTestCase):
             # The review probe changes only the child status in a quiescent checkpoint.
             original.records[child_id].status = graph.records[child_id].status
             _, plan = f.runtime(entry=AskAndFormat, counter=Ask, counter_wait=CHOICE)
-            decoded = CheckpointCodec.decode(CheckpointCodec.encode(original), plan)
+            pending = CheckpointCodec.encode(original)
+            self.assertTrue(waitValidation.completed_join(original, plan))
+            self.assertEqual(CheckpointCodec.encode(original), pending)
+            decoded = CheckpointCodec.decode(pending, plan)
             self.assertFalse(decoded.waiting_for_input)
+            self.assertEqual(CheckpointCodec.decode(CheckpointCodec.encode(decoded), plan), decoded)
         with closing(sqlite3.connect(self.path)) as third:
             result = await engine(third).resume(KEY, max_passes=1, options=OPTIONS)
             self.assertEqual(result.data, f.Text(text="cancelled/count=4"))

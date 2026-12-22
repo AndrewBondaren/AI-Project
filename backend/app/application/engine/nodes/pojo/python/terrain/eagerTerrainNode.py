@@ -13,6 +13,7 @@ from app.application.engine.taskType import TaskType
 logger = logging.getLogger(__name__)
 
 
+# LEGACY [чат, вне DAGEngine] EagerTerrainNode.execute при пустом чтении существующего ландшафта → NodeRunner.run.
 class EagerTerrainEmptyError(PythonNodeError):
     """has_terrain=True, но get_by_location вернул пустой список — несогласованность DB."""
     code = "eager_terrain_empty"
@@ -20,6 +21,7 @@ class EagerTerrainEmptyError(PythonNodeError):
     user_message = "Данные terrain повреждены. Обратитесь к администратору."
 
 
+# LEGACY [чат, вне DAGEngine] register_python → eager_terrain на одном уровне с lazy_terrain после check_terrain.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class EagerTerrainNode(PythonNode):
@@ -44,6 +46,7 @@ class EagerTerrainNode(PythonNode):
     deps:            list = field(default_factory=lambda: ["check_terrain"])
     possible_errors: list = field(default_factory=lambda: [EagerTerrainEmptyError])
 
+    # LEGACY [чат] PythonNodeExecutor.execute → get_by_location при has_terrain, иначе результат с признаком skipped.
     async def execute(self, state, context) -> NodeResult:
         check = state.node_results["check_terrain"]
 

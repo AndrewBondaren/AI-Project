@@ -9,11 +9,13 @@ from app.application.engine.repair.pojo.nodeFailureContext import NodeFailureCon
 from app.application.engine.repair.repairMode import RepairMode
 
 
+# LEGACY [чат, вне DAGEngine] RepairBuilder.build → RepairOrchestrator.repair.
 @dataclass
 class LLMRepairPayload(LLMPayload):
     errors: list[NodeFailureContext]
     mode: RepairMode = field(default=RepairMode.MAXIMUM)
 
+    # LEGACY [чат] RepairOrchestrator.repair сериализует повторный запрос с учётом RepairMode.
     def to_dict(self) -> dict:
         errors_list = [
             {

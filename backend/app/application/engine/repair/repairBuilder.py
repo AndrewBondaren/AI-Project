@@ -7,12 +7,15 @@ from app.application.engine.prompt.pojo.llmRepairPayload import LLMRepairPayload
 from app.application.engine.repair.dslFailureProjector import DSLFailureProjector
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.repair_orchestrator → сборка повторного запроса.
 class RepairBuilder:
 
+    # LEGACY [чат] EngineWiring.repair_orchestrator передаёт построитель группы и DSLFailureProjector.
     def __init__(self, payload_builder: LLMGroupPayloadBuilder, failure_projector: DSLFailureProjector):
         self.payload_builder = payload_builder
         self.failure_projector = failure_projector
 
+    # LEGACY [чат] RepairOrchestrator.repair → LLMGroupPayloadBuilder.build и DSLFailureProjector.project.
     def build(
         self,
         failed_nodes: list,

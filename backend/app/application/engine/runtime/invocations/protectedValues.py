@@ -14,8 +14,9 @@ from app.application.engine.runtime.invocations.calls.join import check_joins
 from app.application.engine.runtime.invocations.valueProjection import ProjectedValue, Variants, fingerprint, project
 from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.dataModel.engine.dag.identity import (
-    CallKey, ContractId, ContractVersion, ExecutionId, InvocationId, NodeId, PlanInstanceId, PlanRevision,
+    ContractId, ContractVersion, ExecutionId, InvocationId, NodeId, PlanInstanceId, PlanRevision,
 )
+from app.dataModel.engine.dag.invocations.callBinding import CallMember, CallStep, child_binding
 from app.dataModel.engine.dag.invocations.projection import Projection, ProjectionFormat
 from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationRecord, InvocationSlot as Slot, InvocationStatus
 from app.dataModel.fields.validatedFieldPath import ValidatedFieldPath
@@ -38,24 +39,38 @@ def error_variant[E: NodeError](types: tuple[type[E], ...], index: int) -> type[
     return types[index]
 
 
-class _Binding(NamedTuple):
+class _StaticAddress(NamedTuple):
     execution: ExecutionId
     invocation: InvocationId
-    instance: PlanInstanceId
     node: NodeId
     contract: ContractId
     version: ContractVersion
-    caller: InvocationId | None
-    caller_step: int | None
-    key: CallKey | None
+
+
+class _Binding(NamedTuple):
+    address: _StaticAddress | tuple[CallStep, CallMember]
+    instance: PlanInstanceId
     state_contract: tuple[ContractId, ContractVersion] | None
     error_index: int | None
 
+    def projection(self) -> tuple[object, ...]:
+        if isinstance(self.address, _StaticAddress):
+            execution, invocation, node, contract, version = self.address
+            return (execution, invocation, self.instance, node, contract, version, None, None, None,
+                    self.state_contract, self.error_index)
+        step, member = self.address
+        return (step.execution_id, member.invocation_id, self.instance, member.node_id,
+                member.contract_id, member.version, step.caller, step.step, member.key,
+                self.state_contract, self.error_index)
+
 
 def _binding(record: InvocationRecord, slot: Slot) -> _Binding:
+    call = child_binding(record)
+    if call is None and any(item is not None for item in (record.caller_invocation_id, record.caller_step, record.call_key)):
+        raise RestoreFailure("partial protected CALL binding")
     return _Binding(
-        record.execution_id, record.invocation_id, record.plan_instance_id, record.node_id,
-        record.contract_id, record.version, record.caller_invocation_id, record.caller_step, record.call_key,
+        call or _StaticAddress(record.execution_id, record.invocation_id, record.node_id, record.contract_id, record.version),
+        record.plan_instance_id,
         record.state_contract if slot is Slot.CONTINUATION else None,
         record.error_index if slot is Slot.TERMINAL else None,
     )
@@ -71,7 +86,7 @@ class _Origin(NamedTuple):
     attempt: int
 
     def digest(self, format: ProjectionFormat, value: ProjectedValue) -> str:
-        address = (self.binding, _slot_projection(self.slot), self.pass_number,
+        address = (self.binding.projection(), _slot_projection(self.slot), self.pass_number,
                    self.producer, self.revision, self.step, self.attempt)
         return fingerprint(format, address, value.data)
 
@@ -117,8 +132,8 @@ class ProtectedValues:
         self._producers[record.invocation_id] = graph.pass_number
 
     @contextmanager
-    def stage_call(self) -> Generator["ProtectedValues"]:
-        # Immutable evidence can be shared until creation or dispatch succeeds.
+    def stage(self) -> Generator["ProtectedValues"]:
+        # Immutable evidence can be shared until the graph transition succeeds.
         draft = copy(self)
         draft._slots = self._slots.copy()
         draft._producers = self._producers.copy()
@@ -145,7 +160,7 @@ class ProtectedValues:
         if self._producers.keys() != graph.records.keys() or self._root != graph.root:
             raise RestoreFailure("changed protected producer set")
         for key, record in graph.records.items():
-            if record.invocation_id != key:
+            if record.invocation_id != key or not graph.owns(record):
                 raise RestoreFailure("protected invocation changed key")
             if record.caller_invocation_id is not None and record.input is None:
                 raise RestoreFailure("missing protected CALL input")

@@ -4,10 +4,13 @@ from pydantic import BaseModel, TypeAdapter
 
 from app.application.engine.contracts.executionBindings import LifecycleBinding
 from app.application.engine.contracts.invocation.executionOptions import InvocationOptions
-from app.application.engine.contracts.invocation.executionStore import Checkpoint, OwnershipConflict, RestoreFailure
+from app.application.engine.contracts.invocation.executionStore import (
+    Checkpoint, CheckpointChanged, OwnershipConflict, RestoreFailure, require_call_bindings,
+)
 from app.application.engine.contracts.invocation.inputWait import InputConflict, ResumeInput
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
+from app.application.engine import invocationTransitions
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
 from app.application.engine.runtime.invocations.ownedExecution import OwnedExecution
 from app.application.engine.runtime.invocations.sessionFrame import SessionFrame
@@ -36,17 +39,30 @@ class ExecutionInteraction[O: BaseModel]:
             raise PermissionError("authenticated interaction binding required")
         return settings
 
-    def _interaction_graph(self, execution_id: ExecutionId, settings: InvocationOptions,
-                           saved: Checkpoint) -> tuple[InvocationGraph, ExecutionPlan]:
-        header = InvocationGraph.model_validate_json(saved.blob)
+    @staticmethod
+    def _header(execution_id: ExecutionId, settings: InvocationOptions, saved: Checkpoint) -> InvocationGraph:
+        try:
+            header = InvocationGraph.model_validate_json(saved.blob)
+        except ValueError as exc:
+            raise RestoreFailure("invalid interaction checkpoint") from exc
         InputWaitCoordinator.check_owner(header, settings.interaction)
         if header.execution_id != execution_id or header.session is None:
             raise RestoreFailure("invalid interaction execution")
+        if saved.stop_intent is not None:
+            raise InputConflict("execution is stopping")
+        try:
+            header.require_active_capacity(settings.invocation_limit)
+        except ValueError as exc:
+            raise RestoreFailure("incompatible interaction capacity") from exc
+        return header
+
+    def _interaction_graph(self, execution_id: ExecutionId, settings: InvocationOptions,
+                           saved: Checkpoint) -> tuple[InvocationGraph, ExecutionPlan]:
+        header = self._header(execution_id, settings, saved)
+        assert header.session is not None
         frame = SessionFrame.model_validate_json(header.session)
         if frame.cursor is None:
             raise RestoreFailure("missing lifecycle cursor")
-        if saved.stop_intent is not None:
-            raise InputConflict("execution is stopping")
         revision, plan = self._binding.compile(frame.cursor.task_type, frame.metadata.pass_number)
         graph = CheckpointCodec.decode(saved.blob, plan)
         if revision != graph.revision or plan.invocation_root != graph.records[graph.root].node_id:
@@ -55,11 +71,15 @@ class ExecutionInteraction[O: BaseModel]:
 
     async def accept_input[U: BaseModel](self, execution_id: ExecutionId, request: ResumeInput[U]) -> InputReceipt:
         settings = self._interaction_settings()
-        before = await settings.store.load(execution_id)
-        if before.stop_intent is not None:
-            self._interaction_graph(execution_id, settings, before)
         try:
-            claim = await settings.store.claim(execution_id, runtime_uid(), settings.lease_seconds)
+            while True:
+                before = await settings.store.load(execution_id)
+                graph, plan = self._interaction_graph(execution_id, settings, before)
+                try:
+                    claim = await settings.store.claim(execution_id, runtime_uid(), settings.lease_seconds, expected=before)
+                    break
+                except CheckpointChanged:
+                    continue
         except OwnershipConflict:
             saved = await settings.store.load(execution_id)
             graph, _ = self._interaction_graph(execution_id, settings, saved)
@@ -68,8 +88,9 @@ class ExecutionInteraction[O: BaseModel]:
                 raise InputConflict("child wait was cancelled") from None
             raise
         try:
-            saved = await settings.store.load(execution_id)
-            graph, plan = self._interaction_graph(execution_id, settings, saved)
+            saved = await settings.store.load_claimed(claim)
+            if saved != before:
+                graph, plan = self._interaction_graph(execution_id, settings, saved)
             receipt, fresh = InputWaitCoordinator.accept(graph, plan, request, settings.interaction)
             if fresh:
                 owned = OwnedExecution(settings.store, claim, saved.revision, graph, settings.lease_seconds)
@@ -104,12 +125,8 @@ class ExecutionInteraction[O: BaseModel]:
         while True:
             saved = await settings.store.load(execution_id)
             graph, _ = self._interaction_graph(execution_id, settings, saved)
-            if graph.response is not None or graph.failure is not None or graph.cancellation is not None:
+            if not invocationTransitions.cancel_execution(graph):
                 return
-            for record in graph.records.values():
-                if not record.status.is_terminal:
-                    record.status = InvocationStatus.CANCELLED
-            graph.waiting_for_input = False
-            graph.cancellation = "execution cancelled"
+            require_call_bindings(graph)
             if await settings.store.cancel(execution_id, saved.revision, CheckpointCodec.encode(graph)):
                 return

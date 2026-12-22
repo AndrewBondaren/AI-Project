@@ -90,7 +90,7 @@ class DAGContext:
             execution_id=self._execution_id, node_id=node_id, invocation_id=invocation,
             attempt=self._counters.get(invocation, 0) + 1, plan_revision=plan_revision,
         )
-        self._remove_current(self._affected(removed=(node_id,)))
+        self.invalidate_outputs((node_id,))
         self._errors.pop(invocation, None)
         self._counters[invocation] = identity.attempt
         self._open[invocation] = identity
@@ -235,7 +235,10 @@ class DAGContext:
             {node_id: self._record(node_id).domain_reads for node_id in self._current_nodes},
             confirmed_domain_revisions,
         )
-        return self._remove_current(self._affected(removed=seeds))
+        return self.invalidate_outputs(seeds)
+
+    def invalidate_outputs(self, nodes: Collection[NodeId]) -> tuple[ExecutionIdentity, ...]:
+        return self._remove_current(self._affected(removed=nodes))
 
     def _affected(
         self, *, removed: Collection[NodeId] = (),

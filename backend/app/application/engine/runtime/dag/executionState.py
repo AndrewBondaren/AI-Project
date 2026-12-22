@@ -164,10 +164,11 @@ class ExecutionState:
         for node_id in current:
             self._statuses[node_id] = NodeStatus.SUCCESS
 
-    def finish_level(self, snapshot: ExecutionLevelSnapshot) -> None:
+    def finish_level(self, snapshot: ExecutionLevelSnapshot, *,
+                     replayed: frozenset[ExecutionIdentity] = frozenset()) -> None:
         for trace in snapshot.traces:
             self._statuses[trace.identity.invocation_id] = trace.status
             self._attempt_passes[trace.identity.invocation_id] = snapshot.pass_number
-        self._traces.extend(snapshot.traces)
+        self._traces.extend(trace for trace in snapshot.traces if trace.identity not in replayed)
         self._levels.append(snapshot)
         self._decision = snapshot.decision

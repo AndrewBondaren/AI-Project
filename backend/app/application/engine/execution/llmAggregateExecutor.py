@@ -18,6 +18,7 @@ from app.application.engine.validation.nodeValidationError import NodeValidation
 from app.application.engine.validation.validationStatus import ValidationResult
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.llm_aggregate_executor → DAGExecutor.execute для температурной группы.
 class LLMAggregateExecutor:
     """
     Выполняет одну LLM temperature-группу как единый агрегированный вызов.
@@ -30,6 +31,7 @@ class LLMAggregateExecutor:
       - успешные результаты накопить в state.pending_patches
     """
 
+    # LEGACY [чат] EngineWiring.llm_aggregate_executor связывает router, DSL, проверку и repair.
     def __init__(self, payload_builder, llm_validator, dsl_resolver, dsl_registry, repair_orchestrator, router):
         self.payload_builder = payload_builder
         self.llm_validator = llm_validator
@@ -38,6 +40,7 @@ class LLMAggregateExecutor:
         self.repair_orchestrator = repair_orchestrator
         self.router = router
 
+    # LEGACY [чат] DAGExecutor.execute → client.chat → проверка группы → node_results и pending_patches.
     async def execute(self, llm_group, plan, state, context):
 
         node_ids = [nid for level in llm_group.levels for nid in level]
@@ -131,12 +134,6 @@ class LLMAggregateExecutor:
             )
 
             # мержим repaired с успешными из первого вызова
-#            for node in nodes:
-#                if node.id not in failed:
-#                    response[node.id] = response[node.id]
-#                else:
-#                    response[node.id] = repaired[node.id]
-
             for node_id, output in repaired.items():
                 response[node_id] = output
 
@@ -154,6 +151,7 @@ class LLMAggregateExecutor:
     # VALIDATE
     # --------------------------------------------------
 
+    # LEGACY [чат] execute проверяет первичный ответ через LLMValidator.validate перед возможным repair.
     def _validate_all(self, nodes, response, state, repair_attempt: int = 0) -> tuple[list, dict]:
 
         failed = []

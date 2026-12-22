@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from app.application.engine.prompt.pojo.nodeSection import NodeSection
 
 
+# LEGACY [чат, вне DAGEngine] LLMGroupPayloadBuilder.build → LLMAggregateExecutor.execute и RepairBuilder.build.
 @dataclass
 class LLMPayload:
     player_message: str
@@ -15,6 +16,7 @@ class LLMPayload:
     response_format_schema: dict
     sections: dict[str, NodeSection]  # node_id -> NodeSection
 
+    # LEGACY [чат] LLMAggregateExecutor.execute без системной роли и LLMRepairPayload.to_dict вне ECONOMY.
     def to_dict(self) -> dict:
         payload = {
             "player_message": self.player_message,
@@ -26,6 +28,7 @@ class LLMPayload:
             payload[node_id] = asdict(section)
         return payload
 
+    # LEGACY [чат] LLMAggregateExecutor.execute отделяет global_dsl для провайдеров с системной ролью.
     def to_user_dict(self) -> dict:
         """Payload without global_dsl — used when dsl is sent as system message."""
         payload = {

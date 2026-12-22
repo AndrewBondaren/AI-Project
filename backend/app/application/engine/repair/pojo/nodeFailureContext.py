@@ -5,6 +5,7 @@
 from dataclasses import dataclass
 
 
+# LEGACY [чат, вне DAGEngine] DSLFailureProjector.project → RepairBuilder.build → LLMRepairPayload.to_dict.
 @dataclass
 class NodeFailureContext:
     node_id: str

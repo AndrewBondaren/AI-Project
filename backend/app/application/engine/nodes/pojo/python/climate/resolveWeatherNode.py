@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 _runtime = ClimateRuntimeAssembler()
 
 
+# LEGACY [чат, вне DAGEngine] register_python → resolve_weather для SCENE_NARRATION,
+# SCENE_COMBAT и LOCAL_SCENE_ANALYSIS.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class ResolveWeatherNode(PythonNode):
@@ -37,6 +39,7 @@ class ResolveWeatherNode(PythonNode):
     deps:            list = field(default_factory=lambda: ["terrain_context"])
     possible_errors: list = field(default_factory=list)
 
+    # LEGACY [чат] PythonNodeExecutor.execute после terrain_context → resolve_weather → shared_context["weather"].
     async def execute(self, state, context) -> NodeResult:
         terrain = state.shared_context.get("terrain", {})
         cells   = terrain.get("cells", [])

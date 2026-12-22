@@ -81,8 +81,9 @@ class PassExecution[O: BaseModel, S: BaseModel]:
                         raise asyncio.CancelledError
                     if decision == LevelDecision.FAIL:
                         if durable is not None and (self._enable_stop_intent or durable.graph.interaction_owner is not None):
-                            root = durable.graph.records[durable.graph.root]
-                            durable.graph.failure = root.diagnostics[-1].message if root.diagnostics else "DAG pass failed"
+                            level = state.levels[-1] if state.levels else None
+                            failure = level.failure if level is not None and level.pass_number == state.pass_number else None
+                            durable.graph.failure = failure.message if failure is not None else "DAG pass failed"
                             if self._enable_stop_intent:
                                 await durable.stop(FailedOutcome(diagnostic=durable.graph.failure))
                             await durable.save()

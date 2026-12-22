@@ -17,7 +17,7 @@ from app.application.engine.runtime.execution.llm.llmRequest import LLMExecution
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
 from app.application.engine.runtime.invocations.ownedExecution import OwnedExecution
-from app.application.engine.contracts.invocation.executionStore import RestoreFailure
+from app.application.engine.contracts.invocation.executionStore import CheckpointChanged, RestoreFailure
 from app.application.engine.runtime.invocations.recovery.executionRecovery import ExecutionRecovery
 from app.application.engine.taskType import TaskType
 from app.dataModel.engine.dag.diagnostics import CancellationRequest
@@ -92,16 +92,28 @@ class ExecutionAdmission[O: BaseModel, S: BaseModel]:
             if settings is not None and plan.invocation_root is not None:
                 if settings.identity_required:
                     try:
-                        claim = await settings.store.claim(execution_id, runtime_uid(), settings.lease_seconds)
+                        if fresh is None:
+                            raise RestoreFailure("missing fresh invocation")
+                        expected_blob = CheckpointCodec.encode(fresh.graph)
+                        while True:
+                            before = await settings.store.load(execution_id)
+                            if (before.revision != 0 or before.stop_intent is not None
+                                    or before.blob != expected_blob or before.status != fresh.graph.checkpoint_status()):
+                                raise RestoreFailure("fresh identity checkpoint changed before claim")
+                            before.checked_graph()
+                            try:
+                                claim = await settings.store.claim(execution_id, runtime_uid(), settings.lease_seconds,
+                                                                   expected=before)
+                                break
+                            except CheckpointChanged:
+                                continue
                     except BaseException:
                         state.release()
                         raise
                     worker_started = False
                     try:
-                        saved = await settings.store.load(execution_id)
-                        if (saved.revision != 0 or fresh is None or
-                                saved.blob != CheckpointCodec.encode(fresh.graph) or
-                                claim.execution_id != execution_id):
+                        saved = await settings.store.load_claimed(claim)
+                        if saved != before or claim.execution_id != execution_id:
                             raise RestoreFailure("fresh identity checkpoint changed before claim")
                         owned = OwnedExecution(settings.store, claim, saved.revision, fresh.graph,
                                                settings.lease_seconds, fresh)
@@ -127,8 +139,7 @@ class ExecutionAdmission[O: BaseModel, S: BaseModel]:
                     finally:
                         if not worker_started:
                             state.release()
-                        if fresh is not None:
-                            fresh.clear_live()
+                        fresh.clear_live()
                         await settings.store.release(claim)
                 state.release()
                 return await self._recovery.resume(execution_id, settings, max_passes, options,

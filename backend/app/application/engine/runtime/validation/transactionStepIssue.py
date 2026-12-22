@@ -7,7 +7,7 @@ from enum import Enum
 from pydantic import BaseModel
 
 from app.application.engine.contracts.invocation.callTarget import TargetSignature
-from app.application.engine.contracts.invocation.nodeStep import Dispatch, RequestIndex, validate_requests
+from app.application.engine.contracts.invocation.nodeStep import CallGroup, Dispatch, RequestIndex, SuspendedCall, validate_requests
 from app.application.engine.runtime.validation.contractValidator import ContractValidator
 from app.application.engine.validation.nodeValidationError import NodeErrorSeverity
 from app.application.engine.validation.validationStatus import ValidationResult, ValidationStatus
@@ -15,6 +15,7 @@ from app.dataModel.validation.diagnostics.validatorAggregationHelper import Vali
 
 
 class StepCheck(Enum):
+    REQUEST = "request"
     KEY = "key"
     TARGET = "target"
     STATE = "state"
@@ -50,9 +51,9 @@ def collect_report(errors: ValidatorAggregationHelper[TransactionStepIssue], che
 def check_step_value[T: BaseModel](
     errors: ValidatorAggregationHelper[TransactionStepIssue], validator: ContractValidator,
     check: StepCheck, value: object, expected: type[T],
-    *, request_index: RequestIndex | None = None,
+    *, request_index: RequestIndex | None = None, exact: bool = True,
 ) -> T | None:
-    if type(value) is not expected:
+    if exact and type(value) is not expected:
         errors.add(TransactionStepIssue(check, ValidationStatus.FAIL, "schema_mismatch",
                                         f"expected exact class {expected.__name__}, got {type(value).__name__}",
                                         NodeErrorSeverity.FAIL, request_index=request_index))
@@ -62,26 +63,57 @@ def check_step_value[T: BaseModel](
     return admitted
 
 
-def admit_call(state: BaseModel, state_type: type[BaseModel], requests: tuple[Dispatch, ...],
-               targets: tuple[TargetSignature, ...], *, protected: bool) -> None:
+def admit_call(outcome: SuspendedCall[BaseModel] | CallGroup[BaseModel], state_type: type[BaseModel],
+               targets: tuple[TargetSignature, ...], *, protected: bool) -> tuple[BaseModel, tuple[Dispatch, ...]]:
     errors = ValidatorAggregationHelper((TransactionStepIssue,))
 
     def key_failure(index: RequestIndex | None, code: str, message: str) -> None:
         errors.add(TransactionStepIssue(StepCheck.KEY, ValidationStatus.FAIL, code, message,
                                         NodeErrorSeverity.FAIL, request_index=index))
 
-    validate_requests(requests, report=key_failure)
-    invalid_keys = bool(errors.snapshot())
-    validator = ContractValidator() if protected else None
-    if validator is not None:
-        check_step_value(errors, validator, StepCheck.STATE, state, state_type)
-    for index, request in enumerate(requests):
-        target = next((target for target in targets if target == request.target), None)
+    def malformed(index: RequestIndex | None, message: str) -> None:
+        errors.add(TransactionStepIssue(StepCheck.REQUEST, ValidationStatus.FAIL, "invalid_request", message,
+                                        NodeErrorSeverity.FAIL, request_index=index))
+
+    try:
+        requests = outcome.requests if isinstance(outcome, CallGroup) else (outcome,)
+    except AttributeError:
+        malformed(None, "missing CALL requests")
+        indexed = ()
+    else:
+        indexed = validate_requests(requests, report=key_failure, malformed=malformed)
+    invalid_keys = any(issue.check is StepCheck.KEY for issue in errors.snapshot())
+    validator = ContractValidator()
+    try:
+        state = outcome.state
+    except AttributeError:
+        state = None
+        errors.add(TransactionStepIssue(StepCheck.STATE, ValidationStatus.FAIL, "missing", "missing CALL state",
+                                        NodeErrorSeverity.FAIL))
+    else:
+        check_step_value(errors, validator, StepCheck.STATE, state, state_type, exact=protected)
+    admitted: list[Dispatch] = []
+    for index, key, request in indexed:
+        try:
+            candidate = request.target
+            target = next((target for target in targets if target.matches(candidate)), None)
+        except AttributeError:
+            malformed(index, "incomplete CALL target")
+            continue
         if target is None:
             errors.add(TransactionStepIssue(StepCheck.TARGET, ValidationStatus.FAIL, "undeclared_target",
                                             "undeclared CALL target", NodeErrorSeverity.FAIL,
-                                            request_index=RequestIndex(index)))
-        elif validator is not None:
-            check_step_value(errors, validator, StepCheck.INPUT, request.input, target.input_type,
-                             request_index=RequestIndex(index))
+                                            request_index=index))
+            continue
+        try:
+            value = request.input
+        except AttributeError:
+            malformed(index, "missing CALL input")
+            continue
+        checked = check_step_value(errors, validator, StepCheck.INPUT, value, target.input_type,
+                                   request_index=index, exact=protected)
+        if key is not None and checked is not None:
+            admitted.append(Dispatch(key, target, checked))
     errors.raise_if_any(ValueError if invalid_keys else TypeError)
+    assert state is not None
+    return state, tuple(admitted)

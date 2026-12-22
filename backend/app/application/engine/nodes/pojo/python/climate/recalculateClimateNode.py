@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 _orchestrator = ClimateOrchestratorService()
 
 
+# LEGACY [вне планов чата] nodes/__init__.py регистрирует recalculate_climate. Пустой
+# supported_tasks исключает её из планов чата.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class RecalculateClimateNode(PythonNode):
@@ -32,6 +34,7 @@ class RecalculateClimateNode(PythonNode):
     deps:            list = field(default_factory=list)
     possible_errors: list = field(default_factory=list)
 
+    # LEGACY [вне планов чата] Вызовов не найдено. GraphCompiler._filter отсекает ноду до post_llm и пересчёта климата.
     async def execute(self, state, context) -> NodeResult:
         world_uid = state.session.meta.get("world_uid")
         world     = await context["world_repo"].get_by_id(world_uid)

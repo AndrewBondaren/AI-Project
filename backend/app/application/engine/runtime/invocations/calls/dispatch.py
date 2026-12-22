@@ -1,5 +1,6 @@
 """Prepare new CALL addresses and values, or verify an exact replay."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from pydantic import BaseModel
@@ -12,6 +13,7 @@ from app.application.engine.runtime.validation.transactionStepIssue import admit
 from app.dataModel.engine.dag.identity import (
     ContractId, ContractVersion, NodeId, PlanInstanceId, call_plan_instance, invocation_id,
 )
+from app.dataModel.engine.dag.invocations.callBinding import AcceptedCallGroup, CallMember, CallStep
 from app.dataModel.engine.dag.invocations.record import InvocationRecord, InvocationSlot as Slot, InvocationStatus as Status
 
 
@@ -42,30 +44,34 @@ class Allocation:
             self.slots.protected.register(record, graph)
         return record
 
-    def children(self, parent: InvocationRecord, requests: tuple[Dispatch, ...]) -> tuple[tuple[InvocationRecord, BaseModel], ...]:
+    def allocate_children(self, nodes: tuple[NodeId, ...]) -> Iterator[InvocationRecord]:
         records = self.slots.graph.records
-        inputs: list[tuple[InvocationRecord, BaseModel]] = []
-        instances = {r.plan_instance_id for r in records.values()}
-        for request in requests:
+        occupied = {record.plan_instance_id for record in records.values()}
+        for node in nodes:
             instance = call_plan_instance(len(records))
-            if instance in instances:
+            if instance in occupied:
                 raise RestoreFailure("CALL instance already exists")
-            instances.add(instance)
-            child = self.allocate(request.target.node_id, instance)
-            child.caller_invocation_id = parent.invocation_id
-            child.caller_step = parent.step_index
-            child.call_key = request.key
-            child.input = self.slots.write(child, Slot.INPUT, request.input, request.target.input_type, caller=parent)
-            inputs.append((child, request.input))
-        return tuple(inputs)
+            occupied.add(instance)
+            yield self.allocate(node, instance)
+
+
+def _bind_child(slots: InvocationSlots, parent: InvocationRecord, child: InvocationRecord,
+                request: Dispatch) -> tuple[InvocationRecord, BaseModel]:
+    child.caller_invocation_id = parent.invocation_id
+    child.caller_step = parent.step_index
+    child.call_key = request.key
+    child.input = slots.write(child, Slot.INPUT, request.input, request.target.input_type, caller=parent)
+    return child, request.input
 
 
 @dataclass(frozen=True)
 class PreparedCall:
     binding: tuple[ContractId, ContractVersion]
+    state: BaseModel
     state_wire: str
     inputs: tuple[tuple[InvocationRecord, BaseModel], ...]
     input_wire: str | None
+    group: AcceptedCallGroup
 
 
 def _verify_replay(slots: InvocationSlots, parent: InvocationRecord,
@@ -88,18 +94,25 @@ def prepare(allocation: Allocation, parent: InvocationRecord,
     continuation = contract.continuation
     if continuation is None:
         raise TypeError("undeclared invocation outcome")
-    requests = outcome.requests if isinstance(outcome, CallGroup) else (outcome,)
-    admit_call(outcome.state, continuation.state_type, requests, contract.calls, protected=slots.protected is not None)
+    state, requests = admit_call(outcome, continuation.state_type, contract.calls, protected=slots.protected is not None)
     binding = (continuation.contract_id, continuation.version)
     existing = slots.graph.call_children(parent, parent.step_index)
     if existing or parent.status == Status.WAITING_CALLS:
         if (not existing or parent.status != Status.WAITING_CALLS or parent.state_contract != binding or
-                parent.continuation != slots.write(parent, Slot.CONTINUATION, outcome.state, continuation.state_type)):
+                parent.continuation != slots.write(parent, Slot.CONTINUATION, state, continuation.state_type)):
             raise ValueError("conflicting replay of CALL group")
         _verify_replay(slots, parent, requests, existing)
         return None
     input_wire = slots.write(parent, Slot.INPUT, prepared, contract.input_type) if prepared is not None else None
     # The draft's continuation contract is part of its protected producer address.
     parent.state_contract = binding
-    wire = slots.write(parent, Slot.CONTINUATION, outcome.state, continuation.state_type)
-    return PreparedCall(binding, wire, allocation.children(parent, requests), input_wire)
+    wire = slots.write(parent, Slot.CONTINUATION, state, continuation.state_type)
+    children = allocation.allocate_children(tuple(request.target.node_id for request in requests))
+    inputs = tuple(_bind_child(slots, parent, child, request) for child, request in zip(children, requests, strict=True))
+    address = CallStep(execution_id=parent.execution_id, caller=parent.invocation_id, step=parent.step_index)
+    members = tuple(
+        CallMember(key=request.key, invocation_id=child.invocation_id, node_id=request.target.node_id,
+                   contract_id=request.target.contract_id, version=request.target.version)
+        for request, (child, _) in zip(requests, inputs, strict=True)
+    )
+    return PreparedCall(binding, state, wire, inputs, input_wire, AcceptedCallGroup(address=address, members=members))

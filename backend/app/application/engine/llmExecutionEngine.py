@@ -9,8 +9,11 @@ from app.application.engine.taskType import TaskType
 from app.application.cancellation.sessionSnapshot import SessionSnapshot
 
 
+# LEGACY [чат, вне DAGEngine] SessionWiring.chat_service → EngineWiring.llm_engine.
+# Целевой вход в runtime.dagEngine.DAGEngine.
 class LLMExecutionEngine:
 
+    # LEGACY [чат] EngineWiring.llm_engine передаёт исполнители, репозитории и хранилище по session_id.
     def __init__(self, dag_executor, graph_compiler, repair_patch_applier, executors: dict, snapshot_store, response_resolver, repositories: dict | None = None):
         self.dag_executor = dag_executor
         self.graph_compiler = graph_compiler
@@ -20,6 +23,7 @@ class LLMExecutionEngine:
         self.response_resolver = response_resolver
         self._repositories = repositories or {}
 
+    # LEGACY [чат] POST /chat и /chat/stream → ChatService.handle_message → компиляция и выполнение проходов.
     async def run(self, task_type, message, session, cancel_token=None, snapshot=None):
 
         if snapshot:
@@ -79,6 +83,7 @@ class LLMExecutionEngine:
 
         return state.final_result
 
+    # LEGACY [чат] run после DAGExecutor.execute выбирает next_task_type либо intent с максимальной уверенностью.
     def _apply_task_transition(self, state: ExecutionState) -> None:
         # Если потребуется несколько технических типов — заменить на реестр:
         # TASK_TRANSITIONS: dict[TaskType, Callable[[ExecutionState], TaskType | None]]
@@ -109,12 +114,14 @@ class LLMExecutionEngine:
             state.next_task_type = None
             state.requires_replan = True
 
+    # LEGACY [чат] run передаёт executors и репозитории через DAGExecutor.execute в Python-ноды.
     def _build_context(self) -> dict:
         return {
             "executors": self.executors,
             **self._repositories,
         }
 
+    # LEGACY [чат] run преобразует исключение в ответ чата после отдельной обработки отмены.
     def _error_response(self, error: Exception, state=None) -> dict:
         # Если нода задекларировала user_message — показываем его, а не технический текст
         if state is not None and state.user_error:

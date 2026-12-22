@@ -29,7 +29,7 @@
 |---|---|---|
 | Фаза 2 lazy layout | `SettlementGeneratorService` → `SettlementAssembler` | ✅ фазы A–F plan |
 | Фаза 3 наполнение здания | `StructureInteriorAssembler` | ⬜ STUB; не геометрия дома |
-| Engine hook | `lazy_settlement` node | ✅ |
+| Engine hook | [lazy_settlement](../backend/app/application/engine/nodes/pojo/python/terrain/lazySettlementNode.py#L110) | ✅ в старом чате |
 | §1.1–§1.2 оси + специализация + приоритет районов | 3 прохода, registry ролей, subjects N+1 | ✅ path 3; path 2 recreate DB |
 | §9 district templates | `planner/placement.py`, `DistrictAssembler` | ✅ core |
 | §8 Topology на `full_bake` | районы + city gates после L0 | ✅ spec locked; код C23 |
@@ -246,7 +246,7 @@ generic tier/mood NL; resolved view получает tier/density от LocationC
 
 Derived mode **всегда выше** authored/fold: LLM-описание обязано совпадать с фактической застройкой — поэтому authored-значение участвует только когда в layout материалов нет вовсе.
 
-**Граница ответственности:** генератор отдаёт `SettlementLayout.dominant_material`. Прокидывание в LLM payload — **DAG** (`lazy_settlement` / scene nodes, см. `tz_engine_flow.md`, `tz_world_generation_dag.md`); пишется вместе с остальным DAG. Persist на `NamedLocation` — ⬜ (цикл §11.5), опционально для offline/скелета до layout.
+**Граница ответственности.** Генератор отдаёт `SettlementLayout.dominant_material`. Подготовка данных для LLM принадлежит DAG (§7). Persist на `NamedLocation` — ⬜ (цикл §11.5), опционально для offline/скелета до layout.
 
 ---
 
@@ -440,7 +440,7 @@ Civic-здания (ратуша, храм, рынок) — `required_structures
 
 ## 7. Интеграция с LLM
 
-> **Impl:** сбор LLM payload — **не** в генераторе; нода DAG читает repos / результат `lazy_settlement` и кладёт поля в контекст LLM. Генератор только materialize данные (`SettlementLayout`, `NamedLocation`, cells).
+> Генератор материализует `SettlementLayout`, `NamedLocation` и ячейки. Данные для LLM готовит DAG. В старом чате [lazy_settlement](../backend/app/application/engine/nodes/pojo/python/terrain/lazySettlementNode.py#L110) записывает ячейки и возвращает `cells`, `skipped`, `inserted` при успешной генерации. Списки ниже описывают потребности LLM. Они не предписывают чтение репозиториев или `lazy_settlement` в новом графе. См. [проект перехода Settlement](../.cursor/plans/settlement-dag-transition.md).
 
 **До генерации (только скелет)** — DAG может отдать:
 

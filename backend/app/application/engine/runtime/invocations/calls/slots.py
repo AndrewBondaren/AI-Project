@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
 from app.application.engine.runtime.invocations.calls.livePayloads import LivePayloads
 from app.application.engine.runtime.invocations.protectedValues import ProtectedValues, round_trip
+from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationRecord, InvocationSlot as Slot
 from app.dataModel.validation.immutableValue import validate_immutable
 
@@ -24,8 +25,18 @@ class InvocationSlots:
     graph: InvocationGraph
     protected: ProtectedValues | None
 
+    def prepare_error(self, record: InvocationRecord, error: NodeError,
+                      variant: tuple[int, type[NodeError]]) -> str:
+        self.require_owned(record)
+        index, expected = variant
+        if self.protected is None:
+            return encode(error, expected)
+        candidate = record.model_copy()
+        candidate.error_index = index
+        return self.protected.encode(candidate, Slot.TERMINAL, error, expected)
+
     def require_owned(self, record: InvocationRecord) -> None:
-        if not self.graph.owns(record) or record.execution_id != self.graph.execution_id:
+        if not self.graph.owns(record):
             raise RestoreFailure("foreign invocation record")
 
     def write(self, record: InvocationRecord, slot: Slot, value: BaseModel, expected: type[BaseModel],

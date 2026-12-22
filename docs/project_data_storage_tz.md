@@ -1053,11 +1053,11 @@ scene_participants (
 
 ## Архитектура нод пайплайна
 
-### IntentDetectionNode — универсальный вход
+### Выбор задачи в действующем чате
 
-`IntentDetectionNode` — единственная точка входа для любого текстового ввода пользователя. Работает с минимальным стейтом: есть ли мир, персонаж, активная сцена, активный бой.
+[ChatService.handle_message](../backend/app/application/chat/chatService.py#L25) принимает явный `task_type`. По умолчанию он выбирает `INTENT_DETECTION`. У [IntentDetectionNode](../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L29) объявлена зависимость `context_snap_gatherer`. Обе ноды попадают в один запрос LLM, поэтому порядок уровней сам по себе не даёт готового результата первой ноды для второй.
 
-**Дочерние контекстные ноды** обогащают intent запрос условно — DAG включает их только если стейт позволяет:
+**Исторический эскиз контекста.** Схема ниже описывает ранний вариант. Определений `LocalSceneShortContextNode` и `CombatContextNode` в backend нет. Для разработки сверяться с [картой ролей GEN](../.cursor/plans/gen-dag-node-dependency.md) и [правилами LLM-групп](tz_engine_node_context.md#L259).
 
 ```
 IntentDetectionNode (deps: [])
@@ -1069,16 +1069,16 @@ IntentDetectionNode (deps: [])
     └── (другие контекстные ноды по мере роста системы)
 ```
 
-`IntentDetectionNode` DSL принимает опциональный контекст от дочерних нод — если они не запустились, LLM работает с голым сообщением пользователя.
+В эскизе контекст сцены опционален. При холодном старте достаточно сообщения пользователя.
 
-**AS IS:** `IntentDetectionNode` → LLM с голым сообщением, без контекста сцены.
-**TO BE:** дочерние ноды добавляют контекст если он есть; если нет — ничего не добавляется.
+**Действующий путь** разобран в [реестре legacy](../.cursor/plans/dag-legacy-inventory.md#L349).
+**Далее до раздела «Ключевые правила» приведены сценарии эскиза.**
 
 **Создание персонажа:** пользователь указывает семантически ("хочу создать персонажа") → `IntentDetectionNode` детектирует intent и запускает соответствующий pipeline. Отдельный режим не нужен. Пошаговый creation wizard — TODO.
 
 **Прямые API вызовы** (форма в UI, JSON импорт) — обходят `IntentDetectionNode` полностью, идут напрямую в специфический pipeline.
 
-### LocalSceneShortContextNode
+### LocalSceneShortContextNode (эскиз)
 
 Python нода. Запускается как дочерняя от `IntentDetectionNode` только при активной сцене.
 

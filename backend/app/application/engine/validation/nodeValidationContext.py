@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
+# LEGACY [чат, вне DAGEngine] NodeRunner.run, LLMAggregateExecutor._validate_all и RepairOrchestrator._validate_failed.
 @dataclass
 class NodeValidationContext:
     node: Any

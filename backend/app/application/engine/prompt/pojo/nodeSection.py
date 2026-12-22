@@ -5,6 +5,7 @@
 from dataclasses import dataclass
 
 
+# LEGACY [чат, вне DAGEngine] LLMGroupPayloadBuilder.build → LLMPayload.sections для запроса группы.
 @dataclass
 class NodeSection:
     dsl: str

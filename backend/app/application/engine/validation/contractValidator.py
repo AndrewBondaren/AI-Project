@@ -8,8 +8,10 @@ from app.application.engine.validation.validationStatus import ValidationResult,
 from app.application.engine.validation.nodeValidationError import NodeValidationError, NodeErrorSeverity
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.llm_validator передаёт этот экземпляр в LLMValidator.
 class ContractValidator:
 
+    # LEGACY [чат] LLMValidator.validate вызывает contract.model_validate при наличии contract_json.
     def validate(self, output, contract) -> ValidationResult:
 
         if isinstance(output, str):

@@ -9,12 +9,15 @@ from app.application.events.eventBus import emit
 from app.application.events.sseEvents import NodeStatusEvent, NodePhase
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.dag_executor → LLMExecutionEngine.run. Целевой исполнитель в runtime/dag.
 class DAGExecutor:
 
+    # LEGACY [чат] EngineWiring.dag_executor передаёт NodeRunner и LLMAggregateExecutor.
     def __init__(self, node_runner, llm_aggregate_executor):
         self.node_runner = node_runner
         self.llm_aggregate_executor = llm_aggregate_executor
 
+    # LEGACY [чат] ChatService.handle_message → LLMExecutionEngine.run → этот проход по старому плану.
     async def execute(self, plan, state, context) -> object:
 
         # сбрасываем флаги перед каждым pass
@@ -55,6 +58,7 @@ class DAGExecutor:
 
     # --------------------------------------------------
 
+    # LEGACY [чат] execute вызывает для pre_llm и для post_llm, если проход не прерван.
     async def _execute_phase(self, levels, plan, state, context, phase: str):
         for level_idx, level in enumerate(levels):
             await self._run_level(level, plan, state, context)
@@ -73,6 +77,7 @@ class DAGExecutor:
 
             self._create_snapshot(state, phase=phase, level_idx=level_idx)
 
+    # LEGACY [чат] _run_level фильтрует node_results при resume и учитывает skip_on_replan при replan.
     def _should_skip(self, node_id: str, plan, state) -> bool:
         if node_id not in state.node_results:
             return False
@@ -82,6 +87,7 @@ class DAGExecutor:
         node = plan.nodes[node_id].node
         return getattr(node, 'skip_on_replan', True)
 
+    # LEGACY [чат] _execute_phase → asyncio.gather вызовов NodeRunner.run для одного уровня.
     async def _run_level(self, level, plan, state, context) -> list:
         if state.cancel_token and state.cancel_token.is_cancelled():
             raise asyncio.CancelledError()
@@ -115,6 +121,7 @@ class DAGExecutor:
         return results
 
     #_create_snapshot — делает dict(state.node_results) и list(state.execution_order) — это shallow copy. Для node_results это потенциально важно: если значения в dict сами являются мутируемыми объектами (например, вложенные dict от LLM), снапшот будет держать ссылки на те же объекты. Сейчас не проблема, но когда появятся post_llm ноды, мутирующие содержимое результатов — снапшот незаметно изменится вместе с ними. Стоит иметь в виду к моменту реализации
+    # LEGACY [чат] _execute_phase → state.snapshots после проверки уровня. Читателей списка не найдено.
     def _create_snapshot(self, state, phase: str, level_idx: int):
         snapshot = ExecutionLevelSnapshot(
             phase=phase,

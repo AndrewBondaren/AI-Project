@@ -1317,17 +1317,17 @@ Validator: `1 ≤ min ≤ max ≤ 99`. Эталон: `default_rivers` / `default
 Существующая оркестрация применяет global/category enabled, scopes и
 autoresolve-флаги. Удаление неиспользуемых обёрток эти условия не меняет.
 
-**DAG (target)** — только если `materialize_named_locations: true` в **world template** (import JSON):
+**Эскиз U13.** Порядок действий применим только при `materialize_named_locations: true` в **world template** (import JSON). Имена в схеме и таблице условные. Состав и регистрацию нод согласуют в [GEN](../.cursor/plans/gen-dag-1-post-geo-ws.md).
 
 ```mermaid
 flowchart LR
   HY["apply_hydrology\npure python"]
   COL["collect_geography_naming_candidates\npython"]
-  LLM["llm_name_procedural_locations\n@register_llm"]
+  LLM["llm_name_procedural_locations\nLLM"]
   PERS["persist_procedural_locations\npython → NamedLocationService"]
   CV["generate_caves +\nCaveHydrologyService"]
   COL2["collect_cave_naming_candidates"]
-  LLM2["llm_name_cave_locations\n@register_llm"]
+  LLM2["llm_name_cave_locations\nLLM"]
   PERS2["persist_cave_locations"]
 
   HY --> COL --> LLM --> PERS
@@ -1343,7 +1343,7 @@ flowchart LR
 
 **LLM payload (draft):** world glossary, `state_uid`, climate zone, соседние declared locations, feature kind (`lake`, `peak`, `river`, `underground_lake`, …), anchor, размер/роль (`coastal_sea`, `mountain_river`), polyline summary для рек. **Не** сырой `map_cells` grid.
 
-**Контракт LLM-ноды:** `contract_json` + validator (`feature_id` ref, non-empty `display_name`, unique в batch) + repair loop — см. [`tz_engine_flow.md`](./tz_engine_flow.md).
+**Проверка ответа LLM.** Проверить ссылку `feature_id`, непустой `display_name` и уникальность в batch. Исправление ответа сверять с [правилами типизированного исполнения LLM](tz_engine_node_context.md#L281).
 
 **Debug path 2:** без LLM — persist **не** runs (или placeholder `display_name` только в smoke — не product).
 

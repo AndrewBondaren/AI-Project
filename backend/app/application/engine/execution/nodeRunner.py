@@ -15,11 +15,14 @@ from app.application.engine.validation.nodeValidationContext import NodeValidati
 logger = logging.getLogger(__name__)
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.node_runner → DAGExecutor._run_level для Python-нод.
 class NodeRunner:
 
+    # LEGACY [чат] EngineWiring.node_runner передаёт NodeValidator.
     def __init__(self, node_validator):
         self.node_validator = node_validator
 
+    # LEGACY [чат] DAGExecutor._run_level → PythonNodeExecutor.execute → валидация, запись в state и trace.
     async def run(self, compiled_node, state, context) -> NodeResult | None:
         """
         Выполняет одну Python-ноду:

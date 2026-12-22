@@ -9,6 +9,8 @@ from app.application.engine.taskType import TaskType
 from app.application.engine.validation.validators.intentDetectionValidator import IntentDetectionValidator
 
 
+# LEGACY [чат, вне DAGEngine] register_llm → INTENT_DETECTION после
+# context_snap_gatherer → LLMExecutionEngine._apply_task_transition.
 @register_llm()
 @dataclass(frozen=True, kw_only=True)
 class IntentDetectionNode(LLMNode):

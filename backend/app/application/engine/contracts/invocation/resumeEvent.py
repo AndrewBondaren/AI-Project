@@ -4,6 +4,7 @@ from typing import cast
 from pydantic import BaseModel
 
 from app.application.engine.contracts.invocation.inputWait import InputReceived
+from app.application.engine.contracts.invocation.nodeStep import canonical_call_key
 from app.application.engine.contracts.invocation.callTarget import CallTarget, TargetSignature
 from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.dataModel.engine.dag.identity import CallKey, ExecutionIdentity
@@ -38,6 +39,9 @@ class ReturnedCall:
     target: TargetSignature
     result: CallResult[BaseModel, NodeError]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "key", canonical_call_key(self.key))
+
 
 @dataclass(frozen=True)
 class CallResults:
@@ -46,10 +50,11 @@ class CallResults:
     def get[I: BaseModel, O: BaseModel, E: NodeError](
         self, key: CallKey, target: CallTarget[I, O, E],
     ) -> CallResult[O, E]:
+        lookup = canonical_call_key(key)
         for entry in self._entries:
-            if entry.key == key:
+            if entry.key == lookup:
                 result = entry.result
-                if entry.target != target:
+                if not entry.target.matches(target):
                     raise TypeError("return target differs from dispatch")
                 if isinstance(result, CallSuccess) and not isinstance(result.output, target.output_type):
                     raise TypeError("return output differs from target")

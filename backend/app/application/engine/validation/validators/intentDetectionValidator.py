@@ -6,8 +6,10 @@ from app.application.engine.validation.nodeValidationError import NodeValidation
 CONFIDENCE_THRESHOLD = 0.5
 
 
+# LEGACY [чат, вне DAGEngine] IntentDetectionNode.validator → LLMValidator.validate → NodeValidator.validate.
 class IntentDetectionValidator:
 
+    # LEGACY [чат] NodeValidator.validate проверяет intents при первом ответе и при repair.
     def validate(self, ctx: NodeValidationContext) -> ValidationResult:
 
         if ctx.output.get("reasoning") == "gibberish":

@@ -20,18 +20,21 @@ _SETTLEMENT_TYPES = frozenset({"city", "town", "village", "camp", "hamlet"})
 _generator = SettlementGeneratorService()
 
 
+# LEGACY [чат, вне DAGEngine] LazySettlementNode.execute при отсутствии мира → NodeRunner.run.
 class LazySettlementWorldMissingError(PythonNodeError):
     code = "lazy_settlement_world_missing"
     requires_replan = False
     user_message = "Мир не найден. Данные сессии повреждены."
 
 
+# LEGACY [чат, вне DAGEngine] LazySettlementNode.execute при отсутствии локации или сбое генерации → NodeRunner.run.
 class LazySettlementGenerationError(PythonNodeError):
     code = "lazy_settlement_generation_failed"
     requires_replan = False
     user_message = "Не удалось сгенерировать поселение."
 
 
+# LEGACY [чат, вне DAGEngine] register_python → lazy_settlement после check_terrain и lazy_terrain.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class LazySettlementNode(PythonNode):
@@ -59,6 +62,8 @@ class LazySettlementNode(PythonNode):
         LazySettlementGenerationError,
     ])
 
+    # LEGACY [чат] PythonNodeExecutor.execute → проверка типа и needs_geometry → при
+    # необходимости generate_map_cells и запись.
     async def execute(self, state, context) -> NodeResult:
         check = state.node_results["check_terrain"]
 

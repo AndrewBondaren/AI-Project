@@ -5,8 +5,10 @@
 from app.application.engine.repair.pojo.nodeFailureContext import NodeFailureContext
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.repair_orchestrator передаёт проектор в RepairBuilder.
 class DSLFailureProjector:
 
+    # LEGACY [чат] RepairBuilder.build запрашивает NodeFailureContext для неуспешных нод.
     def project(self, failed_nodes: list, state) -> list[NodeFailureContext]:
         result = []
         for node in failed_nodes:
@@ -18,6 +20,7 @@ class DSLFailureProjector:
             ))
         return result
 
+    # LEGACY [чат] project извлекает коды ошибок для NodeFailureContext.error_codes.
     def _get_error_codes(self, node_id: str, state) -> list[str]:
         errors = state.node_errors.get(node_id)
         if not errors:

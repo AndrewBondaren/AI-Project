@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
+# LEGACY [чат, вне DAGEngine] PythonNodeExecutor.execute → NodeRunner.run → запись data в state.node_results.
 @dataclass
 class NodeResult:
     data: Any

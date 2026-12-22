@@ -16,6 +16,7 @@ from app.db.models.sessionScene import SessionScene
 logger = logging.getLogger(__name__)
 
 
+# LEGACY [чат, вне DAGEngine] SceneInitNode.execute ищет регион домашней локации для списка вариантов.
 def _find_ancestor_at_depth(start_uid, uid_to_loc, depth_map, target_depth):
     """Walk up the tree from start_uid until reaching target_depth. Returns uid or None."""
     current = start_uid
@@ -29,6 +30,7 @@ def _find_ancestor_at_depth(start_uid, uid_to_loc, depth_map, target_depth):
     return None
 
 
+# LEGACY [чат, вне DAGEngine] SceneInitNode.execute при отсутствии вариантов старта → NodeRunner.run.
 class NoLocationsAvailableError(PythonNodeError):
     """В мире нет ни одной доступной локации нужного уровня."""
     code = "no_locations_available"
@@ -36,6 +38,7 @@ class NoLocationsAvailableError(PythonNodeError):
     user_message = "В мире нет доступных локаций."
 
 
+# LEGACY [чат, вне DAGEngine] nodes/__init__.py регистрирует именно scene.sceneInitNode для SCENE_INIT.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class SceneInitNode(PythonNode):
@@ -50,6 +53,7 @@ class SceneInitNode(PythonNode):
     deps:            list = field(default_factory=list)
     possible_errors: list = field(default_factory=lambda: [NoLocationsAvailableError])
 
+    # LEGACY [чат] PythonNodeExecutor.execute → scene_repo.upsert черновика → select_child для ResponseResolver.
     async def execute(self, state, context) -> NodeResult:
         world_uid    = state.session.meta.get("world_uid")
         character_id = state.session.meta.get("character_id")

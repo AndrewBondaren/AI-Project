@@ -1,13 +1,14 @@
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, nullcontext
 from time import time
 from app.application.engine.contracts.invocation.inputWait import InteractionPort
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
 
 from pydantic import BaseModel
 from app.application.engine.runtime.invocations.calls import dispatch, join, returns, slots
+from app.application.engine.runtime.invocations import transition
 from app.application.engine.runtime.invocations.calls.livePayloads import LivePayloads
-from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
+from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec, admit_records
 from app.application.engine.runtime.invocations.protectedValues import ProtectedValues
 from app.application.engine.runtime.dag.workflow import dependencies
 
@@ -22,7 +23,7 @@ from app.dataModel.engine.dag.identity import (
     invocation_id, root_plan_instance, validate_plan_instance,
 )
 from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationRecord, InvocationSlot as Slot, InvocationStatus as Status
-from app.dataModel.engine.dag.invocations.policy import IDENTITY_REQUIRED_BY_DEFAULT, require_positive_int
+from app.dataModel.engine.dag.invocations.policy import IDENTITY_REQUIRED_BY_DEFAULT
 from app.dataModel.engine.dag.records import OutputRecord
 
 
@@ -34,16 +35,9 @@ class InvocationCoordinator:
         self.limit = limit
         self.interaction = interaction
         self.protected = protected
-        if protected is not None:
-            protected.check_graph(graph, restoring=True)
+        admit_records(plan, graph, protected)
         self._live = LivePayloads()
         for record in graph.records.values():
-            registration = plan.registrations.get(record.node_id)
-            if not registration or (registration.contract.contract_id, registration.contract.version) != (
-                record.contract_id, record.version
-            ):
-                raise RestoreFailure("invocation contract changed")
-            plan.require_standard(record.node_id)
             if record.status == Status.RUNNING:
                 record.status = Status.READY
 
@@ -53,9 +47,8 @@ class InvocationCoordinator:
 
     @limit.setter
     def limit(self, value: int) -> None:
-        limit = require_positive_int(value)
-        self.graph.require_capacity(limit)
-        self._limit = limit
+        self.graph.require_capacity(value)
+        self._limit = value
 
     @classmethod
     def create(cls, plan: ExecutionPlan, execution_id: ExecutionId, revision: PlanRevision,
@@ -66,7 +59,7 @@ class InvocationCoordinator:
                                 identity_required=identity_required,
                                 root=invocation_id(instance, root), registry=CheckpointCodec.registry(plan), records={})
         coordinator = cls(plan, graph, limit)
-        with (protected.stage_call() if protected is not None else nullcontext(None)) as evidence:
+        with (protected.stage() if protected is not None else nullcontext(None)) as evidence:
             if evidence is not None:
                 evidence.start(graph)
                 coordinator.protected = evidence
@@ -109,11 +102,15 @@ class InvocationCoordinator:
         return dispatch.Allocation(self.plan, self._slots, self.limit).allocate(node_id, instance)
 
     def bind_published(self, outputs: tuple[OutputRecord[BaseModel], ...]) -> None:
-        if not outputs:
-            return
-        allowed = set(self.plan.prior_phase_dependencies(self.graph.records[self.graph.root].node_id))
-        for output in outputs:
-            record, terminal = dependencies.prior_binding(self, allowed, output)
+        with self.stage_bindings(outputs):
+            pass
+
+    @contextmanager
+    def stage_bindings(self, outputs: tuple[OutputRecord[BaseModel], ...]) -> Generator[None]:
+        """Admit the entire batch first and publish only after successful restore checks."""
+        bindings = dependencies.prepare_bindings(self, outputs)
+        yield
+        for record, terminal, output in bindings:
             if record.status == Status.READY:
                 record.terminal = terminal
                 record.plan_revision = output.identity.plan_revision
@@ -126,32 +123,26 @@ class InvocationCoordinator:
     def next_pass(self, root: NodeId, revision: PlanRevision, reusable: set[InvocationId],
                   instance: PlanInstanceId) -> None:
         instance = validate_plan_instance(instance)
+        with transition.stage(self.graph, self.protected) as staged:
+            draft = staged.graph
+            draft.revision = revision
+            draft.pass_number += 1
+            draft.root = dispatch.Allocation(self.plan, staged, self.limit).allocate(root, instance).invocation_id
+            pending = draft.invalidated(instance, reusable)
+            if staged.protected is not None:
+                staged.protected.next_pass(draft, pending)
+            self.graph.records.update(draft.records)
+            self.graph.revision, self.graph.pass_number, self.graph.root = revision, draft.pass_number, draft.root
+        transition.reset(self.graph, pending, self._live)
+
+    def reset_attempts(self, pending: set[InvocationId]) -> None:
+        if not pending:
+            return
+        graph = self.graph
         if self.protected is not None:
-            self.protected.check_graph(self.graph)
-        self.graph.revision = revision
-        self.graph.pass_number += 1
-        root_record = self.allocate(root, instance)
-        self.graph.root = root_record.invocation_id
-        pending = self.graph.invalidated(instance, reusable)
-        if self.protected is not None:
-            self.protected.next_pass(self.graph, pending)
-        for record in self.graph.records.values():
-            if record.invocation_id not in pending:
-                continue
-            if record.attempt_counter:
-                record.step_index += 1
-            record.step_attempts = 0
-            record.status = Status.READY
-            record.input = None
-            record.continuation = None
-            record.terminal = None
-            for slot in Slot:
-                self._live.discard(record, slot)
-            record.state_contract = None
-            record.error_index = None
-            record.gate_task = record.gate_reason = None
-            record.reads = ()
-            record.domain_reads = ()
+            self.protected.check_graph(graph)
+            self.protected.next_pass(graph, pending)
+        transition.reset(graph, pending, self._live)
 
     def children(self, parent: InvocationRecord, step: int):
         return self.graph.call_children(parent, step)
@@ -160,21 +151,27 @@ class InvocationCoordinator:
         self.require_owned(record)
         if self.protected is not None:
             self.protected.check_graph(self.graph)
-        elif record.continuation is not None:
+        else:
             join.check_joins(self.graph)
         if record.status != Status.READY:
             raise ValueError("attempt requires READY invocation")
         with self._live.transition(record):
-            self._live.discard(record, Slot.TERMINAL)
+            self._open_attempt(record)
             record.status = Status.RUNNING
-            record.attempt_counter += 1
             record.step_attempts += 1
-            record.plan_revision = self.graph.revision
+
+    def _open_attempt(self, record: InvocationRecord) -> None:
+        self._live.discard(record, Slot.TERMINAL)
+        record.attempt_counter += 1
+        record.plan_revision = self.graph.revision
+
+    def _require_ordinary(self, record: InvocationRecord, step: NodeStep[BaseModel, BaseModel] | None) -> None:
+        self.require_owned(record)
+        if isinstance(step, (Commit, Rollback)):
+            raise TypeError("provisional command cannot complete an invocation")
 
     def finish(self, record: InvocationRecord, identity: ExecutionIdentity, effect: StepEffect) -> None:
-        self.require_owned(record)
-        if isinstance(effect.step, (Commit, Rollback)):
-            raise TypeError("provisional command cannot complete an invocation")
+        self._require_ordinary(record, effect.step)
         if identity != record.identity():
             raise ValueError("stale RETURN attempt")
         if record.status != Status.RUNNING:
@@ -183,107 +180,95 @@ class InvocationCoordinator:
         if effect.step is not None:
             self._apply_step(record, effect.step, effect)
             return
-        self._record_effect(record, effect)
-        if effect.error is not None:
-            contract = self.plan.registrations[record.node_id].contract
-            variant = returns.declared_error(self, record, effect.error)
-            if variant is not None:
-                index, error_type = variant
-                if contract.retry_policy is not None and contract.retry_policy(effect.error, record.step_attempts):
-                    self._live.discard(record, Slot.TERMINAL)
-                    record.status = Status.READY
-                    return
-                if self.protected is not None:
-                    candidate = record.model_copy()
-                    candidate.error_index = index
-                    wire = self.protected.encode(candidate, Slot.TERMINAL, effect.error, error_type)
-                else:
-                    wire = self.encode_slot(record, Slot.TERMINAL, effect.error, error_type)
-                record.error_index = index
-                record.terminal = wire
-                self._remember(record, Slot.TERMINAL, effect.error)
-        status = Status.CANCELLED if effect.cancelled else Status.FAILED
-        if effect.error is None:
-            self._empty_return(record, status)
+        self._return(record, effect)
+
+    def _return(self, record: InvocationRecord, effect: StepEffect) -> None:
+        prepared = self._prepared(record, effect)
+        with transition.stage(self.graph, self.protected) as staged:
+            result = returns.prepare(self, staged, record, effect)
+            candidate = record.model_copy()
+            if prepared is not None:
+                expected = self.plan.registrations[record.node_id].contract.input_type
+                candidate.input = staged.write(record, Slot.INPUT, prepared, expected)
+            transition.append_history(candidate, effect)
+            candidate.error_index, candidate.terminal = result.error_index, result.wire
+            candidate.status = result.status
+            if effect.gate is not None and result.status == Status.FAILED and self.in_root_plan(record):
+                candidate.gate_task = effect.gate.next_task_type.value
+                candidate.gate_reason = effect.gate.reason
+            transition.publish_return(staged, record, candidate)
+        if prepared is not None:
+            self._remember(record, Slot.INPUT, prepared)
+        if result.value is not None:
+            self._remember(record, Slot.TERMINAL, result.value)
         else:
-            record.status = status
-        if effect.gate is not None and record.invocation_id == self.graph.root:
-            record.gate_task = effect.gate.next_task_type.value
-            record.gate_reason = effect.gate.reason
+            self._live.discard(record, Slot.TERMINAL)
+
+    def in_root_plan(self, record: InvocationRecord) -> bool:
+        return record.plan_instance_id == self.graph.records[self.graph.root].plan_instance_id
 
     def _prepared(self, record: InvocationRecord, effect: StepEffect) -> BaseModel | None:
         return effect.prepared if record.input is None or self.protected is not None else None
 
-    def _record_effect(self, record: InvocationRecord, effect: StepEffect,
-                       call: dispatch.PreparedCall | None = None) -> None:
-        if call is not None:
-            if call.input_wire is not None:
-                record.input = call.input_wire
-            record.state_contract = call.binding
-            record.continuation = call.state_wire
-            record.status = Status.WAITING_CALLS
-        elif (prepared := self._prepared(record, effect)) is not None:
-            self.prepare(record, prepared)
-        record.diagnostics += effect.diagnostics
-        record.reads += effect.reads
-        record.domain_reads += effect.domain_reads
-
     def _dispatch(self, parent: InvocationRecord, outcome: SuspendedCall[BaseModel] | CallGroup[BaseModel],
                   effect: StepEffect) -> None:
-        protected = self.protected
-        if protected is not None:
-            protected.check_graph(self.graph)
-        prepared = self._prepared(parent, effect)
-        with (protected.stage_call() if protected is not None else nullcontext(None)) as evidence:
-            draft = self.graph.model_copy()
-            draft.records = self.graph.records.copy()
+        with transition.stage(self.graph, self.protected) as staged:
+            prepared = self._prepared(parent, effect)
+            draft = staged.graph
             candidate = parent.model_copy()
             draft.records[parent.invocation_id] = candidate
-            allocation = dispatch.Allocation(self.plan, slots.InvocationSlots(draft, evidence), self.limit)
+            allocation = dispatch.Allocation(self.plan, staged, self.limit)
             call = dispatch.prepare(allocation, candidate, outcome, prepared)
             if call is None:
                 return
-            self._record_effect(candidate, effect, call)
-            if evidence is not None:
-                evidence.check_graph(draft)
-            self._record_effect(parent, effect, call)
+            transition.apply_call(candidate, effect, call)
+            if staged.protected is not None:
+                staged.protected.check_graph(draft)
+            else:
+                join.check_joins(draft)
+            transition.apply_call(parent, effect, call)
             draft.records[parent.invocation_id] = parent
             self.graph.records.update(draft.records)
         if prepared is not None:
             self._remember(parent, Slot.INPUT, prepared)
-        self._remember(parent, Slot.CONTINUATION, outcome.state)
+        self._remember(parent, Slot.CONTINUATION, call.state)
         for child, value in call.inputs:
             self._remember(child, Slot.INPUT, value)
 
     def accept(self, parent: InvocationRecord, outcome: NodeStep[BaseModel, BaseModel]) -> None:
+        self._require_ordinary(parent, outcome)
         self._apply_step(parent, outcome, StepEffect(step=outcome))
 
     def _apply_step(self, parent: InvocationRecord, outcome: NodeStep[BaseModel, BaseModel],
                     effect: StepEffect) -> None:
-        self.require_owned(parent)
         replay = parent.status == Status.WAITING_CALLS and isinstance(outcome, (SuspendedCall, CallGroup))
         if (parent.status != Status.RUNNING and not replay) or not parent.attempt_counter or not parent.step_attempts:
             raise ValueError("step requires a running attempt or a waiting CALL replay")
         if isinstance(outcome, (SuspendedCall, CallGroup)):
             self._dispatch(parent, outcome, effect)
             return
-        if isinstance(outcome, (Commit, Rollback)):
-            raise TypeError("provisional command cannot complete an invocation")
-        self._record_effect(parent, effect)
-        contract = self.plan.registrations[parent.node_id].contract
         if isinstance(outcome, Complete):
-            parent.terminal = self.encode_slot(parent, Slot.TERMINAL, outcome.output, contract.output_type)
-            self._remember(parent, Slot.TERMINAL, outcome.output)
-            parent.status = Status.SUCCEEDED
+            self._return(parent, effect)
             return
+        contract = self.plan.registrations[parent.node_id].contract
         if contract.continuation is None:
             raise TypeError("undeclared invocation outcome")
         if self.protected is not None:
             raise RestoreFailure("protected input wait requires external evidence")
+        prepared = self._prepared(parent, effect)
+        candidate = parent.model_copy()
+        if prepared is not None:
+            candidate.input = self.encode_slot(parent, Slot.INPUT, prepared, contract.input_type)
+        transition.append_history(candidate, effect)
         state = self.encode_slot(parent, Slot.CONTINUATION, outcome.state, contract.continuation.state_type)
+        candidate.state_contract = (contract.continuation.contract_id, contract.continuation.version)
+        candidate.continuation = state
         InputWaitCoordinator.open(self.graph, parent, outcome.wait_spec, contract.input_wait, self.interaction)
-        parent.state_contract = (contract.continuation.contract_id, contract.continuation.version)
-        parent.continuation = state
+        parent.accepted_call = None
+        parent.input, parent.state_contract, parent.continuation = candidate.input, candidate.state_contract, candidate.continuation
+        parent.diagnostics, parent.reads, parent.domain_reads = candidate.diagnostics, candidate.reads, candidate.domain_reads
+        if prepared is not None:
+            self._remember(parent, Slot.INPUT, prepared)
 
     def _empty_return(self, record: InvocationRecord, status: Status) -> None:
         if self.protected is not None:
@@ -303,8 +288,7 @@ class InvocationCoordinator:
                 if isinstance(action, join.FailedPrerequisite):
                     record = action.consumer
                     with self._live.transition(record):
-                        if not record.attempt_counter:
-                            record.attempt_counter += 1
+                        self._open_attempt(record)
                         record.diagnostics += (returns.prerequisite_diagnostic(
                             self.plan, action, self.graph.pass_number, clock()),)
                         self._empty_return(record, Status.FAILED)

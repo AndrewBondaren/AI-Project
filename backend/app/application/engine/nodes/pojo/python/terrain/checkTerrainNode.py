@@ -13,6 +13,7 @@ from app.application.engine.taskType import TaskType
 logger = logging.getLogger(__name__)
 
 
+# LEGACY [чат, вне DAGEngine] CheckTerrainNode.execute при отсутствии локации сцены → NodeRunner.run.
 class TerrainLocationMissingError(PythonNodeError):
     """location_uid из сцены не найден в DB — битые данные."""
     code = "terrain_location_missing"
@@ -20,6 +21,7 @@ class TerrainLocationMissingError(PythonNodeError):
     user_message = "Локация не найдена. Данные сессии повреждены."
 
 
+# LEGACY [чат, вне DAGEngine] CheckTerrainNode.execute при неполных координатах → NodeRunner.run.
 class TerrainLocationNoCoordinatesError(PythonNodeError):
     """У локации нет map_x/y/z — lazy-генерация невозможна."""
     code = "terrain_location_no_coordinates"
@@ -27,6 +29,7 @@ class TerrainLocationNoCoordinatesError(PythonNodeError):
     user_message = "У локации не заданы координаты на карте мира."
 
 
+# LEGACY [чат, вне DAGEngine] register_python → check_terrain после check_scene в планах сцены и LOCAL_SCENE_ANALYSIS.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class CheckTerrainNode(PythonNode):
@@ -55,6 +58,7 @@ class CheckTerrainNode(PythonNode):
         TerrainLocationNoCoordinatesError,
     ])
 
+    # LEGACY [чат] PythonNodeExecutor.execute → has_cells_for_location → результат для eager_terrain и lazy_terrain.
     async def execute(self, state, context) -> NodeResult:
         scene        = state.shared_context["scene"]
         location_uid = scene.location_uid

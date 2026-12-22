@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 _generator = TerrainGeneratorService()
 
 
+# LEGACY [чат, вне DAGEngine] LazyTerrainNode.execute при отсутствии мира → NodeRunner.run.
 class LazyTerrainWorldMissingError(PythonNodeError):
     """world_uid из сессии не найден в DB — данные сессии некорректны."""
     code = "lazy_terrain_world_missing"
@@ -23,6 +24,7 @@ class LazyTerrainWorldMissingError(PythonNodeError):
     user_message = "Мир не найден. Данные сессии повреждены."
 
 
+# LEGACY [чат, вне DAGEngine] LazyTerrainNode.execute при пустом результате generate_minimal → NodeRunner.run.
 class LazyTerrainGenerationError(PythonNodeError):
     """generate_minimal вернул пустой список несмотря на валидный мир и локацию — баг генератора."""
     code = "lazy_terrain_generation_failed"
@@ -30,6 +32,7 @@ class LazyTerrainGenerationError(PythonNodeError):
     user_message = "Не удалось сгенерировать terrain для локации."
 
 
+# LEGACY [чат, вне DAGEngine] register_python → lazy_terrain после check_terrain, до terrain_context и lazy_settlement.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class LazyTerrainNode(PythonNode):
@@ -54,6 +57,7 @@ class LazyTerrainNode(PythonNode):
     deps:            list = field(default_factory=lambda: ["check_terrain"])
     possible_errors: list = field(default_factory=lambda: [LazyTerrainWorldMissingError, LazyTerrainGenerationError])
 
+    # LEGACY [чат] PythonNodeExecutor.execute при отсутствии ландшафта → generate_minimal → insert_bulk_ignore.
     async def execute(self, state, context) -> NodeResult:
         check = state.node_results["check_terrain"]
 

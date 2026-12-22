@@ -1,8 +1,12 @@
 """Validate and translate RETURN outcomes without modifying invocation state."""
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from pydantic import BaseModel
+
 from app.application.engine.contracts.invocation.nodeStep import Complete
+from app.application.engine.runtime.invocations.calls.slots import InvocationSlots
 from app.application.engine.contracts.invocation.resumeEvent import (
     CallCancelled, CallFailure, CallResults, CallRuntimeFailure, CallSuccess, ReturnedCall,
 )
@@ -46,6 +50,35 @@ def declared_error(owner: "InvocationCoordinator", record: InvocationRecord,
     if owner.protected is not None:
         raise ValueError("undeclared protected error variant")
     return None
+
+
+@dataclass(frozen=True)
+class PreparedReturn:
+    status: Status
+    value: BaseModel | None = None
+    wire: str | None = None
+    error_index: int | None = None
+
+
+def prepare(owner: "InvocationCoordinator", slots: InvocationSlots, record: InvocationRecord,
+            effect: StepEffect) -> PreparedReturn:
+    contract = owner.plan.registrations[record.node_id].contract
+    if isinstance(effect.step, Complete):
+        output = effect.step.output
+        wire = slots.write(record, Slot.TERMINAL, output, contract.output_type)
+        return PreparedReturn(Status.SUCCEEDED, output, wire)
+    error = effect.error
+    if error is not None:
+        variant = declared_error(owner, record, error)
+        if variant is not None:
+            if contract.retry_policy is not None and contract.retry_policy(error, record.step_attempts):
+                return PreparedReturn(Status.READY)
+            wire = slots.prepare_error(record, error, variant)
+            return PreparedReturn(Status.FAILED, error, wire, variant[0])
+    status = Status.CANCELLED if effect.cancelled else Status.FAILED
+    if slots.protected is not None:
+        slots.protected.record_empty_return(record, status)
+    return PreparedReturn(status)
 
 
 def verify_replay(owner: "InvocationCoordinator", record: InvocationRecord, effect: StepEffect) -> None:

@@ -6,7 +6,8 @@ from app.application.engine.contracts.invocation.nodeStep import Call, CallGroup
 from app.application.engine.contracts.invocation.callTarget import CallTarget
 from app.application.engine.contracts.invocation.resumeEvent import CallFailure, CallResults, CallSuccess
 from app.application.engine.contracts.invocation.inputWait import InputReceived, InputWaitContract, WaitInput, WaitSpec
-from app.dataModel.engine.dag.identity import CallKey, WaitId
+from app.dataModel.engine.dag.identity import CallKey, WaitId, InvocationId
+from app.application.engine.runtime.invocations.interaction.waitValidation import WaitStep
 from typing import Never
 from typing import assert_type
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
@@ -317,6 +318,8 @@ async def verify_engine(
 
 def typed_wait(contract: InputWaitContract[NodeInput, NodeInput], state: NodeInput, event: InputReceived[BaseModel]) -> NodeStep[LeafOutput, NodeInput]:
     assert_type(event.get(contract), NodeInput)
+    steps: set[WaitStep] = set()
+    steps.add((InvocationId("root/ask"), 0))
     return WaitInput(WaitSpec(WaitId("w"), contract, "ref", state, 0), state)
 
 

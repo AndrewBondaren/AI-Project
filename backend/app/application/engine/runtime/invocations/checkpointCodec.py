@@ -1,12 +1,15 @@
 from pydantic import BaseModel
 
-from app.dataModel.engine.dag.identity import CallKey, InvocationId, invocation_id
+from app.dataModel.engine.dag.identity import CallKey, InvocationId
+from app.dataModel.engine.dag.invocations.callBinding import binding_issues
 
 from app.application.engine.contracts.invocation.executionStore import RestoreFailure
 from app.application.engine.runtime.invocations.calls.join import check_joins
 from app.application.engine.runtime.invocations.inputWaitCoordinator import InputWaitCoordinator
 from app.application.engine.runtime.invocations.protectedValues import ProtectedValues, error_variant
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
+from app.application.engine.runtime.dag.workflow.dependencies import bound_dependencies
+from app.application.engine.runtime.invocations.recovery.restoredOutputs import validate_outputs
 from app.dataModel.engine.dag.invocations.record import InvocationGraph, InvocationRecord, InvocationSlot as Slot, InvocationStatus, RegisteredContract
 
 
@@ -16,6 +19,18 @@ def _read[T: BaseModel](protected: ProtectedValues | None, record: InvocationRec
     if protected is not None:
         return protected.decode(record, slot, wire, expected)
     return expected.model_validate_json(wire)
+
+
+def admit_records(plan: ExecutionPlan, graph: InvocationGraph, protected: ProtectedValues | None) -> None:
+    if protected is not None:
+        protected.check_graph(graph, restoring=True)
+    for record in graph.records.values():
+        registration = plan.registrations.get(record.node_id)
+        if not registration or (registration.contract.contract_id, registration.contract.version) != (
+            record.contract_id, record.version
+        ):
+            raise RestoreFailure("invocation contract changed")
+        plan.require_standard(record.node_id)
 
 
 class CheckpointCodec:
@@ -34,17 +49,11 @@ class CheckpointCodec:
     @classmethod
     async def restore(cls, blob: bytes, plan: ExecutionPlan, *, protected: ProtectedValues | None = None,
                       invocation_limit: int | None = None) -> InvocationGraph:
+        """Standalone restore. Execution routes must admit the decoded graph before lifecycle."""
         graph = cls.decode(blob, plan, protected=protected)
         if invocation_limit is not None:
             graph.require_capacity(invocation_limit)
-        for record in graph.records.values():
-            contract = plan.registrations[record.node_id].contract
-            if record.status == InvocationStatus.SUCCEEDED and contract.lifecycle is not None:
-                try:
-                    value = _read(protected, record, Slot.TERMINAL, contract.output_type)
-                    await contract.lifecycle.validate_restored(value)
-                except Exception as exc:
-                    raise RestoreFailure(f"rejected restored output of {record.invocation_id}") from exc
+        await validate_outputs(graph, plan, protected)
         return graph
 
     @staticmethod
@@ -55,23 +64,21 @@ class CheckpointCodec:
                 raise ValueError("registered contracts changed")
             if graph.root not in graph.records:
                 raise ValueError("missing root invocation")
-            if protected is not None:
-                protected.check_graph(graph, restoring=True)
-            else:
+            try:
+                admit_records(plan, graph, protected)
+            except TypeError as exc:
+                raise RestoreFailure("incompatible invocation role", issues=binding_issues(graph)) from exc
+            except ValueError as exc:
+                if isinstance(exc, RestoreFailure) and exc.issues:
+                    raise
+                raise RestoreFailure(str(exc), issues=binding_issues(graph)) from exc
+            if protected is None:
                 check_joins(graph)
             dispatches: set[tuple[InvocationId, int, CallKey]] = set()
             for key, record in graph.records.items():
-                try:
-                    plan.require_standard(record.node_id)
-                except TypeError as exc:
-                    raise RestoreFailure("incompatible invocation role") from exc
                 contract = plan.registrations[record.node_id].contract
-                if record.execution_id != graph.execution_id or key != record.invocation_id:
+                if key != record.invocation_id or not graph.owns(record):
                     raise ValueError("incompatible invocation address")
-                if key != invocation_id(record.plan_instance_id, record.node_id):
-                    raise ValueError("incompatible instance binding")
-                if (record.contract_id, record.version) != (contract.contract_id, contract.version):
-                    raise ValueError("contract version changed")
                 if record.input is not None:
                     _read(protected, record, Slot.INPUT, contract.input_type)
                 if record.continuation is not None:
@@ -100,14 +107,12 @@ class CheckpointCodec:
                         raise ValueError("undeclared persisted CALL")
                 elif record.call_key is not None or record.caller_step is not None:
                     raise ValueError("partial caller binding")
-                dependencies = tuple(graph.records[k] for k in record.dependency_bindings)
+                bound_dependencies(graph, plan, record)
                 if not record.accepts_reads(record.reads):
                     raise ValueError("foreign dependency read")
-                if any(dep.plan_instance_id != record.plan_instance_id for dep in dependencies):
-                    raise ValueError("cross-instance dependency binding")
-                if tuple(dep.node_id for dep in dependencies) != plan.nodes[record.node_id].node.deps:
-                    raise ValueError("dependency bindings changed")
-            InputWaitCoordinator.validate(graph, plan)
+            InputWaitCoordinator.restore(graph, plan)
             return graph
+        except RestoreFailure as exc:
+            raise RestoreFailure("invalid invocation checkpoint", issues=exc.issues) from exc
         except (ValueError, KeyError, IndexError) as exc:
             raise RestoreFailure("invalid invocation checkpoint") from exc

@@ -6,7 +6,8 @@ from app.application.engine.contracts.invocation.transactionGroup import Transac
 from app.application.engine.nodeTypes.transactionalPythonNode import TransactionalPythonNode, TransactionStep
 from app.application.engine.registration.nodeRegistration import PublicNodeRegistration
 from app.application.engine.contracts.invocation.resumeEvent import CallFailure, CallResults, CallSuccess
-from app.dataModel.engine.dag.identity import CallKey
+from app.dataModel.engine.dag.identity import CallKey, WaitId
+from app.application.engine.runtime.invocations.interaction.waitValidation import WaitStep
 from typing import Never
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
 from app.dataModel.engine.dag.invocations.record import InvocationRecord, InvocationSlot
@@ -66,6 +67,8 @@ from tests.dag_typing.fixtures import (
 
 
 def wrong_return(results: CallResults, target: CallTarget[NodeInput, LeafOutput, TestNodeError]) -> None:
+    steps: set[WaitStep] = set()
+    steps.add((WaitId("foreign"), 0))  # expect: reportArgumentType
     target.request(CallKey("wrong-input"), OtherInput(text="invalid"))  # expect: reportArgumentType
     returned = results.get(CallKey("test"), target)
     if isinstance(returned, CallFailure):

@@ -10,18 +10,22 @@ from app.application.engine.nodes.pojo.pythonNode import PythonNode
 from app.application.engine.dag.executionPlan import ExecutionPlan, LLMGroup
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.graph_compiler → LLMExecutionEngine.run. Входом служит старый ExecutionState.
 class GraphCompiler:
 
+    # LEGACY [чат] EngineWiring.graph_compiler передаёт RuleEngine и RuleCompiler.
     def __init__(self, rule_engine, rule_compiler):
         self.rule_engine = rule_engine
         self.rule_compiler = rule_compiler
         self._compiled_nodes: list[CompiledNode] | None = None
 
+    # LEGACY [чат] EngineWiring.graph_compiler вызывает при первой сборке для NODE_REGISTRY.all().
     def precompile(self) -> None:
         """Однократная компиляция всех зарегистрированных нод при старте.
         Должна быть вызвана до первого compile()."""
         self._compiled_nodes = self._compile_nodes(NODE_REGISTRY.all())
 
+    # LEGACY [чат] LLMExecutionEngine.run строит ExecutionPlan на каждом проходе.
     def compile(self, state) -> ExecutionPlan:
         if self._compiled_nodes is None:
             raise RuntimeError("GraphCompiler.precompile() must be called before compile()")
@@ -44,6 +48,7 @@ class GraphCompiler:
 
     # --------------------------------------------------
 
+    # LEGACY [чат] precompile → создание экземпляров зарегистрированных нод и RuleCompiler.compile.
     def _compile_nodes(self, registrations) -> list[CompiledNode]:
         compiled = []
         for node_id, registration in registrations.items():
@@ -52,6 +57,7 @@ class GraphCompiler:
             compiled.append(CompiledNode(node=node, compiled_rules=compiled_rules))
         return compiled
 
+    # LEGACY [чат] compile → RuleEngine.evaluate для текущего state.
     def _filter(self, compiled_nodes: list[CompiledNode], state) -> list[CompiledNode]:
         """Оставляем только ноды которые подходят под текущий state"""
         return [
@@ -59,6 +65,7 @@ class GraphCompiler:
             if self.rule_engine.evaluate(cn, state)
         ]
     
+    # LEGACY [чат] compile → разбиение отфильтрованных нод перед построением уровней.
     def _split_by_phase(
         self,
         compiled_nodes: list[CompiledNode],
@@ -90,6 +97,7 @@ class GraphCompiler:
 
         return pre_llm, llm, post_llm
     
+    # LEGACY [чат] compile → LLMGroup по temperature для DAGExecutor.execute.
     def _build_llm_groups(self, llm_nodes: list[CompiledNode]) -> list[LLMGroup]:
         """
         Группирует LLM-ноды по temperature, строит уровни внутри каждой группы,
@@ -109,6 +117,7 @@ class GraphCompiler:
 
         return groups
 
+    # LEGACY [чат] compile вызывает для Python-фаз, _build_llm_groups для каждой группы LLM.
     def _build_levels(self, compiled_nodes: list[CompiledNode]) -> list[list[str]]:
         """
         Kahn's algorithm — разбивает ноды на уровни.
@@ -171,6 +180,7 @@ class GraphCompiler:
 
         return levels
 
+    # LEGACY [чат] compile заполняет ExecutionPlan.estimated_cost. Чтения оценки в старом исполнителе не найдено.
     def _estimate_cost(self, compiled_nodes: list[CompiledNode]) -> float:
         """Суммируем стоимость всех нод"""
         return sum(cn.node.cost.cpu for cn in compiled_nodes)

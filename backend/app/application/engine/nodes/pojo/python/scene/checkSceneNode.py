@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 # Объявленные ошибки ноды
 # ---------------------------------------------------------------------------
 
+# LEGACY [чат, вне DAGEngine] CheckSceneNode.execute при отсутствии сцены → NodeRunner.run → переход к SCENE_INIT.
 class SceneNotFoundError(PythonNodeError):
     """Запись session_scene отсутствует — сцена не инициализирована."""
     code = "scene_not_found"
@@ -25,6 +26,7 @@ class SceneNotFoundError(PythonNodeError):
     user_message = "Сцена не инициализирована."
 
 
+# LEGACY [чат, вне DAGEngine] CheckSceneNode.execute при location_uid=None → переход к SCENE_START_LOCATION_SELECT.
 class SceneLocationSelectPendingError(PythonNodeError):
     """session_scene существует, но location_uid не задан — идёт выбор локации."""
     code = "scene_location_select_pending"
@@ -33,6 +35,7 @@ class SceneLocationSelectPendingError(PythonNodeError):
     user_message = "Выберите локацию для начала игры."
 
 
+# LEGACY [чат, вне DAGEngine] CheckSceneNode.execute при отсутствии локации по UID → отказ в NodeRunner.run.
 class LocationNotFoundError(PythonNodeError):
     """location_uid в сцене указывает на несуществующую локацию — битые данные."""
     code = "location_not_found"
@@ -44,6 +47,8 @@ class LocationNotFoundError(PythonNodeError):
 # Нода
 # ---------------------------------------------------------------------------
 
+# LEGACY [чат, вне DAGEngine] register_python → check_scene перед LLM или проверкой
+# ландшафта. В GEN роль требует переработки.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class CheckSceneNode(PythonNode):
@@ -69,6 +74,7 @@ class CheckSceneNode(PythonNode):
         LocationNotFoundError,
     ])
 
+    # LEGACY [чат] PythonNodeExecutor.execute → scene_repo.get → gate либо запись сцены в shared_context.
     async def execute(self, state, context) -> NodeResult:
         logger.debug(
             "check_scene called | pass=%s task_type=%s session_id=%s",

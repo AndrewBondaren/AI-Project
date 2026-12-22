@@ -20,6 +20,7 @@ _CONVERSION: dict[DistanceUnit, float] = {
 logger = logging.getLogger(__name__)
 
 
+# LEGACY [чат, вне DAGEngine] register_python → terrain_summary в планах сцены и LOCAL_SCENE_ANALYSIS.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class TerrainSummaryNode(PythonNode):
@@ -45,6 +46,8 @@ class TerrainSummaryNode(PythonNode):
     deps:            list = field(default_factory=lambda: ["terrain_context"])
     possible_errors: list = field(default_factory=list)
 
+    # LEGACY [чат] PythonNodeExecutor.execute читает shared_context["terrain"] после
+    # terrain_context и возвращает NodeResult.
     async def execute(self, state, context) -> NodeResult:
         terrain = state.shared_context.get("terrain", {})
         cells   = terrain.get("cells", [])

@@ -62,7 +62,7 @@ DB таблица `dag_executions`: execution_id PK, schema_version, revision, o
 
 Checkpoint сохраняется coordinator на каждой принятой границе step; работающие workers представлены persisted READY/in-flight metadata без сериализации coroutine. После crash незавершённый step повторяется с новым attempt; in-memory SessionSnapshot invariant «нет RUNNING» сохраняется для quiescent export, durable envelope явно различает recoverable in-flight и terminal. Нельзя просто разрешить RUNNING старому snapshot validator.
 
-Schema v2: неподдерживаемые старые durable envelopes отклоняются до restore; существующие v1 memory snapshots не объявляются переживающими deploy. Existing static nodes проходят общий invocation path; parallel legacy runtime ради совместимости не создаётся. Registry/plan/continuation version mismatch — typed restore failure без автоматической генерации.
+Исходная схема v2 отклоняет неподдерживаемые старые durable envelopes до restore. Для следующей версии обычного checkpoint приняты [состав CALL у родителя и правила совместимости](dag-transactional-python-node.md#6-состав-call-при-восстановлении). Для v1 memory snapshots сохранность при deploy не гарантируется. Статические ноды используют общий invocation path без отдельного legacy runtime. Несовместимость registry, плана или версии continuation вызывает typed restore failure без автоматической генерации.
 
 ## 5. WAIT_INPUT и cancellation (после core)
 

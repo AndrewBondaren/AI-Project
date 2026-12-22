@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 
+# LEGACY [чат, вне DAGEngine] DAGExecutor._create_snapshot → state.snapshots.
+# Читателей не найдено. Resume читает SessionSnapshot.
 @dataclass(frozen=True)
 class ExecutionLevelSnapshot:
 

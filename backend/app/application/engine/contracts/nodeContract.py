@@ -9,7 +9,7 @@ from pydantic import BaseModel, TypeAdapter
 from app.dataModel.engine.dag.errors.nodeError import NodeError
 
 from app.application.engine.contracts.invocation.inputWait import InputWaitContract
-from app.application.engine.contracts.invocation.callTarget import CallTarget, TargetSignature
+from app.application.engine.contracts.invocation.callTarget import CallTarget, TargetSignature, error_classes
 from app.application.engine.contracts.invocation.continuationContract import ContinuationContract
 from app.application.engine.contracts.outputRef import OptionalOutput, RequiredOutput
 from app.application.engine.validation.validationStatus import ValidationResult
@@ -43,15 +43,7 @@ def _validate_calls(value: object) -> None:
         if not isinstance(item, CallTarget) or item.node_id in seen:
             raise TypeError("calls requires distinct CallTarget declarations")
         seen.add(item.node_id)
-        _validate_error_types(cast(CallTarget[BaseModel, BaseModel, NodeError], item).error_types)
-
-
-def _validate_error_types(value: object) -> None:
-    if not isinstance(value, tuple):
-        raise TypeError("error_types must be an immutable tuple of NodeError classes")
-    for model in cast(tuple[object, ...], value):
-        if not isinstance(model, type) or not issubclass(model, NodeError) or model is NodeError:
-            raise TypeError("error_types must contain concrete NodeError classes")
+        error_classes(cast(CallTarget[BaseModel, BaseModel, NodeError], item).error_types)
 
 
 class OutputLifecycle(Protocol[O_contra]):
@@ -81,6 +73,6 @@ class NodeContract(Generic[I, O, E]):
         TypeAdapter[ContractVersion](ContractVersionValue).validate_python(self.version)
         _validate_reads(self.reads)
         _validate_calls(self.calls)
-        _validate_error_types(self.error_types)
+        object.__setattr__(self, "error_types", error_classes(self.error_types))
         if self.error_policy is not None and not self.error_types:
             raise TypeError("error_policy requires declared error types")

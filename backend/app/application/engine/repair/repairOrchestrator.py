@@ -20,6 +20,7 @@ from app.application.engine.validation.nodeValidationError import NodeValidation
 from app.application.engine.validation.validationStatus import ValidationResult, ValidationStatus
 
 
+# LEGACY [чат, вне DAGEngine] EngineWiring.repair_orchestrator → LLMAggregateExecutor.execute.
 class RepairOrchestrator:
     """
     Владеет repair loop для LLM-нод внутри одной conversation.
@@ -33,11 +34,13 @@ class RepairOrchestrator:
       - если исчерпали — бросить RuntimeError
     """
 
+    # LEGACY [чат] EngineWiring.repair_orchestrator связывает DSLResolver, RepairBuilder и LLMValidator.
     def __init__(self, dsl_resolver: DSLResolver, repair_builder: RepairBuilder, llm_validator):
         self.dsl_resolver = dsl_resolver
         self.repair_builder = repair_builder
         self.llm_validator = llm_validator
 
+    # LEGACY [чат] LLMAggregateExecutor.execute вызывает для неуспешных нод после _validate_all.
     async def repair(
         self,
         failed_nodes: list,
@@ -168,6 +171,7 @@ class RepairOrchestrator:
     # VALIDATE
     # --------------------------------------------------
 
+    # LEGACY [чат] repair повторно проверяет ответы через LLMValidator.validate.
     def _validate_failed(
         self,
         nodes: list,
@@ -218,6 +222,7 @@ class RepairOrchestrator:
     # HELPERS
     # --------------------------------------------------
 
+    # LEGACY [чат] repair запрашивает последнюю проверку ноды для DSLResolver.resolve_patches.
     def _get_last_validation(self, node_id: str, state) -> ValidationResult | None:
         """Восстанавливает ValidationResult из state.node_errors для подбора DSL-патчей."""
         errors = state.node_errors.get(node_id)

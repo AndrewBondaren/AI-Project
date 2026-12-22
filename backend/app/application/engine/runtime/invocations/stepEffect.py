@@ -1,8 +1,9 @@
 from dataclasses import dataclass
 from pydantic import BaseModel
 
-from app.application.engine.contracts.invocation.nodeStep import NodeStep
-from app.application.engine.runtime.execution.nodeOutcome import GateSignal
+from app.application.engine.contracts.invocation.nodeStep import Complete, NodeStep
+from app.application.engine.runtime.execution.nodeOutcome import GateSignal, NodeOutcome
+from app.dataModel.engine.dag.nodeStatus import NodeStatus
 from app.dataModel.engine.dag.diagnostics import ExecutionDiagnostic
 from app.dataModel.engine.dag.errors.nodeError import NodeError
 from app.dataModel.engine.dag.records import DependencyRead, DomainReadEvidence
@@ -18,3 +19,10 @@ class StepEffect:
     gate: GateSignal | None = None
     reads: tuple[DependencyRead, ...] = ()
     domain_reads: tuple[DomainReadEvidence, ...] = ()
+
+    @classmethod
+    def from_outcome(cls, outcome: NodeOutcome[BaseModel, NodeError], prepared: BaseModel | None) -> "StepEffect":
+        return cls(step=Complete(outcome.output) if outcome.output is not None else None,
+                   prepared=prepared, error=outcome.error, gate=outcome.gate,
+                   diagnostics=outcome.diagnostics, cancelled=outcome.status == NodeStatus.CANCELLED,
+                   reads=outcome.reads, domain_reads=outcome.domain_reads)

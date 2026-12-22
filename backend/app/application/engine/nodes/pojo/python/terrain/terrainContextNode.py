@@ -12,6 +12,7 @@ from app.application.engine.taskType import TaskType
 logger = logging.getLogger(__name__)
 
 
+# LEGACY [чат, вне DAGEngine] register_python → terrain_context после check_terrain, eager_terrain и lazy_terrain.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class TerrainContextNode(PythonNode):
@@ -36,6 +37,7 @@ class TerrainContextNode(PythonNode):
     deps:            list = field(default_factory=lambda: ["check_terrain", "eager_terrain", "lazy_terrain"])
     possible_errors: list = field(default_factory=list)
 
+    # LEGACY [чат] PythonNodeExecutor.execute → shared_context["terrain"] для terrain_summary и resolve_weather.
     async def execute(self, state, context) -> NodeResult:
         check = state.node_results["check_terrain"]
         eager = state.node_results["eager_terrain"]

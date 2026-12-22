@@ -19,18 +19,22 @@ logger = logging.getLogger(__name__)
 # Ошибки
 # ---------------------------------------------------------------------------
 
+# LEGACY [чат, вне DAGEngine] SceneLocationChildrenNode.execute при неизвестном UID или другом мире → NodeRunner.run.
 class InvalidLocationError(PythonNodeError):
     code = "invalid_location"
     requires_replan = False
     user_message = "Локация не найдена. Попробуйте выбрать снова."
 
 
+# LEGACY [чат, вне DAGEngine] SceneLocationChildrenNode.execute при отсутствии
+# доступных дочерних локаций → NodeRunner.run.
 class NoAvailableChildrenError(PythonNodeError):
     code = "no_available_children"
     requires_replan = False
     user_message = "Все помещения здесь заняты. Попробуйте выбрать другое место."
 
 
+# LEGACY [чат, вне DAGEngine] SceneStartLocationSelectNode.execute отклоняет недоступную конечную локацию.
 class LocationNotAccessibleError(PythonNodeError):
     code = "location_not_accessible"
     requires_replan = False
@@ -41,6 +45,8 @@ class LocationNotAccessibleError(PythonNodeError):
 # Общая проверка доступности локации для игрока (используется в обеих нодах)
 # ---------------------------------------------------------------------------
 
+# LEGACY [чат, вне DAGEngine] SceneInitNode.execute и
+# SceneLocationChildrenNode.execute заполняют type_display вариантов.
 def _resolve_type_display(location_type: str, registry: dict) -> str | None:
     entry = registry.get(location_type)
     if not entry:
@@ -48,6 +54,7 @@ def _resolve_type_display(location_type: str, registry: dict) -> str | None:
     return entry.get("display_name") if isinstance(entry, dict) else str(entry)
 
 
+# LEGACY [чат, вне DAGEngine] SceneInitNode.execute и SceneLocationChildrenNode.execute фильтруют варианты старта.
 def can_start(location, player_uid, player_faction_uid, faction_access_list, npc_home_occupied_uids):
     """
     Возвращает True если игрок может начать сцену в данной локации.
@@ -77,6 +84,7 @@ def can_start(location, player_uid, player_faction_uid, faction_access_list, npc
 # Node 1: валидация + дочерние локации
 # ---------------------------------------------------------------------------
 
+# LEGACY [чат, вне DAGEngine] register_python → scene_location_children в начале SCENE_START_LOCATION_SELECT.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class SceneLocationChildrenNode(PythonNode):
@@ -100,6 +108,7 @@ class SceneLocationChildrenNode(PythonNode):
         NoAvailableChildrenError,
     ])
 
+    # LEGACY [чат] PythonNodeExecutor.execute → чтение UID из state.message → данные для scene_start_location_select.
     async def execute(self, state, context) -> NodeResult:
         location_uid = state.message.strip()
         world_uid    = state.session.meta.get("world_uid")
@@ -174,6 +183,7 @@ class SceneLocationChildrenNode(PythonNode):
 # Node 2: финальный ответ — drill-down или создание сцены
 # ---------------------------------------------------------------------------
 
+# LEGACY [чат, вне DAGEngine] register_python → scene_start_location_select после scene_location_children.
 @register_python(executor_cls=PythonNodeExecutor)
 @dataclass(frozen=True, kw_only=True)
 class SceneStartLocationSelectNode(PythonNode):
@@ -194,6 +204,7 @@ class SceneStartLocationSelectNode(PythonNode):
     deps:            list = field(default_factory=lambda: ["scene_location_children"])
     possible_errors: list = field(default_factory=lambda: [LocationNotAccessibleError])
 
+    # LEGACY [чат] PythonNodeExecutor.execute → select_child либо scene_repo.upsert и scene_ready для ResponseResolver.
     async def execute(self, state, context) -> NodeResult:
         data          = state.node_results["scene_location_children"]
         location_uid  = data["location_uid"]

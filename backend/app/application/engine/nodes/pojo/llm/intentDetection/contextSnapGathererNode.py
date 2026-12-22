@@ -9,6 +9,8 @@ from app.application.engine.taskType import TaskType
 from app.application.engine.validation.validators.contextSnapGathererValidator import ContextSnapGathererValidator
 
 
+# LEGACY [чат, вне DAGEngine] register_llm → INTENT_DETECTION после check_scene →
+# LLMAggregateExecutor.execute вместе с intent_detection.
 @register_llm()
 @dataclass(frozen=True, kw_only=True)
 class ContextSnapGathererNode(LLMNode):

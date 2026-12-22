@@ -8,6 +8,7 @@ from typing import Type
 from app.application.engine.nodeTypes.support.nodeKind import NodeKind
 
 
+# LEGACY [чат, вне DAGEngine] NodeRegistry._register создаёт запись для GraphCompiler.precompile и NodeRunner.run.
 @dataclass(frozen=True)
 class NodeRegistration:
     node_cls: Type
