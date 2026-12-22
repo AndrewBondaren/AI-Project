@@ -79,10 +79,7 @@ async def schedule(coordinator: InvocationCoordinator, owned: OwnedExecution, wo
                     raise ValueError("invocation graph has no runnable step")
                 await owned.save()
                 break
-            finished, _ = await asyncio.wait(active, timeout=owned.lease_seconds / 3,
-                                             return_when=asyncio.FIRST_COMPLETED)
-            if not finished:
-                await owned.store.renew(owned.claim, owned.lease_seconds)
+            finished, _ = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
             for task in finished:
                 identity = active.pop(task)
                 coordinator.finish(graph.records[identity.invocation_id], identity, task.result())

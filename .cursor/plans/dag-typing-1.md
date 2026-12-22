@@ -113,7 +113,7 @@ SoT API и поведения: `docs/tz_engine_node_context.md` §§6–12. Об
 | M26 | LLMAggregateExecutor, RepairOrchestrator | групповой вызов + repair, локальные outcomes; engine/application | R/execution/llmAggregateExecutor.py + R/repair/repairOrchestrator.py | M24/M25/M12 → M16; single group publication через coordinator |
 | M27 | DAGEngine | passes/cancel/resume, делегация callbacks; engine/application | R/dagEngine.py | M18/M20/M08; конкретное извлечение intents переносится в GEN binding |
 | M28 | ResponseResolver | общий lookup результата через typed response binding; engine/application | R/responseResolver.py | M08/M14 → caller; целевой ResolveResult из M08, прежний класс удаляется B2; конкретные TaskType→node mappings — GEN |
-| M29 | NodeRuntimeState | оставшийся потребитель NodeStatus; engine/application | E/nodes/nodeRuntimeState.py | обновить импорт M04, не создавать второй lifecycle store |
+| M29 | NodeRuntimeState (удалён) | вызовов не найдено, общий NodeStatus сохранён | ранее E/nodes/nodeRuntimeState.py | [Проверка начального статуса](../../backend/tests/dag_typing/registry/test_metadata.py#L205) через R/dag/executionState.py |
 | M30 | NodeResult | удалить общую legacy-обёртку после handoff | E/nodes/pojo/nodeResult.py | все usages до удаления устранены GEN и общим runtime |
 | M31 | DAGReadView Protocol | интерфейс чтения без каталога; engine/application | E/contracts/dagReadView.py (новый) | M10/M08 → порт; M14 реализует; только M01/M06, без runtime imports |
 | M32 | PythonExecutor Protocol | typed executor interface; engine/application | E/contracts/pythonExecutor.py (новый) | M09/runner → порт; M17 реализует; M10, без импорта executor реализации |
@@ -151,7 +151,7 @@ SoT API и поведения: `docs/tz_engine_node_context.md` §§6–12. Об
 | Папка | Сейчас → целевое | Действие |
 |---|---:|---|
 | E | 4 → 2 | прежние llmExecutionEngine/responseResolver удаляются B2 после переключения на R |
-| E/nodes | 5 → 2 | исходное после A1.1; nodeKind переносится A1.2, старые registry/registration удаляются B2 |
+| E/nodes | 3 → 1 | после переноса nodeKind и отдельного удаления M29 остались `__init__.py` и два старых модуля registry/registration для B2 |
 | E/nodes/pojo | 7 → 0 | NodeCost/PythonNodeError перенос A1.2; 4 base POJO и NodeResult удаление B2 |
 | E/contracts | 0 → 5 | M06–08, M31–32; без init и side effects |
 | E/registration | 0 → 2 (A1.2), 3 (GEN) | target registry/registration; productionNodes добавляет GEN |
@@ -226,12 +226,12 @@ WARN для существующих >5: E/nodes/pojo 7→0, E/validation 6→2,
 
 ### B2.1 — Явный реестр уже заменённых legacy-компонентов (2026-10-31)
 
-Статус: **ожидает GEN-DAG-1 handoff и приёмки B1; удаление не выполнено**. Ниже перечислены только существующие legacy-модули, для которых replacements уже реализованы в A1–A3. В каждом исходнике стоит уникальный `TODO(B2/B2-Lxx)` со ссылкой на этот реестр и фактические replacement paths. Marker означает удаление **модуля целиком**, включая все классы, объявленные методы (в том числе private), dataclass fields/generated methods и module-level aliases/singletons. Методы в списке записаны как `Class.{method,...}`; для dataclass без ручных методов указан класс целиком.
+Статус: **ожидает GEN-DAG-1 handoff и приёмки B1; удаление модулей не выполнено**. Два неиспользуемых символа сняты отдельно в L02. Ниже перечислены только существующие legacy-модули, для которых replacements уже реализованы в A1–A3. В каждом исходнике стоит уникальный `TODO(B2/B2-Lxx)` со ссылкой на этот реестр и фактические replacement paths. Marker означает удаление **модуля целиком**, включая все классы, объявленные методы (в том числе private), dataclass fields/generated methods и module-level aliases/singletons. Методы в списке записаны как `Class.{method,...}`; для dataclass без ручных методов указан класс целиком.
 
 Перед удалением каждого пункта: подтвердить production switch всех его callers, найти imports/строковые IDs/reexports/usages в backend/tests/scripts/docs/rules, обновить оставшиеся ссылки и приёмочные tests; сохранить target и общие helpers. Существование target ещё не означает готовность конкретных domain bindings. Нельзя удалять старый модуль раньше B1 или создавать совместимый alias на target. Данные пользователей и snapshots не удаляются этим реестром.
 
 - **B2-L01** — `backend/app/application/engine/nodes/nodeRegistration.py`. Удалить: `NodeRegistration (класс целиком)`. Замена: `backend/app/application/engine/registration/nodeRegistration.py`.
-- **B2-L02** — `backend/app/application/engine/nodes/nodeRegistry.py`. Удалить: `NodeRegistry.{__init__, register_python, register_llm, _register, get, all, context_fields_union}`; `register_python()`; `register_llm()`; `NODE_REGISTRY`; `register (alias)`. Замена: `backend/app/application/engine/registration/nodeRegistry.py`.
+- **B2-L02** — `backend/app/application/engine/nodes/nodeRegistry.py`. Удалить: `NodeRegistry.{__init__, register_python, register_llm, _register, get, all}`; `register_python()`; `register_llm()`; `NODE_REGISTRY`. Отдельно удалены `context_fields_union` и псевдоним `register` после [проверки использования](dag-legacy-inventory.md#L92). Замена: `backend/app/application/engine/registration/nodeRegistry.py`.
 - **B2-L03** — `backend/app/application/engine/nodes/pojo/baseNode.py`. Удалить: `BaseNode (класс целиком)`. Замена: `backend/app/application/engine/nodeTypes/baseNode.py`.
 - **B2-L04** — `backend/app/application/engine/nodes/pojo/pythonNode.py`. Удалить: `PythonNode.{execute}`. Замена: `backend/app/application/engine/nodeTypes/pythonNode.py`.
 - **B2-L05** — `backend/app/application/engine/nodes/pojo/llmNode.py`. Удалить: `LLMNode (класс целиком)`. Замена: `backend/app/application/engine/nodeTypes/llmNode.py`.
@@ -276,7 +276,7 @@ WARN для существующих >5: E/nodes/pojo 7→0, E/validation 6→2,
 - `backend/app/application/engine/repair/repairPatchApplier.py`, concrete nodes/validators/старые contracts и side-effect bootstrap: concrete замена/миграция/удаление принадлежат GEN-DAG-1. World Snapshot.apply ещё не реализован; не отмечать RepairPatchApplier как уже заменённый B2-компонент и не путать его с typed memory resume.
 - `core/container/engine.py`, chat/cancellation HTTP callers: сохраняемые модули, которые GEN переключает точечно, а не файлы на удаление в B2.
 - `engine/taskType.py`, `engine/rules/`, `engine/prompt/{dslResolver,dslRegistry,schemaBuilder}.py`, `engine/validation/{validationStatus,nodeValidationError}.py`, `engine/repair/repairMode.py`, `engine/nodeTypes/support/{nodeKind,nodeCost}.py`: переиспользуются target, `TODO(B2/...)` на них не ставится.
-- `engine/nodes/nodeRuntimeState.py` (M29): не является активным дублирующим production execution path, replacement-класс не создавался; это сохранённый consumer единого NodeStatus и предмет отдельного usage решения. `engine/errors.py` также не включается автоматически в cleanup без самостоятельного usage решения.
+- `engine/nodes/nodeRuntimeState.py` (M29) удалён отдельно после проверки вызовов. Статусы принадлежат действующим состояниям исполнения, дополнительный класс не требуется. `engine/errors.py` остаётся до отдельного решения по потребителям.
 - `engine/graphs/executionPlan.py` удалён вне этого плана. Активный `engine/dag/executionPlan.py` остаётся в B2-L10.
 - Уже удалённые при A1.1/A1.2 исходные NodeStatus/NodeKind/NodeCost/PythonNodeError paths не восстанавливаются ради marker.
 

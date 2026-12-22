@@ -104,15 +104,6 @@ class NodeRegistry:
     def all(self) -> dict[str, NodeRegistration]:
         return self._nodes
 
-    # LEGACY [нет вызовов] Вызовов context_fields_union в backend не найдено.
-    def context_fields_union(self, node_ids: list[str]) -> set[str]:
-        result: set[str] = set()
-        for node_id in node_ids:
-            reg = self._nodes.get(node_id)
-            if reg:
-                result.update(reg.context_fields)
-        return result
-
 
 # LEGACY [чат, вне DAGEngine] Импорт nodes/__init__.py активирует декораторы, в том числе при загрузке новых семейств.
 NODE_REGISTRY = NodeRegistry()
@@ -132,8 +123,3 @@ def register_llm():
         return NODE_REGISTRY.register_llm(node_cls)
 
     return decorator
-
-
-# обратная совместимость
-# LEGACY [нет ссылок] Использований псевдонима register в backend не найдено.
-register = register_python

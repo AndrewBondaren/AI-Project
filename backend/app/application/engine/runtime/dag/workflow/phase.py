@@ -4,7 +4,6 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from app.ids import runtime_uid
-from app.application.engine.contracts.invocation.executionStore import Claim
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
 from app.application.engine.runtime.dag.executionState import ExecutionState
 from app.application.engine.runtime.dag.workflow.admission import active
@@ -14,6 +13,7 @@ from app.application.engine.runtime.dag.workflow.scheduler import StartAttempt, 
 from app.application.engine.runtime.dag.workflow.scheduling.barrier import PhaseSchedule
 from app.application.engine.runtime.execution.nodeOutcome import LevelDecision
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
+from app.application.engine.runtime.invocations.executionLease import ExecutionLease
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
 from app.application.engine.runtime.invocations.ownedExecution import OwnedExecution
 from app.dataModel.engine.dag.executionPhase import PythonExecutionPhase
@@ -31,7 +31,7 @@ async def run(executor: "DAGExecutor", plan: ExecutionPlan, state: ExecutionStat
     if root is None or options is None:
         raise ValueError("invocation plan requires execution options")
     earlier = prior_outputs(state, plan, root)
-    live: list[tuple[InvocationCoordinator, Claim]] = []
+    live: list[tuple[InvocationCoordinator, ExecutionLease]] = []
     try:
         if durable is None:
             await executor.run_invocation(plan, state.catalog.execution_id, root, revision, options.store,
@@ -39,7 +39,7 @@ async def run(executor: "DAGExecutor", plan: ExecutionPlan, state: ExecutionStat
                                           invocation_limit=options.invocation_limit, lease_seconds=options.lease_seconds,
                                           prior_outputs=earlier, identity_required=options.identity_required,
                                           _coordinator_out=live, _phase=scheduling)
-            (coordinator, _), = live
+            (coordinator, lease), = live
             graph = coordinator.graph
             if not options.identity_required:
                 saved = await options.store.load(state.catalog.execution_id)
@@ -54,6 +54,6 @@ async def run(executor: "DAGExecutor", plan: ExecutionPlan, state: ExecutionStat
         return publish_levels(state, coordinator, graph, phase, revision, pass_number, levels, clock, scheduling)
     finally:
         if live:
-            (coordinator, claim), = live
+            (coordinator, lease), = live
             coordinator.clear_live()
-            await options.store.release(claim)
+            await lease.close()

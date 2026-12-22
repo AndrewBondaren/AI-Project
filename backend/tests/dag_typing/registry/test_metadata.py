@@ -7,17 +7,21 @@ import unittest
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from app.application.engine.registration.nodeRegistry import NodeRegistry
+from app.application.engine.runtime.dag.executionState import ExecutionState
 from app.dataModel.engine.dag.diagnostics import (
     CancellationReason, CancellationSource, ExecutionDiagnostic, ExecutionEventCode, ExecutionSeverity,
 )
 from app.dataModel.engine.dag.identity import (
-    ContractId, ContractVersion, ExecutionIdentity, NodeId,
+    ContractId, ContractVersion, ExecutionId, ExecutionIdentity, NodeId,
 )
 from app.dataModel.engine.dag.executionPhase import ExecutionPhase
 from app.dataModel.engine.dag.nodeStatus import NodeStatus
 from app.dataModel.engine.dag.records import DependencyRead, DomainReadEvidence, OutputRecord
 from app.dataModel.engine.dag.snapshotMetadata import SnapshotMetadata
-from tests.dag_typing.fixtures import CompositeOutput, LeafOutput, identity
+from tests.dag_typing.fixtures import (
+    CompositeOutput, ERROR_CONTRACT, FakeExecutor, LeafOutput, TypedErrorNode, identity,
+)
 
 
 class MetadataTests(unittest.TestCase):
@@ -198,6 +202,13 @@ class MetadataTests(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises(ValidationError):
                     ExecutionDiagnostic.model_validate_json(json.dumps({**wire, "phase": bad}))
 
+    def test_execution_state_uses_shared_idle_status(self):
+        registry = NodeRegistry()
+        registry.register_python(TypedErrorNode, FakeExecutor, ERROR_CONTRACT)
+        state = ExecutionState(ExecutionId("execution-1"), registry)
+        self.addCleanup(state.release)
+        self.assertIs(state.statuses[NodeId("typed-error")], NodeStatus.IDLE)
+
     def test_single_status_owner_and_data_model_has_no_application_imports(self):
         backend = Path(__file__).resolve().parents[3]
         old = backend / "app/application/engine/nodes/nodeStatus.py"
@@ -205,8 +216,6 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(NodeStatus.SUCCESS.value, "success")
         self.assertEqual(NodeStatus.CANCELLED.value, "cancelled")
         self.assertEqual(NodeStatus.GATED.value, "gated")
-        consumer = backend / "app/application/engine/nodes/nodeRuntimeState.py"
-        self.assertIn("from app.dataModel.engine.dag.nodeStatus import NodeStatus", consumer.read_text())
         for path in (backend / "app/dataModel/engine/dag").glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.ImportFrom):

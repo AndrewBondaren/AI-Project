@@ -16,6 +16,7 @@ from app.application.engine.runtime.dag.lifecycle.sessionRecovery import Session
 from app.application.engine.runtime.execution.llm.llmRequest import LLMExecutionOptions
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
+from app.application.engine.runtime.invocations.executionLease import ExecutionLease
 from app.application.engine.runtime.invocations.ownedExecution import OwnedExecution
 from app.application.engine.contracts.invocation.executionStore import CheckpointChanged, RestoreFailure
 from app.application.engine.runtime.invocations.recovery.executionRecovery import ExecutionRecovery
@@ -110,6 +111,7 @@ class ExecutionAdmission[O: BaseModel, S: BaseModel]:
                     except BaseException:
                         state.release()
                         raise
+                    lease = ExecutionLease(settings, claim)
                     worker_started = False
                     try:
                         saved = await settings.store.load_claimed(claim)
@@ -120,27 +122,12 @@ class ExecutionAdmission[O: BaseModel, S: BaseModel]:
                         worker = asyncio.create_task(self._passes.run(state, plan, max_passes, options,
                                                                        confirmed_domain_revisions, cancellation, owned))
                         worker_started = True
-                        try:
-                            while not worker.done():
-                                done, _ = await asyncio.wait((worker,), timeout=settings.lease_seconds / 3)
-                                if not done:
-                                    await settings.store.renew(claim, settings.lease_seconds)
-                            return worker.result()
-                        finally:
-                            if not worker.done():
-                                worker.cancel()
-                            while not worker.done():
-                                try:
-                                    await asyncio.shield(worker)
-                                except asyncio.CancelledError:
-                                    pass
-                                except Exception:
-                                    break
+                        return await lease.run(worker)
                     finally:
                         if not worker_started:
                             state.release()
                         fresh.clear_live()
-                        await settings.store.release(claim)
+                        await lease.close()
                 state.release()
                 return await self._recovery.resume(execution_id, settings, max_passes, options,
                                                    confirmed_domain_revisions, cancellation, task_type)

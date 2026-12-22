@@ -7,11 +7,12 @@ from pydantic import BaseModel
 
 from app.application.engine.contracts.invocation.executionOptions import InvocationOptions
 from app.application.engine.contracts.invocation.executionStore import (
-    Checkpoint, CheckpointChanged, Claim, OwnershipConflict, RestoreFailure,
+    Checkpoint, CheckpointChanged, OwnershipConflict, RestoreFailure,
 )
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
 from app.application.engine.runtime.dag.workflow.scheduler import has_pending_work
 from app.application.engine.runtime.invocations.checkpointCodec import CheckpointCodec
+from app.application.engine.runtime.invocations.executionLease import ExecutionLease
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
 from app.application.engine.runtime.invocations.ownedExecution import OwnedExecution
 from app.application.engine.runtime.invocations.recovery.restoredOutputs import validate_outputs
@@ -44,7 +45,7 @@ def active(plan: ExecutionPlan, durable: OwnedExecution, options: InvocationOpti
 async def claimed(
     plan: ExecutionPlan, execution_id: ExecutionId, root: NodeId, revision: PlanRevision,
     options: InvocationOptions, owner: str, input: BaseModel | None,
-    handoff: list[tuple[InvocationCoordinator, Claim]] | None,
+    handoff: list[tuple[InvocationCoordinator, ExecutionLease]] | None,
     prior_outputs: tuple[OutputRecord[BaseModel], ...],
 ) -> AsyncGenerator[tuple[InvocationCoordinator, OwnedExecution]]:
     store, lease_seconds = options.store, options.lease_seconds
@@ -84,6 +85,7 @@ async def claimed(
             break
         except CheckpointChanged:
             before = await store.load(execution_id)
+    lease = ExecutionLease(options, claim)
     handed_off = False
     coordinator: InvocationCoordinator | None = None
     try:
@@ -96,10 +98,10 @@ async def claimed(
             await validate_outputs(graph, plan)
         yield coordinator, OwnedExecution(store, claim, saved.revision, graph, lease_seconds)
         if handoff is not None:
-            handoff.append((coordinator, claim))
+            handoff.append((coordinator, lease))
             handed_off = True
     finally:
         if not handed_off:
             if coordinator is not None:
                 coordinator.clear_live()
-            await store.release(claim)
+            await lease.close()

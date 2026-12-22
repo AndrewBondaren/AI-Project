@@ -9,10 +9,11 @@ from pydantic import BaseModel
 
 from app.application.engine.diagnostics.dagLog import emit as emit_diagnostic
 from app.application.engine.diagnostics.executionEvents import ExecutionEvents
-from app.application.engine.contracts.invocation.executionStore import Claim, ExecutionStore, OwnershipConflict
+from app.application.engine.contracts.invocation.executionStore import ExecutionStore, OwnershipConflict
 from app.application.engine.contracts.invocation.executionOptions import InvocationOptions
 from app.dataModel.engine.dag.invocations.policy import DEFAULT_LEASE_SECONDS, IDENTITY_REQUIRED_BY_DEFAULT
 from app.application.engine.nodeTypes.resumablePythonNode import ResumablePythonNode
+from app.application.engine.runtime.invocations.executionLease import ExecutionLease
 from app.application.engine.runtime.invocations.invocationCoordinator import InvocationCoordinator
 from app.application.engine.runtime.dag.workflow import admission, phase as workflow_phase, scheduler
 from app.application.engine.runtime.dag.workflow.stepContext import AttemptInput, StepContext
@@ -79,7 +80,7 @@ class DAGExecutor:
         input: BaseModel | None = None, lease_seconds: int = DEFAULT_LEASE_SECONDS,
         prior_outputs: tuple[OutputRecord[BaseModel], ...] = (),
         identity_required: bool = IDENTITY_REQUIRED_BY_DEFAULT,
-        _coordinator_out: list[tuple[InvocationCoordinator, Claim]] | None = None,
+        _coordinator_out: list[tuple[InvocationCoordinator, ExecutionLease]] | None = None,
         _phase: PhaseSchedule | None = None,
     ) -> InvocationRecord:
         options = InvocationOptions(store, workers, invocation_limit, lease_seconds, identity_required=identity_required)

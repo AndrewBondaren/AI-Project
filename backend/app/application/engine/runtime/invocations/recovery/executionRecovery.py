@@ -11,6 +11,7 @@ from app.application.engine.contracts.invocation.executionStore import (
 )
 from app.application.engine.contracts.invocation.inputWait import Failed
 from app.application.engine.runtime.execution.llm.llmRequest import LLMExecutionOptions
+from app.application.engine.runtime.invocations.executionLease import ExecutionLease
 from app.application.engine.runtime.invocations.interaction.executionInteraction import ExecutionInteraction
 from app.application.engine.runtime.invocations.ownedExecution import ExecutionStopping
 from app.application.engine.runtime.invocations.protectedResponse import response_codec
@@ -63,42 +64,14 @@ class ExecutionRecovery[O: BaseModel, S: BaseModel]:
                 read_header(winner, execution_id, settings, max_passes, requested_task)
                 return terminal_result(winner, execution_id, self._binding.response_type)
 
-        task = asyncio.create_task(self._resume_claimed(
-            execution_id, claim, settings, max_passes, options, confirmed, cancellation, requested_task, admitted,
-        ))
-        heartbeat = settings.lease_seconds / 3
-        if settings.interaction is not None:
-            heartbeat = min(heartbeat, 1.0)
-
-        async def run_with_lease() -> ExecutionResult[O]:
-            try:
-                while not task.done():
-                    done, _ = await asyncio.wait((task,), timeout=heartbeat)
-                    if not done:
-                        await settings.store.renew(claim, settings.lease_seconds)
-                return task.result()
-            finally:
-                if not task.done():
-                    task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-                await settings.store.release(claim)
-
-        owner = asyncio.create_task(run_with_lease())
+        lease = ExecutionLease(settings, claim)
         try:
             try:
-                await asyncio.wait((owner,))
-            except asyncio.CancelledError:
-                if not task.done():
-                    task.cancel()
-                # Keep renewal and release alive while the worker finishes its cancellation hooks.
-                while not owner.done():
-                    try:
-                        await asyncio.wait((owner,))
-                    except asyncio.CancelledError:
-                        continue
-                owner.result()
-                raise
-            return owner.result()
+                return await lease.run(asyncio.create_task(self._resume_claimed(
+                    execution_id, claim, settings, max_passes, options, confirmed, cancellation, requested_task, admitted,
+                )))
+            finally:
+                await lease.close()
         except OwnershipConflict:
             saved = await settings.store.load(execution_id)
             if saved.final_revision is not None:
