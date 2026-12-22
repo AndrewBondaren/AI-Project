@@ -89,7 +89,6 @@ class NodeRegistry:
             node_cls=node_cls,
             kind=kind,
             executor_cls=executor_cls,
-            context_fields=list(getattr(node, "context_fields", [])),
         )
 
         return node_cls

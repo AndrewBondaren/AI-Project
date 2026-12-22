@@ -226,8 +226,15 @@ class ExecutionLeaseTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(final.status, InvocationStatus.CANCELLED)
 
     async def test_claim_survives_handoff_to_standalone_publication(self):
-        for sqlite, slow in product((False, True), (False, True)):
-            with self.subTest(sqlite=sqlite, slow=slow), timed_stores(sqlite) as (store, peer, tick):
+        await self.check_publication((False, True), lose_claim=False)
+
+    async def test_stale_owner_cannot_publish_after_handoff(self):
+        await self.check_publication((True,), lose_claim=True)
+
+    async def check_publication(self, delays, *, lose_claim):
+        for sqlite, slow in product((False, True), delays):
+            stores = execution_stores(sqlite) if lose_claim else timed_stores(sqlite)
+            with self.subTest(sqlite=sqlite, slow=slow), stores as (store, peer, clock):
                 with patch.object(test_pass, "InvocationOptions", return_value=InvocationOptions(store, 1, 1, LEASE)):
                     registry, compiler, executor = test_pass.workflow(store, world.Source())
                 plan = compiler.compile(world.GraphRuleState(), invocation_root=world.Source.id)
@@ -249,9 +256,11 @@ class ExecutionLeaseTests(unittest.IsolatedAsyncioTestCase):
                         owner, fence, _ = ownership(peer, KEY)
                         self.assertIsNotNone(owner)
                         self.assertFalse(state.catalog.current_outputs)
-                        if slow:
+                        if isinstance(clock, list):
+                            clock[0] += LEASE + 1
+                        elif slow:
                             for _ in range(3):
-                                await tick()
+                                await clock()
                         saved = await load(KEY)
                         try:
                             other = await peer.claim(KEY, "second", LEASE)
@@ -265,6 +274,10 @@ class ExecutionLeaseTests(unittest.IsolatedAsyncioTestCase):
                     await peer.release(other)
                     self.assertFalse(state.catalog.current_outputs,
                                      f"published under lost fence {fence}, successor={other}, first={result!r}")
+                if lose_claim:
+                    self.assertIsNotNone(other)
+                    self.assertIsInstance(result, OwnershipConflict)
+                    continue
                 self.assertEqual((other, result), (None, LevelDecision.CONTINUE))
                 self.assertEqual([output.node_id for output in state.catalog.current_outputs], [world.Source.id])
                 self.assertEqual(ownership(peer, KEY)[:2], (None, fence))

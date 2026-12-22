@@ -144,6 +144,16 @@ class InvocationCoordinator:
             self.protected.next_pass(graph, pending)
         transition.reset(graph, pending, self._live)
 
+    def refresh_preparation(self, record: InvocationRecord, view: PublishedDAGReadView) -> None:
+        """A checked, unchanged input keeps the completed interaction at its original step."""
+        self.require_owned(record)
+        if (self.protected is not None or self.graph.identity_required or record.status != Status.SUCCEEDED
+                or view.execution_id != record.execution_id or view.consumer != record.node_id
+                or not record.accepts_reads(view.dependency_reads)):
+            raise RestoreFailure("incompatible preparation for accepted input")
+        self._open_attempt(record)
+        record.reads, record.domain_reads = view.dependency_reads, view.domain_reads
+
     def children(self, parent: InvocationRecord, step: int):
         return self.graph.call_children(parent, step)
 

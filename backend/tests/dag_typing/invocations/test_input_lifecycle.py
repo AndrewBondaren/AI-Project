@@ -5,7 +5,7 @@ import unittest
 from itertools import product
 from unittest.mock import patch
 
-from app.application.engine.contracts.invocation.executionStore import Checkpoint, OwnershipConflict
+from app.application.engine.contracts.invocation.executionStore import Checkpoint, OwnershipConflict, RestoreFailure
 from app.application.engine.contracts.invocation.inputWait import InputConflict, ResumeInput, Waiting
 from app.application.engine.runtime.invocations.sessionFrame import SessionFrame
 from app.dataModel.engine.dag.identity import DomainRevision, WaitId
@@ -115,6 +115,43 @@ class InputLifecycleTests(unittest.IsolatedAsyncioTestCase):
         routes = ((False, True, None), (True, True, DomainRevision("v2")))
         await self.check_restart(routes)
 
+    async def test_changed_preparation_cannot_reassign_an_accepted_answer(self):
+        class Question(f.Payload):
+            topic: str = "original"
+
+        for sqlite in (False, True):
+            with (self.subTest(sqlite=sqlite), execution_stores(sqlite) as (store, peer, _),
+                  patch.object(f, "Payload", Question), patch.object(f, "COUNT", f.target("count", Question, f.Count))):
+                topic = "original"
+                request = reply(7)
+                checkpoint = store.checkpoint
+
+                async def prepare(node, view):
+                    view.record_domain_read("probe", DomainRevision(topic))
+                    return Question(topic=topic)
+
+                async def interrupt(claim, revision, status, blob):
+                    result = await checkpoint(claim, revision, status, blob)
+                    if status == InvocationStatus.SUCCEEDED:
+                        raise f.Crash
+                    return result
+
+                with (patch.object(f.Pipeline, "prepare_input", prepare),
+                      patch.object(Ask, "resume", autospec=True, side_effect=Ask.resume) as continuation,
+                      patch.object(f.PipelineHooks, "apply_effects", autospec=True) as effects):
+                    await self.start_wait(store)
+                    with patch.object(store, "checkpoint", interrupt), self.assertRaises(f.Crash):
+                        await deliver(store, request, False)
+                    saved = await peer.load(KEY)
+                    self.assert_accepted(saved, request)
+                    topic = "different"
+                    with self.assertRaisesRegex(RestoreFailure, "accepted input"):
+                        await engine(peer).resume(KEY, max_passes=1, options=OPTIONS)
+                    self.assertEqual(await store.load(KEY), saved)
+                    continuation.assert_awaited_once()
+                    effects.assert_not_awaited()
+                    self.assertIsNone(ownership(peer, KEY)[0])
+
     async def check_restart(self, routes):
         for sqlite, published, (split, read_domain, confirmed) in product((False, True), (False, True), routes):
             with (self.subTest(sqlite=sqlite, split=split, published=published, confirmed=confirmed),
@@ -172,7 +209,20 @@ class InputLifecycleTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(delivery, (receipt, f.Text(text="count=7")))
                     continuation.assert_awaited_once()
                     effects.assert_awaited_once()
-                    self.assertEqual(self.assert_accepted(await peer.load(KEY), request), receipt)
+                    final = await peer.load(KEY)
+                    self.assertEqual(self.assert_accepted(final, request), receipt)
+                    restored = final.checked_graph()
+                    self.assertEqual(graph.waits, restored.waits)
+                    self.assertEqual(graph.records.keys(), restored.records.keys())
+                    for key, original in graph.records.items():
+                        current = restored.records[key]
+                        if key != graph.root or not stale:
+                            self.assertEqual(current, original)
+                            continue
+                        self.assertEqual(current.step_index, original.step_index)
+                        self.assertEqual(current.continuation, original.continuation)
+                        self.assertEqual(current.attempt_counter, original.attempt_counter + 1)
+                        self.assertEqual([item.revision for item in current.domain_reads], [revision])
                     self.assertIsNone(ownership(peer, KEY)[0])
                     self.assertEqual(prepared, ["v1", "v2"] if stale else ["v1"])
 

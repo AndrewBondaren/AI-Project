@@ -3,7 +3,7 @@
 # Реестр классов/методов: .cursor/plans/dag-typing-1.md, раздел B2.1.
 
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Optional, Type
+from typing import Optional
 
 from app.application.engine.taskType import TaskType
 from app.application.engine.nodeTypes.support.nodeCost import NodeCost
@@ -25,7 +25,5 @@ class BaseNode:
     priority: int = 50
     cost: NodeCost = field(default_factory=NodeCost)
 #    repair_policy: RepairPolicy | None = None
-
-    context_fields: ClassVar[list[str]] = []
 
 #    tags: list[str] = field(default_factory=list)

@@ -13,6 +13,8 @@ from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
 from app.application.engine.runtime.dag.executionState import ExecutionState
 from app.application.engine.runtime.dag.lifecycle.executionSnapshotService import ExecutionSnapshotService
 from app.application.engine.runtime.dag.lifecycle.sessionRecovery import SessionRecovery
+from app.application.engine.runtime.dag.workflow.admission import active
+from app.application.engine.runtime.dag.workflow.scheduling.reuse import pending_reuse, reset_for_resume
 from app.application.engine.runtime.execution.llm.llmRequest import LLMExecutionOptions, LLMRequest
 from app.application.engine.runtime.execution.llmAggregateExecutor import LLMAggregateExecutor
 from app.application.engine.runtime.execution.nodeOutcome import LevelDecision
@@ -51,7 +53,7 @@ class PassExecution[O: BaseModel, S: BaseModel]:
         durable: OwnedExecution | None = None,
     ) -> ExecutionResult[O]:
         try:
-            self._prepare_reuse(state, confirmed)
+            await self._prepare_reuse(state, plan, confirmed, durable)
             while True:
                 if durable is not None:
                     durable.graph.session = self._snapshots.encode(state, self._registry)
@@ -111,7 +113,7 @@ class PassExecution[O: BaseModel, S: BaseModel]:
                         state.set_plan_context(next_revision, next_pass)
                         state.set_cursor(ExecutionCursor(target, PassStage.PRE_LLM))
                         plan = next_plan
-                        self._prepare_reuse(state, confirmed)
+                        await self._prepare_reuse(state, plan, confirmed)
                         if durable is not None:
                             settings = self._executor.invocation_options
                             if settings is None or plan.invocation_root is None:
@@ -158,11 +160,22 @@ class PassExecution[O: BaseModel, S: BaseModel]:
         finally:
             state.release()
 
-    @staticmethod
-    def _prepare_reuse(state: ExecutionState, confirmed: Mapping[str, DomainRevision] | None) -> None:
+    async def _prepare_reuse(self, state: ExecutionState, plan: ExecutionPlan,
+                             confirmed: Mapping[str, DomainRevision] | None, durable: OwnedExecution | None = None) -> None:
         cursor = state.cursor
         if cursor is not None and cursor.stage in (PassStage.PRE_LLM, PassStage.LLM, PassStage.POST_LLM):
-            invalidated = state.catalog.invalidate_for_reuse(confirmed or {})
+            revisions = confirmed or {}
+            stale = state.catalog.stale_for_reuse(revisions)
+            if durable is not None:
+                settings = self._executor.invocation_options
+                if settings is None:
+                    raise RestoreFailure("durable execution requires invocation options")
+                owner = active(plan, durable, settings)
+                graph = owner.graph
+                pending = pending_reuse(graph, plan.root_members, stale, revisions)
+                stale = stale.union(graph.records[key].node_id for key in pending)
+                await reset_for_resume(owner, durable, pending)
+            state.catalog.invalidate_outputs(stale)
             state.begin_level(())
-            if invalidated:
+            if stale:
                 state.set_cursor(ExecutionCursor(cursor.task_type, PassStage.PRE_LLM))

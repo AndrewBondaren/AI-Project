@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from typing import ClassVar
 
 from app.application.contracts.contracts import ContextSnapContract
 from app.application.engine.nodes.nodeRegistry import register_llm
@@ -16,7 +15,6 @@ from app.application.engine.validation.validators.contextSnapGathererValidator i
 class ContextSnapGathererNode(LLMNode):
     id: str = "context_snap_gatherer"
     name: str = "Context Snap Gatherer"
-    context_fields: ClassVar[list[str]] = []
 
     validator: type = ContextSnapGathererValidator
     contract_json: type = ContextSnapContract

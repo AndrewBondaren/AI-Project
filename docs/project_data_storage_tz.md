@@ -227,8 +227,8 @@ messages (message_id, player_id, world_id, player_input, llm_output, local_time)
 
 **Кастомные нарративные поля NPC:**
 
-`node_category` — захардкоженные категории; движок и ноды понимают их семантику:
-| node_category | Назначение | Ноды-подписчики |
+`node_category` задаёт назначение поля. В таблице указаны примеры использования категорий. Имена сценариев не означают, что в движке зарегистрированы такие ноды.
+| node_category | Назначение | Примеры сценариев |
 |---|---|---|
 | `faction_context` | Нарративная лояльность, идеология, отношение к фракции | Faction node |
 | `profession_detail` | Детали профессии, специализация | Trade / Craft node |
@@ -247,7 +247,7 @@ messages (message_id, player_id, world_id, player_input, llm_output, local_time)
   { "system_name": "hidden_agenda",     "display_name": "Скрытая повестка",        "node_category": "secret"              }
 ]
 ```
-Список `node_category` — захардкожен в движке. Список типов внутри категории — N+1, пользователь расширяет.
+Перечень категорий фиксирован по ТЗ. Список типов внутри категории расширяет пользователь (N+1).
 
 **`character_custom_fields`** — единая таблица для NPC и игроков:
 ```sql
@@ -263,36 +263,36 @@ character_custom_fields (
 
 **Lifecycle при удалении поля из реестра:** данные остаются (orphan); движок игнорирует orphan-записи при сборке контекста. Очистка — отдельный скрипт по запросу пользователя с фронта: `DELETE FROM character_custom_fields WHERE system_field NOT IN (SELECT system_name FROM npc_fields UNION SELECT system_name FROM player_fields)`.
 
-**Фильтрация через декларацию на ноде (не отдельная нода в DAG):**
+**Фильтрация пользовательских полей NPC и игрока**
 
-Каждая нода регистрируется декоратором — он одновременно задаёт `node_type` строку и кладёт ноду в `NodeContextRegistry`:
-```python
-@register_node("dialogue")
-class DialogueNode(BaseNode):
-    context_fields = ["psychological_profile", "social_connections"]
+Для обоих типов персонажей действует одно требование.
+В запрос LLM попадают только поля категорий, нужных конкретному сценарию.
+Если в одном плане несколько потребителей, их общая выборка из БД
+не должна расширять набор данных, доступный каждому из них.
 
-@register_node("faction")
-class FactionNode(BaseNode):
-    context_fields = ["faction_context"]
+Например, для сценариев из таблицы выше нужны разные данные.
 
-@register_node("trade")
-class TradeNode(BaseNode):
-    context_fields = ["profession_detail"]
-```
+| Сценарий | Нужные категории в примере |
+|---|---|
+| Диалог | `psychological_profile`, `social_connections` |
+| Фракция | `faction_context` |
+| Торговля | `profession_detail` |
 
-**Реестр:** `NodeContextRegistry` — словарь `{ "dialogue" → [categories], ... }`. Заполняется при импорте модуля (через декоратор), не при первом запросе. Проблемы порядка импорта нет. Пересоздание — перезапуск приложения.
+В прежнем проекте предусматривалось одно чтение `character_custom_fields`
+для объединённого набора категорий с последующим отбором для каждого потребителя.
+Отдельная нода для фильтрации не предполагалась.
 
-**Ошибка заметная:** забыл декоратор — нода не регистрируется и не вызывается вовсе. Не молчаливый баг в рантайме.
+**Статус реализации**
 
-`DAGExecutor` при сборке плана:
-1. Читает `context_fields` каждой ноды из `NodeContextRegistry` по `node_type` строке
-2. Собирает union всех категорий по нодам плана
-3. Один раз тянет нужные `character_custom_fields` из БД
-4. Инжектирует в контекст каждой ноды только её категории
+Прежний эскиз с `@register_node` и `NodeContextRegistry` снят.
+Такого реестра в backend нет. Пустое поле `context_fields` удалено из
+[деклараций и регистрации старого чата](../.cursor/plans/dag-legacy-inventory.md#L92).
 
-**Реализация:** написать декоратор `@register_node` и `NodeContextRegistry` при имплементации нод.
+[Сборщик чата](../backend/app/application/engine/prompt/llmGroupPayloadBuilder.py#L41)
+читает готовые результаты зависимостей по `node.deps`.
+Этот путь не реализует фильтрацию полей персонажа по категориям.
 
-Работает одинаково для NPC и игрока. LLM не получает нерелевантные поля. Нет лишней ноды в графе.
+Для типизированного движка см. [правила подготовки данных LLM](tz_engine_node_context.md#L259).
 
 **`worlds.player_fields`** (N+1) — нарративные поля игрока; тот же паттерн что `npc_fields`:
 ```json
@@ -1055,7 +1055,7 @@ scene_participants (
 
 ### Выбор задачи в действующем чате
 
-[ChatService.handle_message](../backend/app/application/chat/chatService.py#L25) принимает явный `task_type`. По умолчанию он выбирает `INTENT_DETECTION`. У [IntentDetectionNode](../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L29) объявлена зависимость `context_snap_gatherer`. Обе ноды попадают в один запрос LLM, поэтому порядок уровней сам по себе не даёт готового результата первой ноды для второй.
+[ChatService.handle_message](../backend/app/application/chat/chatService.py#L25) принимает явный `task_type`. По умолчанию он выбирает `INTENT_DETECTION`. У [IntentDetectionNode](../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L27) объявлена зависимость `context_snap_gatherer`. Обе ноды попадают в один запрос LLM, поэтому порядок уровней сам по себе не даёт готового результата первой ноды для второй.
 
 **Исторический эскиз контекста.** Схема ниже описывает ранний вариант. Определений `LocalSceneShortContextNode` и `CombatContextNode` в backend нет. Для разработки сверяться с [картой ролей GEN](../.cursor/plans/gen-dag-node-dependency.md) и [правилами LLM-групп](tz_engine_node_context.md#L259).
 

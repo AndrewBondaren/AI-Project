@@ -228,14 +228,19 @@ class DAGContext:
             raise TypeError(f"node '{record.identity.node_id}' published an incompatible Output type")
         self._check_reads(record)
 
-    def invalidate_for_reuse(
+    def stale_for_reuse(
         self, confirmed_domain_revisions: Mapping[str, DomainRevision],
-    ) -> tuple[ExecutionIdentity, ...]:
+    ) -> frozenset[NodeId]:
         seeds = ResultInvalidation.unconfirmed_domains(
             {node_id: self._record(node_id).domain_reads for node_id in self._current_nodes},
             confirmed_domain_revisions,
         )
-        return self.invalidate_outputs(seeds)
+        return self._affected(removed=seeds)
+
+    def invalidate_for_reuse(
+        self, confirmed_domain_revisions: Mapping[str, DomainRevision],
+    ) -> tuple[ExecutionIdentity, ...]:
+        return self._remove_current(self.stale_for_reuse(confirmed_domain_revisions))
 
     def invalidate_outputs(self, nodes: Collection[NodeId]) -> tuple[ExecutionIdentity, ...]:
         return self._remove_current(self._affected(removed=nodes))

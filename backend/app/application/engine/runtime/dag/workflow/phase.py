@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from app.ids import runtime_uid
+from app.application.engine.contracts.invocation.executionStore import OwnershipConflict
 from app.application.engine.runtime.dag.executionPlan import ExecutionPlan
 from app.application.engine.runtime.dag.executionState import ExecutionState
 from app.application.engine.runtime.dag.workflow.admission import active
@@ -41,14 +42,19 @@ async def run(executor: "DAGExecutor", plan: ExecutionPlan, state: ExecutionStat
                                           _coordinator_out=live, _phase=scheduling)
             (coordinator, lease), = live
             graph = coordinator.graph
-            if not options.identity_required:
+            if options.identity_required:
+                await options.store.load_claimed(lease.claim)
+            else:
                 saved = await options.store.load(state.catalog.execution_id)
                 graph = CheckpointCodec.decode(saved.blob, plan)
+                if await options.store.load_claimed(lease.claim) != saved:
+                    raise OwnershipConflict(state.catalog.execution_id)
         else:
             graph = durable.graph
             coordinator = active(plan, durable, options)
             coordinator.bind_published(earlier)
             await schedule(coordinator, durable, options.workers, start, clock, scheduling)
+            await durable.store.load_claimed(durable.claim)
         if graph.waiting_for_input and scheduling.cancelled_at is None:
             return LevelDecision.WAIT_INPUT
         return publish_levels(state, coordinator, graph, phase, revision, pass_number, levels, clock, scheduling)

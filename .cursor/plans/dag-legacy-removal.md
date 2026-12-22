@@ -1,6 +1,6 @@
 # Удаление legacy из application/engine/dag и его потребителей
 
-**22.12.2026 · удалены M29 и два символа L02.** Проверены пять модулей `engine/dag`, все 33 позиции B2 и цепочка production-чата. Удалены неиспользуемые парсер и модель ответа LLM, пустой модуль из `graphs` и закомментированные варианты контрактов и обработки ответа. [Единый реестр](dag-legacy-inventory.md#L12) также фиксирует снятие `NodeRuntimeState`, `context_fields_union` и псевдонима `register`. Порядок B1/B2 сохранён. Предложения о досрочном снятии диагностики и смене регистрации остаются открытыми.
+**22.12.2026 · очистка M29 и неиспользуемых частей L01–L03.** Проверены пять модулей `engine/dag`, все 33 позиции B2 и цепочка production-чата. Удалены неиспользуемые парсер и модель ответа LLM, пустой модуль из `graphs` и закомментированные варианты контрактов и обработки ответа. [Единый реестр](dag-legacy-inventory.md#L12) также фиксирует снятие `NodeRuntimeState`, `context_fields_union`, псевдонима `register` и `context_fields`. Порядок B1/B2 сохранён. Предложения о досрочном снятии диагностики и смене регистрации остаются открытыми.
 
 ## 1. Решение о порядке
 
@@ -35,7 +35,7 @@
 
 ## 3. Зарегистрированные ноды и сценарии GEN
 
-В [старом реестре](../../backend/app/application/engine/nodes/nodeRegistry.py#L109) 13 Python и 2 LLM. Для первых вызов идёт через L16 → L15, для последних обе декларации читает L17. Все строки снимает GEN после перехода. Сохраняется роль check_scene с переработкой реализации. Ни один старый ID сам по себе не задаёт новую ноду.
+В [старом реестре](../../backend/app/application/engine/nodes/nodeRegistry.py#L108) 13 Python и 2 LLM. Для первых вызов идёт через L16 → L15, для последних обе декларации читает L17. Все строки снимает GEN после перехода. Сохраняется роль check_scene с переработкой реализации. Ни один старый ID сам по себе не задаёт новую ноду.
 
 | Старый ID | Определение | deps | Поведение |
 |---|---|---|---|
@@ -75,7 +75,7 @@
 
 | B2 | Удаляемый символ | Участок цепочки и импорты | Существующая общая замена |
 |---|---|---|---|
-| L01 | [NodeRegistration](../../backend/app/application/engine/nodes/nodeRegistration.py) | NodeRegistry._register → регистрационная запись · [nodeRegistry](../../backend/app/application/engine/nodes/nodeRegistry.py) | [NodeRegistration](../../backend/app/application/engine/registration/nodeRegistration.py) |
+| L01 | [NodeRegistration](../../backend/app/application/engine/nodes/nodeRegistration.py) | NodeRegistry._register → `node_cls`, `kind`, `executor_cls`. [Копирование context_fields снято](dag-legacy-inventory.md#L92) · [nodeRegistry](../../backend/app/application/engine/nodes/nodeRegistry.py) | [NodeRegistration](../../backend/app/application/engine/registration/nodeRegistration.py) |
 | L02 | [NodeRegistry.register_python, register_llm, get, all](../../backend/app/application/engine/nodes/nodeRegistry.py) | GraphCompiler.precompile и NodeRunner.run → поиск по ID. Удалены `context_fields_union` и псевдоним `register` · [nodeRunner](../../backend/app/application/engine/execution/nodeRunner.py), [graphCompiler](../../backend/app/application/engine/graphs/graphCompiler.py), §3 | [NodeRegistry.register_python, register_llm](../../backend/app/application/engine/registration/nodeRegistry.py) |
 | L03 | [BaseNode](../../backend/app/application/engine/nodes/pojo/baseNode.py) | CompiledNode.node → базовая декларация · [compiledNode](../../backend/app/application/engine/nodes/pojo/compiledNode.py), §3 | [BaseNode.prepare_input](../../backend/app/application/engine/nodeTypes/baseNode.py) |
 | L04 | [PythonNode.execute](../../backend/app/application/engine/nodes/pojo/pythonNode.py) | NodeRegistry._register → проверка Python · [graphCompiler](../../backend/app/application/engine/graphs/graphCompiler.py), [nodeRegistry](../../backend/app/application/engine/nodes/nodeRegistry.py), §3 | [PythonNode.execute](../../backend/app/application/engine/nodeTypes/pythonNode.py) |
@@ -113,7 +113,7 @@
 
 | Граница | Что уже есть или запланировано | Чего не хватает для снятия старого пути |
 |---|---|---|
-| Вход и исполнение | [DAGEngine.run, resume, accept_input, resume_input, cancel_execution](../../backend/app/application/engine/runtime/dagEngine.py#L56) → [ExecutionAdmission.run, resume](../../backend/app/application/engine/runtime/dag/lifecycle/executionAdmission.py#L49) → [PassExecution.run](../../backend/app/application/engine/runtime/dag/lifecycle/passExecution.py#L48) | Старое run(task_type, message, session, cancel_token, snapshot) не соответствует run(execution_id, task_type, *, max_passes, options, …) → ExecutionResult[O]. Нужны конкретные входы, ответ, отказ, отмена и привязка к сессии. [DAG-ROUTING-1](dag-api-mode-routing.md) находится в проектировании |
+| Вход и исполнение | [DAGEngine.run, resume, accept_input, resume_input, cancel_execution](../../backend/app/application/engine/runtime/dagEngine.py#L56) → [ExecutionAdmission.run, resume](../../backend/app/application/engine/runtime/dag/lifecycle/executionAdmission.py#L50) → [PassExecution.run](../../backend/app/application/engine/runtime/dag/lifecycle/passExecution.py#L48) | Старое run(task_type, message, session, cancel_token, snapshot) не соответствует run(execution_id, task_type, *, max_passes, options, …) → ExecutionResult[O]. Нужны конкретные входы, ответ, отказ, отмена и привязка к сессии. [DAG-ROUTING-1](dag-api-mode-routing.md) находится в проектировании |
 | Сборка | Реестр, компилятор и контракты из §4 существуют. [ТЗ §11](../../docs/tz_engine_node_context.md#L365) требует register_production_nodes(registry: NodeRegistry) → None | Файл backend/app/application/engine/registration/productionNodes.py отсутствует. GEN должен утвердить конкретные factory, I/O/E, зависимости и coverage. Старый глобальный реестр и alias register удалить |
 | Первый вход | [Граф GEN](gen-dag-node-dependency.md#L75) разделяет check_world_entry, initialize_world_entry, load_player_into_world и check_scene. [Прямой выбор](gen-dag-node-dependency.md#L539) через тот же POST /chat/stream адресован select_start_location с resolve_start_locations для первого запроса | Проверить начальный вызов, промежуточные варианты, UID в message, повторный ввод, возврат результата и загрузку. Активный выбор не перезапускает родителя. Не выводить первый вход из location_uid=None. Координатный вход и конкретная передача результата остаются у GEN |
 | Terrain, Settlement, Climate | Сверять по [Terrain §2](terrain-dag-transition.md#L15), [Settlement](settlement-dag-transition.md), [Climate](climate-dag-transition.md), [GEN-PORTS и SP-R2](gen-dag-1-post-geo-ws.md#L24) | Согласовать покрытие чтения, генерации, записи и погоды через публичные операции владельцев. Не переносить вызовы генераторов и репозиториев в общий runtime. Для debug, planning, bake и фоновых входов нужна отдельная сверка их владельцев |

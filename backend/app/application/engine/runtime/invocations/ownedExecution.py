@@ -41,6 +41,9 @@ class OwnedExecution:
     async def save(self) -> None:
         async with self._writes:
             await self._checkpoint()
+            # The write may have committed before its caller was suspended past lease expiry.
+            # Keep this check outside the checkpoint retry loop.
+            await self.store.load_claimed(self.claim)
 
     async def _checkpoint(self) -> None:
         retried_revision: int | None = None
