@@ -9,7 +9,7 @@ from app.application.engine.taskType import TaskType
 from app.application.engine.nodeTypes.support.nodeCost import NodeCost
 from app.application.engine.rules.rule import Rule
 
-# LEGACY [чат, вне DAGEngine] Базовый тип nodes.pojo.pythonNode и llmNode, хранится в CompiledNode.node.
+# LEGACY [чат, вне DAGEngine] Базовый тип PythonNode и LLMNode из nodes.pojo. Старый CompiledNode удалён.
 @dataclass(frozen=True, kw_only=True)
 class BaseNode:
     id: str

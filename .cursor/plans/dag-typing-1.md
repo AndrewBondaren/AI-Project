@@ -152,7 +152,7 @@ SoT API и поведения: `docs/tz_engine_node_context.md` §§6–12. Об
 |---|---:|---|
 | E | 4 → 2 | прежние llmExecutionEngine/responseResolver удаляются B2 после переключения на R |
 | E/nodes | 3 → 1 | после переноса nodeKind и отдельного удаления M29 остались `__init__.py` и два старых модуля registry/registration для B2 |
-| E/nodes/pojo | 7 → 0 | NodeCost/PythonNodeError перенос A1.2; 4 base POJO и NodeResult удаление B2 |
+| E/nodes/pojo | 4 → 0 | L06 удалён. Остались L03–L05 и L07 |
 | E/contracts | 0 → 5 | M06–08, M31–32; без init и side effects |
 | E/registration | 0 → 2 (A1.2), 3 (GEN) | target registry/registration; productionNodes добавляет GEN |
 | E/nodeTypes; E/nodeTypes/support | 0 → 4; 0 → 3 (A1.2), 2 (B2) | M10 и перенос M33; legacy support/pythonNodeError удаляется B2-L08 после миграции concrete E |
@@ -226,7 +226,7 @@ WARN для существующих >5: E/nodes/pojo 7→0, E/validation 6→2,
 
 ### B2.1 — Явный реестр уже заменённых legacy-компонентов (2026-10-31)
 
-Статус: **ожидает GEN-DAG-1 handoff и приёмки B1; L09–L14, L16 и L30 удалены отдельно по решению пользователя**. Отдельно сняты два символа L02 и [поле context_fields](dag-legacy-inventory.md#L77) из L01–L03 и обеих LLM-деклараций. Ниже сохранены исходные номера 33 позиций. Осталось 25 модулей. В каждом оставшемся исходнике стоит уникальный `TODO(B2/B2-Lxx)` со ссылкой на этот реестр и фактические replacement paths. Marker означает удаление **модуля целиком**, включая все классы, объявленные методы (в том числе private), dataclass fields/generated methods и module-level aliases/singletons. Методы в списке записаны как `Class.{method,...}`; для dataclass без ручных методов указан класс целиком.
+Статус: **ожидает GEN-DAG-1 handoff и приёмки B1; L06, L09–L14, L16 и L30 удалены отдельно по решению пользователя**. Отдельно сняты два символа L02 и [поле context_fields](dag-legacy-inventory.md#L77) из L01–L03 и обеих LLM-деклараций. Ниже сохранены исходные номера 33 позиций. Осталось 24 модуля. В каждом оставшемся исходнике стоит уникальный `TODO(B2/B2-Lxx)` со ссылкой на этот реестр и фактические replacement paths. Marker означает удаление **модуля целиком**, включая все классы, объявленные методы (в том числе private), dataclass fields/generated methods и module-level aliases/singletons. Методы в списке записаны как `Class.{method,...}`; для dataclass без ручных методов указан класс целиком.
 
 Перед удалением каждого пункта: подтвердить production switch всех его callers, найти imports/строковые IDs/reexports/usages в backend/tests/scripts/docs/rules, обновить оставшиеся ссылки и приёмочные tests; сохранить target и общие helpers. Существование target ещё не означает готовность конкретных domain bindings. Нельзя удалять старый модуль раньше B1 или создавать совместимый alias на target. Данные пользователей и snapshots не удаляются этим реестром.
 
@@ -235,7 +235,7 @@ WARN для существующих >5: E/nodes/pojo 7→0, E/validation 6→2,
 - **B2-L03** — `backend/app/application/engine/nodes/pojo/baseNode.py`. Удалить: `BaseNode (класс целиком)`. Замена: `backend/app/application/engine/nodeTypes/baseNode.py`.
 - **B2-L04** — `backend/app/application/engine/nodes/pojo/pythonNode.py`. Удалить: `PythonNode.{execute}`. Замена: `backend/app/application/engine/nodeTypes/pythonNode.py`.
 - **B2-L05** — `backend/app/application/engine/nodes/pojo/llmNode.py`. Удалить: `LLMNode (класс целиком)`. Замена: `backend/app/application/engine/nodeTypes/llmNode.py`.
-- **B2-L06** — `backend/app/application/engine/nodes/pojo/compiledNode.py`. Удалить: `CompiledNode (класс целиком)`. Замена: `backend/app/application/engine/nodeTypes/compiledNode.py`.
+- **B2-L06** — `backend/app/application/engine/nodes/pojo/compiledNode.py`. Удалено по решению пользователя — `CompiledNode (класс целиком)`. Замена: `backend/app/application/engine/nodeTypes/compiledNode.py`.
 - **B2-L07** — `backend/app/application/engine/nodes/pojo/nodeResult.py`. Удалить: `NodeResult (класс целиком)`. Замена: `backend/app/application/engine/nodeTypes/baseNode.py`, `backend/app/application/engine/runtime/execution/nodeOutcome.py`.
 - **B2-L08** — `backend/app/application/engine/nodeTypes/support/pythonNodeError.py`. Удалить: `PythonNodeError (класс целиком)`. Замена: `backend/app/application/engine/runtime/execution/pythonNodeError.py`, `backend/app/application/engine/contracts/nodeContract.py`.
 - **B2-L09** — `backend/app/application/engine/graphs/graphCompiler.py`. Удалено по решению пользователя — `GraphCompiler.{__init__, precompile, compile, _compile_nodes, _filter, _split_by_phase, _build_llm_groups, _build_levels, _estimate_cost}`. Замена: `backend/app/application/engine/runtime/graphs/graphCompiler.py`.
