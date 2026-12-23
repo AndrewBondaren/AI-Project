@@ -18,7 +18,7 @@ alwaysApply: false
 
 1. Старые классы наследуют `PythonNode` или `LLMNode` из `nodes/pojo` и задают `id`.
 2. [Импорт пакета](../../backend/app/application/engine/nodes/__init__.py#L5) запускает [декораторы старого реестра](../../backend/app/application/engine/nodes/nodeRegistry.py#L112). Не добавлять туда новые ноды.
-3. В [декларации intent](../../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L19) есть `dsl`, `contract_json`, `validator` и `dsl_patches`. Доступность [файлов исправления](../plans/dag-legacy-inventory.md#L330) проверяется отдельно.
+3. В [декларации intent](../../backend/app/application/engine/nodes/pojo/llm/intentDetection/intentDetectionNode.py#L19) есть `dsl`, `contract_json`, `validator` и `dsl_patches`. Доступность [файлов исправления](../plans/dag-legacy-inventory.md#L294) проверяется отдельно.
 4. [PythonNodeExecutor.execute](../../backend/app/application/engine/execution/pythonNodeExecutor.py#L15) вызывает `node.execute(state, context)`.
 
 ## Фазы и replan (legacy AS-IS)
@@ -36,19 +36,19 @@ alwaysApply: false
 - `DAGContext` целево является разреженным каталогом типизированных Output по нодам, без дублирующих доменных Context-POJO и без копий крупных payload. Input живёт только в рамках вызова по умолчанию; крупные Output могут содержать доменные ссылки, если так определён контракт. Retention/replan/resume — доработать в DAG-TYPING-1.
 - **Параллелизм — обязательный контракт:** сохранить `asyncio.gather` независимых Python-нод на каждом топологическом уровне и агрегированное исполнение LLM-групп; типизированный контекст не должен подменять их последовательным запуском. Вопросы конкурентной публикации, read consistency, статусов/gate/replan решаются в архитектурной фазе DAG-TYPING-1 **до миграции нод**.
 - DAG-TYPING-1 владеет общей typed инфраструктурой runtime/registry/context. GEN-DAG-1 владеет concrete Python/LLM нодами, их Input/Output/Error, bindings, callers и cutover. Сначала совместно согласуются новые ноды и I/O/E, затем concrete POJO и файлы; код требует GEN-NODE-JOINT-REVIEW. См. `.cursor/plans/gen-dag-1-post-geo-ws.md` и `docs/tz_engine_node_context.md`.
-- Из старого чата удалено пустое поле `context_fields`. [Сборщик контекста](../../backend/app/application/engine/prompt/llmGroupPayloadBuilder.py#L41) читает уже доступные результаты по `node.deps`. Для нового графа см. [типизированный сборщик](../../backend/app/application/engine/runtime/prompt/llmGroupPayloadBuilder.py#L42).
+- Из старого чата удалено пустое поле `context_fields`. Удалённый сборщик читал уже доступные результаты по `node.deps`. Для нового графа см. [типизированный сборщик](../../backend/app/application/engine/runtime/prompt/llmGroupPayloadBuilder.py#L42).
 
 ## Repos в нодах (legacy AS-IS)
 
 Словарь репозиториев через `EngineWiring.llm_engine` снят. Доступ к `context["scene_repo"]` и другим репозиториям в оставшихся нодах относится к прежней схеме.
 
-## Repair (legacy AS-IS)
+## Исправление ответов LLM
 
-`LLMAggregateExecutor` вызывает `RepairOrchestrator` при ошибке проверки. [Результат группы](../../backend/app/application/engine/execution/llmAggregateExecutor.py#L143) сразу попадает в `node_results` и `pending_patches`. Повторный вызов `RepairPatchApplier` из старого цикла удалён.
+Старые L17 и L28 удалены. В типизированном движке [исполнитель группы](../../backend/app/application/engine/runtime/execution/llmAggregateExecutor.py#L141) передаёт результаты проверки в [RepairOrchestrator](../../backend/app/application/engine/runtime/repair/repairOrchestrator.py#L40). Прежний вызов `RepairPatchApplier` снят.
 
 ## Output пользователю (legacy AS-IS)
 
-В старом чате `ResponseResolver._OUTPUT_NODE` сопоставляет `TaskType` и `node_id`. Для типизированного движка см. [ResponseResolver.resolve](../../backend/app/application/engine/runtime/responseResolver.py#L24) и `ResponseBinding`.
+Удалённая таблица `ResponseResolver._OUTPUT_NODE` сопоставляла `TaskType` и `node_id`. Для типизированного движка см. [ResponseResolver.resolve](../../backend/app/application/engine/runtime/responseResolver.py#L24) и `ResponseBinding`.
 
 ## Принцип симуляции
 

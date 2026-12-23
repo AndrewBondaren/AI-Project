@@ -1853,7 +1853,7 @@ repositories = {
 
 ## Фронтенд
 
-**Старый [ResponseResolver](../backend/app/application/engine/responseResolver.py#L37)** сопоставляет `SCENE_INIT → scene_init` и `SCENE_START_LOCATION_SELECT → scene_start_location_select`.
+**Удалённый [ResponseResolver](../.cursor/plans/dag-legacy-removal.md#L108)** сопоставлял `SCENE_INIT → scene_init` и `SCENE_START_LOCATION_SELECT → scene_start_location_select`.
 
 **Рендеринг (`MessageList.jsx`):**
 - `type: "select_child"` → `<LocationSelectMessage>` — кнопки выбора

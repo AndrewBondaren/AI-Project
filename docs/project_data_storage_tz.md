@@ -288,9 +288,9 @@ character_custom_fields (
 Такого реестра в backend нет. Пустое поле `context_fields` удалено из
 [деклараций и регистрации старого чата](../.cursor/plans/dag-legacy-inventory.md#L77).
 
-[Сборщик чата](../backend/app/application/engine/prompt/llmGroupPayloadBuilder.py#L41)
-читает готовые результаты зависимостей по `node.deps`.
-Этот путь не реализует фильтрацию полей персонажа по категориям.
+Удалённый [сборщик старого чата](../.cursor/plans/dag-legacy-removal.md#L99)
+читал готовые результаты зависимостей по `node.deps`.
+Этот путь не реализовывал фильтрацию полей персонажа по категориям.
 
 Для типизированного движка см. [правила подготовки данных LLM](tz_engine_node_context.md#L259).
 

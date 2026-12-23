@@ -205,7 +205,11 @@ print(json.dumps([name for name in sys.modules if name == 'app.application.engin
         factories = self.subprocess_json("""
 import json
 from app.core.container import Container
-retired = ("graph_compiler", "node_runner", "dag_executor", "llm_engine", "chat_service")
+retired = (
+    "graph_compiler", "node_runner", "dag_executor", "llm_engine", "chat_service",
+    "payload_builder", "node_validator", "llm_validator", "repair_orchestrator",
+    "llm_aggregate_executor", "response_resolver",
+)
 print(json.dumps([name for name in retired if hasattr(Container, name)]))
 """)
         self.assertEqual(factories, [])

@@ -1067,7 +1067,7 @@ LLMTaskType динамически строится как нетехничес�
 | INV-0778 | [LLMExecutionOptions.repair_mode](</E:/AI Project/backend/app/application/engine/runtime/execution/llm/llmRequest.py:34>) | RepairMode | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
 | INV-0779 | [LLMExecutionOptions.system_role](</E:/AI Project/backend/app/application/engine/runtime/execution/llm/llmRequest.py:35>) | bool | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
 | INV-0780 | [_RunArguments.task_type](</E:/AI Project/backend/app/application/engine/runtime/dag/lifecycle/admissionValidation.py:31>) | TaskType | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
-| INV-0781 | [LLMRepairPayload.mode](</E:/AI Project/backend/app/application/engine/prompt/pojo/llmRepairPayload.py:15>) | RepairMode | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
+| INV-0781 | `LLMRepairPayload.mode` | RepairMode | REMOVED | Удалено вместе со старым модулем B2-L25. Общий RepairMode сохранён |
 | INV-0782 | [PythonNodeError.next_task_type](</E:/AI Project/backend/app/application/engine/nodeTypes/support/pythonNodeError.py:28>) | TaskType \| None | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
 | INV-0783 | [PythonNodeError.replan_reason](</E:/AI Project/backend/app/application/engine/nodeTypes/support/pythonNodeError.py:29>) | str \| None | OPEN | Индивидуальная semantic producer/consumer trace не завершена |
 | INV-0784 | [PrepareArtifactNode.output_type](</E:/AI Project/backend/app/application/engine/nodes/artifacts/prepareArtifactNode.py:15>) | type[PrepareArtifactOutput[C]] | OPEN | Индивидуальная semantic producer/consumer trace не завершена |

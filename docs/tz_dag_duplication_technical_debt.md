@@ -94,7 +94,7 @@
 
 **ИСТОРИЯ · P2 · Двойная запись результата LLM**
 
-[LLMAggregateExecutor](../backend/app/application/engine/execution/llmAggregateExecutor.py#L146) обновляет `node_results` и `node_status`, затем тот же результат остаётся в `pending_patches`. До удаления `LLMExecutionEngine.run` после проходов [RepairPatchApplier](../backend/app/application/engine/repair/repairPatchApplier.py#L35) повторял обе записи, очищал ошибки и дополнял порядок исполнения. Повтор подтверждён чтением кода. Потеря данных не установлена.
+Удалённый `LLMAggregateExecutor` обновлял `node_results` и `node_status`, затем тот же результат оставался в `pending_patches`. До удаления `LLMExecutionEngine.run` после проходов [RepairPatchApplier](../backend/app/application/engine/repair/repairPatchApplier.py#L35) повторял обе записи, очищал ошибки и дополнял порядок исполнения. Повтор подтверждён чтением кода. Потеря данных не установлена.
 
 **Критерий закрытия.** Для одного успешного результата остаётся одна публикация. Проверить доступность результата следующим нодам, очистку ошибок и порядок исполнения с repair и без него.
 

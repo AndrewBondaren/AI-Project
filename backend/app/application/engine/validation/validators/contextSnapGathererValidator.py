@@ -3,10 +3,10 @@ from app.application.engine.validation.nodeValidationContext import NodeValidati
 from app.application.engine.validation.nodeValidationError import NodeValidationError, NodeErrorSeverity
 
 
-# LEGACY [чат, вне DAGEngine] ContextSnapGathererNode.validator → LLMValidator.validate → NodeValidator.validate.
+# LEGACY [вне DAGEngine] ContextSnapGathererNode.validator ссылается на класс. Старый NodeValidator удалён.
 class ContextSnapGathererValidator:
 
-    # LEGACY [чат] NodeValidator.validate проверяет поля контекста при первом ответе и при repair.
+    # LEGACY [вне DAGEngine] Проверяет поля контекста. Вызовы из старого LLM-контура сняты.
     def validate(self, ctx: NodeValidationContext) -> ValidationResult:
         errors = []
         output = ctx.output

@@ -131,7 +131,7 @@ SoT API и поведения: `docs/tz_engine_node_context.md` §§6–12. Об
 
 Целевые M06–10/M31–32 не импортируют `E/nodes` даже для аннотаций. M33 переносит общие декларации в нейтральные файлы: все imports в прежних consumers меняются одновременно, но старые decorators, сигнатуры, регистрация и исполнение не меняются. `E/nodes/__init__.py` и `backend/app/core/container/engine.py` в A1.2 сохраняют текущий production bootstrap. Изменение путей M33 — перенос идентичных типов, не legacy adapter.
 
-`ResolveResult[O]` создаётся в E/contracts/executionBindings.py для целевого API. Старый ResolveResult остаётся в E/responseResolver.py до handoff; его generic replacement не подмешивается в старый ResponseResolver. Это временное сосуществование исходников predecessor/target, не два поддерживаемых runtime и не дублирование доменной схемы. Старый класс удаляется с прежним общим runtime в B2. Поля целевого класса: ok: bool, data: O | None, error: str | None.
+`ResolveResult[O]` создаётся в E/contracts/executionBindings.py для целевого API. Старый ResolveResult удалён вместе с L31. Поля целевого класса: ok: bool, data: O | None, error: str | None.
 
 #### Изоляция целевого кода и единое переключение
 
@@ -150,7 +150,7 @@ SoT API и поведения: `docs/tz_engine_node_context.md` §§6–12. Об
 
 | Папка | Сейчас → целевое | Действие |
 |---|---:|---|
-| E | 4 → 2 | прежние llmExecutionEngine/responseResolver удаляются B2 после переключения на R |
+| E | 3 → 3 | L30 и L31 удалены. Остались errors.py, invocationTransitions.py и taskType.py |
 | E/nodes | 3 → 1 | после переноса nodeKind и отдельного удаления M29 остались `__init__.py` и два старых модуля registry/registration для B2 |
 | E/nodes/pojo | 4 → 0 | L06 удалён. Остались L03–L05 и L07 |
 | E/contracts | 0 → 5 | M06–08, M31–32; без init и side effects |
@@ -165,10 +165,10 @@ SoT API и поведения: `docs/tz_engine_node_context.md` §§6–12. Об
 | R/repair; R/repair/pojo | 0 → 3; 0 → 1 | typed repair builder/projector/orchestrator/context |
 | E/diagnostics | 0 → 3 | emitter M22, lifecycle projection M37, application control diagnostics M38 |
 | C; C/typed | 6 → 4; 0 → 2 | старые memory snapshot/store до B2; target typed версии |
-| E/graphs; E/dag; E/execution | 0 → 0; 0 → 0; 2 → 0 | [Удалены](dag-legacy-inventory.md#L36) L09–L14 и L16. В E/execution остались L15 и L17 |
-| E/prompt; E/prompt/pojo | 4 → 3; 3 → 0 | сохранить DSL/schema helpers, удалить predecessor typed replacements B2 |
-| E/repair; E/repair/pojo | 5 → 2; 1 → 0 | B2 удаляет 3 predecessor runtime файла; RepairPatchApplier удаляет GEN отдельно |
-| E/validation | 6 → 2 | B2 удаляет 4 predecessor runtime файла, сохраняет общие validation errors/status |
+| E/graphs; E/dag; E/execution | 0 → 0; 0 → 0; 1 → 0 | [Удалены](dag-legacy-inventory.md#L36) L09–L14, L16 и L17. В E/execution остался L15 |
+| E/prompt; E/prompt/pojo | 3 → 3; 0 → 0 | L22–L25 удалены. Сохранены общие DSL и schema helpers |
+| E/repair; E/repair/pojo | 2 → 2; 0 → 0 | L26–L29 удалены. RepairPatchApplier снимает GEN отдельно |
+| E/validation | 3 → 2 | L18–L20 удалены. L21 остаётся до снятия привязок валидаторов. Общие ошибки и статусы сохраняются |
 | D | 5 → 6 | M01–05 и уточнение M34, без init; WARN >5 |
 | backend/app/dataModel | 6 → 6 | только подпапка engine/dag; root не расширяется |
 | backend/app/core | 13 → 13 | только routing entry; новых файлов нет, композиция всего core вне scope |
@@ -226,7 +226,7 @@ WARN для существующих >5: E/nodes/pojo 7→0, E/validation 6→2,
 
 ### B2.1 — Явный реестр уже заменённых legacy-компонентов (2026-10-31)
 
-Статус: **ожидает GEN-DAG-1 handoff и приёмки B1; L06, L09–L14, L16 и L30 удалены отдельно по решению пользователя**. Отдельно сняты два символа L02 и [поле context_fields](dag-legacy-inventory.md#L77) из L01–L03 и обеих LLM-деклараций. Ниже сохранены исходные номера 33 позиций. Осталось 24 модуля. В каждом оставшемся исходнике стоит уникальный `TODO(B2/B2-Lxx)` со ссылкой на этот реестр и фактические replacement paths. Marker означает удаление **модуля целиком**, включая все классы, объявленные методы (в том числе private), dataclass fields/generated methods и module-level aliases/singletons. Методы в списке записаны как `Class.{method,...}`; для dataclass без ручных методов указан класс целиком.
+Статус: **ожидает GEN-DAG-1 handoff и приёмки B1; L06, L09–L14, L16–L20 и L22–L31 удалены отдельно по решению пользователя**. Отдельно сняты два символа L02 и [поле context_fields](dag-legacy-inventory.md#L77) из L01–L03 и обеих LLM-деклараций. Ниже сохранены исходные номера 33 позиций. Осталось 11 модулей. В каждом оставшемся исходнике стоит уникальный `TODO(B2/B2-Lxx)` со ссылкой на этот реестр и фактические replacement paths. Marker означает удаление **модуля целиком**, включая все классы, объявленные методы (в том числе private), dataclass fields/generated methods и module-level aliases/singletons. Методы в списке записаны как `Class.{method,...}`; для dataclass без ручных методов указан класс целиком.
 
 Перед удалением каждого пункта: подтвердить production switch всех его callers, найти imports/строковые IDs/reexports/usages в backend/tests/scripts/docs/rules, обновить оставшиеся ссылки и приёмочные tests; сохранить target и общие helpers. Существование target ещё не означает готовность конкретных domain bindings. Нельзя удалять старый модуль раньше B1 или создавать совместимый alias на target. Данные пользователей и snapshots не удаляются этим реестром.
 
@@ -246,21 +246,21 @@ WARN для существующих >5: E/nodes/pojo 7→0, E/validation 6→2,
 - **B2-L14** — `backend/app/application/engine/dag/executionLevelSnapshot.py`. Удалено по решению пользователя — `ExecutionLevelSnapshot (класс целиком)`. Замена: `backend/app/application/engine/runtime/dag/executionLevelSnapshot.py`.
 - **B2-L15** — `backend/app/application/engine/execution/pythonNodeExecutor.py`. Удалить: `PythonNodeExecutor.{execute}`. Замена: `backend/app/application/engine/runtime/execution/pythonNodeExecutor.py`.
 - **B2-L16** — `backend/app/application/engine/execution/nodeRunner.py`. Удалено по решению пользователя — `NodeRunner.{__init__, run}`. Замена: `backend/app/application/engine/runtime/execution/nodeRunner.py`.
-- **B2-L17** — `backend/app/application/engine/execution/llmAggregateExecutor.py`. Удалить: `LLMAggregateExecutor.{__init__, execute, _validate_all}`. Замена: `backend/app/application/engine/runtime/execution/llmAggregateExecutor.py`.
-- **B2-L18** — `backend/app/application/engine/validation/contractValidator.py`. Удалить: `ContractValidator.{validate}`. Замена: `backend/app/application/engine/runtime/validation/contractValidator.py`.
-- **B2-L19** — `backend/app/application/engine/validation/nodeValidator.py`. Удалить: `NodeValidator.{validate}`. Замена: `backend/app/application/engine/runtime/validation/nodeValidator.py`.
-- **B2-L20** — `backend/app/application/engine/validation/llmValidator.py`. Удалить: `LLMValidator.{__init__, validate}`. Замена: `backend/app/application/engine/runtime/validation/llmValidator.py`.
+- **B2-L17** — `backend/app/application/engine/execution/llmAggregateExecutor.py`. Удалено по решению пользователя — `LLMAggregateExecutor.{__init__, execute, _validate_all}`. Замена: `backend/app/application/engine/runtime/execution/llmAggregateExecutor.py`.
+- **B2-L18** — `backend/app/application/engine/validation/contractValidator.py`. Удалено по решению пользователя — `ContractValidator.{validate}`. Замена: `backend/app/application/engine/runtime/validation/contractValidator.py`.
+- **B2-L19** — `backend/app/application/engine/validation/nodeValidator.py`. Удалено по решению пользователя — `NodeValidator.{validate}`. Замена: `backend/app/application/engine/runtime/validation/nodeValidator.py`.
+- **B2-L20** — `backend/app/application/engine/validation/llmValidator.py`. Удалено по решению пользователя — `LLMValidator.{__init__, validate}`. Замена: `backend/app/application/engine/runtime/validation/llmValidator.py`.
 - **B2-L21** — `backend/app/application/engine/validation/nodeValidationContext.py`. Удалить: `NodeValidationContext (класс целиком)`. Замена: `backend/app/application/engine/runtime/validation/nodeValidationContext.py`.
-- **B2-L22** — `backend/app/application/engine/prompt/llmGroupPayloadBuilder.py`. Удалить: `LLMGroupPayloadBuilder.{__init__, build, _collect_deps}`. Замена: `backend/app/application/engine/runtime/prompt/llmGroupPayloadBuilder.py`.
-- **B2-L23** — `backend/app/application/engine/prompt/pojo/nodeSection.py`. Удалить: `NodeSection (класс целиком)`. Замена: `backend/app/application/engine/runtime/prompt/pojo/nodeSection.py`.
-- **B2-L24** — `backend/app/application/engine/prompt/pojo/llmPayload.py`. Удалить: `LLMPayload.{to_dict, to_user_dict}`. Замена: `backend/app/application/engine/runtime/prompt/pojo/llmPayload.py`.
-- **B2-L25** — `backend/app/application/engine/prompt/pojo/llmRepairPayload.py`. Удалить: `LLMRepairPayload.{to_dict}`. Замена: `backend/app/application/engine/runtime/prompt/pojo/llmRepairPayload.py`.
-- **B2-L26** — `backend/app/application/engine/repair/dslFailureProjector.py`. Удалить: `DSLFailureProjector.{project, _get_error_codes}`. Замена: `backend/app/application/engine/runtime/repair/dslFailureProjector.py`.
-- **B2-L27** — `backend/app/application/engine/repair/repairBuilder.py`. Удалить: `RepairBuilder.{__init__, build}`. Замена: `backend/app/application/engine/runtime/repair/repairBuilder.py`.
-- **B2-L28** — `backend/app/application/engine/repair/repairOrchestrator.py`. Удалить: `RepairOrchestrator.{__init__, repair, _validate_failed, _get_last_validation}`. Замена: `backend/app/application/engine/runtime/repair/repairOrchestrator.py`.
-- **B2-L29** — `backend/app/application/engine/repair/pojo/nodeFailureContext.py`. Удалить: `NodeFailureContext (класс целиком)`. Замена: `backend/app/application/engine/runtime/repair/pojo/nodeFailureContext.py`.
+- **B2-L22** — `backend/app/application/engine/prompt/llmGroupPayloadBuilder.py`. Удалено по решению пользователя — `LLMGroupPayloadBuilder.{__init__, build, _collect_deps}`. Замена: `backend/app/application/engine/runtime/prompt/llmGroupPayloadBuilder.py`.
+- **B2-L23** — `backend/app/application/engine/prompt/pojo/nodeSection.py`. Удалено по решению пользователя — `NodeSection (класс целиком)`. Замена: `backend/app/application/engine/runtime/prompt/pojo/nodeSection.py`.
+- **B2-L24** — `backend/app/application/engine/prompt/pojo/llmPayload.py`. Удалено по решению пользователя — `LLMPayload.{to_dict, to_user_dict}`. Замена: `backend/app/application/engine/runtime/prompt/pojo/llmPayload.py`.
+- **B2-L25** — `backend/app/application/engine/prompt/pojo/llmRepairPayload.py`. Удалено по решению пользователя — `LLMRepairPayload.{to_dict}`. Замена: `backend/app/application/engine/runtime/prompt/pojo/llmRepairPayload.py`.
+- **B2-L26** — `backend/app/application/engine/repair/dslFailureProjector.py`. Удалено по решению пользователя — `DSLFailureProjector.{project, _get_error_codes}`. Замена: `backend/app/application/engine/runtime/repair/dslFailureProjector.py`.
+- **B2-L27** — `backend/app/application/engine/repair/repairBuilder.py`. Удалено по решению пользователя — `RepairBuilder.{__init__, build}`. Замена: `backend/app/application/engine/runtime/repair/repairBuilder.py`.
+- **B2-L28** — `backend/app/application/engine/repair/repairOrchestrator.py`. Удалено по решению пользователя — `RepairOrchestrator.{__init__, repair, _validate_failed, _get_last_validation}`. Замена: `backend/app/application/engine/runtime/repair/repairOrchestrator.py`.
+- **B2-L29** — `backend/app/application/engine/repair/pojo/nodeFailureContext.py`. Удалено по решению пользователя — `NodeFailureContext (класс целиком)`. Замена: `backend/app/application/engine/runtime/repair/pojo/nodeFailureContext.py`.
 - **B2-L30** — `backend/app/application/engine/llmExecutionEngine.py`. Удалено вместе со старым путём чата — `LLMExecutionEngine.{__init__, run, _apply_task_transition, _build_context, _error_response}`. Замена: `backend/app/application/engine/runtime/dagEngine.py`, `backend/app/application/engine/contracts/executionBindings.py`.
-- **B2-L31** — `backend/app/application/engine/responseResolver.py`. Удалить: `ResolveResult (класс целиком)`; `ResponseResolver.{resolve}`. Замена: `backend/app/application/engine/runtime/responseResolver.py`, `backend/app/application/engine/contracts/executionBindings.py`.
+- **B2-L31** — `backend/app/application/engine/responseResolver.py`. Удалено по решению пользователя — `ResolveResult (класс целиком)`; `ResponseResolver.{resolve}`. Замена: `backend/app/application/engine/runtime/responseResolver.py`, `backend/app/application/engine/contracts/executionBindings.py`.
 - **B2-L32** — `backend/app/application/cancellation/sessionSnapshot.py`. Удалить: `SessionSnapshot (класс целиком)`. Замена: `backend/app/application/cancellation/typed/sessionSnapshot.py`.
 - **B2-L33** — `backend/app/application/cancellation/snapshotStore.py`. Удалить: `SnapshotStore.{__init__, save, load, delete}`; `snapshot_store`. Замена: `backend/app/application/cancellation/typed/snapshotStore.py`.
 

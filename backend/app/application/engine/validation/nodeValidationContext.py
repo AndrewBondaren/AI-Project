@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
-# LEGACY [вне чата] LLMAggregateExecutor._validate_all и RepairOrchestrator._validate_failed.
+# LEGACY [вне DAGEngine] Аннотация в IntentDetectionValidator и ContextSnapGathererValidator. Создатели удалены.
 @dataclass
 class NodeValidationContext:
     node: Any

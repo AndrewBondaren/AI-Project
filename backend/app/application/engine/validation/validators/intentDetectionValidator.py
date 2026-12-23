@@ -6,10 +6,10 @@ from app.application.engine.validation.nodeValidationError import NodeValidation
 CONFIDENCE_THRESHOLD = 0.5
 
 
-# LEGACY [чат, вне DAGEngine] IntentDetectionNode.validator → LLMValidator.validate → NodeValidator.validate.
+# LEGACY [вне DAGEngine] IntentDetectionNode.validator ссылается на класс. Старый NodeValidator удалён.
 class IntentDetectionValidator:
 
-    # LEGACY [чат] NodeValidator.validate проверяет intents при первом ответе и при repair.
+    # LEGACY [вне DAGEngine] Проверяет intents. Вызовы из старого LLM-контура сняты.
     def validate(self, ctx: NodeValidationContext) -> ValidationResult:
 
         if ctx.output.get("reasoning") == "gibberish":
